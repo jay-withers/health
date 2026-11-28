@@ -136,7 +136,8 @@ that has never existed.
 everything: no negative reps or load, no load that isn't a finite number, no
 session date that doesn't parse, one session per date and day, one entry per
 exercise in it, no duplicate ids or Garmin dates, no diet item eaten on more
-than 7 (or fewer than 0) days a week. `store.update` refuses a change that adds a
+than 7 (or fewer than 0) days a week, or with a `since`/`stopped` that isn't a
+date or a `since` after its `stopped`. `store.update` refuses a change that adds a
 problem (an old one is tolerated, so the log never goes read-only), the deploy
 selfcheck runs appkit's round trip against the live log (will this
 release drop a stored value?) but not the rules, which a deploy can't affect,

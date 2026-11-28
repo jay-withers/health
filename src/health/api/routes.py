@@ -1087,13 +1087,21 @@ def _diet_item_fields(form: Any) -> dict[str, Any]:
         raise InvalidInput("Days a week must be a number. Nothing was saved.") from exc
     if not 0 <= days <= 7:
         raise InvalidInput("Days a week must be between 0 and 7. Nothing was saved.")
-    return {
+    fields: dict[str, Any] = {
         "name": str(form.get("name") or "").strip(),
         "kind": kind,
         "days_per_week": days,
         "amount": str(form.get("amount") or "").strip(),
         "note": str(form.get("note") or "").strip(),
     }
+    # Absent (not blank) leaves an edit's `since` as it was. Blank is allowed:
+    # a habit of years has no start date worth guessing at.
+    if "since" in form:
+        since = str(form.get("since") or "").strip()
+        fields["since"] = _session_date(since) if since else ""
+        if fields["since"] > _today().isoformat():
+            raise InvalidInput("Since can't be in the future. Nothing was saved.")
+    return fields
 
 
 @router.get("/diet", response_class=HTMLResponse, include_in_schema=False)
@@ -1106,6 +1114,7 @@ def diet_page(request: Request) -> Any:
         {
             "food": log.diet_items_of("food"),
             "drinks": log.diet_items_of("drink"),
+            "stopped": log.stopped_diet_items,
             "legacy": sorted(log.diet, key=lambda d: d.since, reverse=True),
         },
     )
@@ -1116,7 +1125,11 @@ def new_diet_item_form(request: Request, kind: str = "food") -> Any:
     return templates.TemplateResponse(
         request,
         "diet_form.html",
-        {"item": None, "kind": kind if kind in DIET_KINDS else "food"},
+        {
+            "item": None,
+            "kind": kind if kind in DIET_KINDS else "food",
+            "today": _today().isoformat(),
+        },
     )
 
 
@@ -1126,7 +1139,9 @@ def edit_diet_item_form(request: Request, item_id: str) -> Any:
     item = next((i for i in log.diet_items if i.id == item_id), None)
     if item is None:
         return RedirectResponse("/diet", status_code=status.HTTP_303_SEE_OTHER)
-    return templates.TemplateResponse(request, "diet_form.html", {"item": item, "kind": item.kind})
+    return templates.TemplateResponse(
+        request, "diet_form.html", {"item": item, "kind": item.kind, "today": item.since}
+    )
 
 
 @router.post("/diet", include_in_schema=False)
@@ -1153,12 +1168,57 @@ async def edit_diet_item(request: Request, item_id: str) -> Any:
         existing = next((i for i in current.diet_items if i.id == item_id), None)
         if existing is None:
             return current
-        return current.with_diet_item(replace(existing, **fields))
+        edited = replace(existing, **fields)
+        # How often or how much changed but the date was left alone: the new
+        # way of having it starts today, or the insight would read a change
+        # as a habit of however long the old date says. Not for a stopped
+        # item: an edit there corrects the record, it isn't a new habit.
+        changed = (edited.days_per_week, edited.amount) != (existing.days_per_week, existing.amount)
+        if changed and edited.since == existing.since and not existing.stopped:
+            edited = replace(edited, since=_today().isoformat())
+        if edited.stopped and edited.since > edited.stopped:
+            raise InvalidInput("Since can't be after the day it stopped. Nothing was saved.")
+        return current.with_diet_item(edited)
 
     try:
         store.update(apply_edit)
     except store.ConflictError as exc:
         raise ConflictResponse("the log was changed elsewhere; the item was not saved") from exc
+    return RedirectResponse("/diet", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.post("/diet/{item_id}/stop", include_in_schema=False)
+def stop_diet_item(item_id: str) -> Any:
+    today = _today().isoformat()
+
+    def mark_stopped(current: Log) -> Log:
+        item = next((i for i in current.diet_items if i.id == item_id), None)
+        # Already stopped: a resubmitted form must not move the day it stopped.
+        if item is None or item.stopped:
+            return current
+        return current.with_diet_item(replace(item, stopped=today))
+
+    try:
+        store.update(mark_stopped)
+    except store.ConflictError as exc:
+        raise ConflictResponse("the log was changed elsewhere; the item was not updated") from exc
+    return RedirectResponse("/diet", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.post("/diet/{item_id}/resume", include_in_schema=False)
+def resume_diet_item(item_id: str) -> Any:
+    """Undo a stop: back in the typical week, with its old dates."""
+
+    def clear_stopped(current: Log) -> Log:
+        item = next((i for i in current.diet_items if i.id == item_id), None)
+        if item is None or not item.stopped:
+            return current
+        return current.with_diet_item(replace(item, stopped=""))
+
+    try:
+        store.update(clear_stopped)
+    except store.ConflictError as exc:
+        raise ConflictResponse("the log was changed elsewhere; the item was not updated") from exc
     return RedirectResponse("/diet", status_code=status.HTTP_303_SEE_OTHER)
 
 

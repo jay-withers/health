@@ -97,6 +97,14 @@ def check(log: Log) -> list[str]:
         # Listed under neither heading, so on no page and in no prompt.
         if item.kind not in DIET_KINDS:
             problems.append(f"diet_items[{position}]: kind is not food or drink")
+        # Blank is allowed for both (unknown, not stopped). A non-date would
+        # compare wrongly against the insight's six-week window.
+        for field in ("since", "stopped"):
+            value = getattr(item, field)
+            if value and not _is_date(value):
+                problems.append(f"diet_items[{position}]: {field} is not YYYY-MM-DD")
+        if _is_date(item.since) and _is_date(item.stopped) and item.since > item.stopped:
+            problems.append(f"diet_items[{position}]: since is after stopped")
 
     keys: Counter[tuple[str, str]] = Counter()
     for position, session in enumerate(log.sessions):

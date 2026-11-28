@@ -98,7 +98,14 @@ Eight sections that are not derived from sets and reps:
 - **Diet** (`/diet`) — a typical week's food and drink: two lists, **Food**
   and **Drinks**, each item with how many days a week you have it (every day
   down to less than weekly), an optional amount and a note. Not a food diary:
-  you set it up once and edit it when what you eat changes. A description
+  you set it up once and edit it when what you eat changes. Each item has an
+  optional **Since** date (today for a new one, blank for one listed before
+  it existed); changing how often or how much moves it to today unless you
+  set it yourself. **Stopped having this** on the edit page moves an item to
+  a **Stopped** list with the date, rather than deleting it, so the insight
+  and Chat can see that you cut something out (for six weeks; the item stays
+  listed until you delete it). **Still having this** undoes a stop. A date
+  in the future, or a start after the stop, is refused. A description
   saved by v0.52.0, which recorded the diet as free text, is still shown
   under "Your earlier description" until you delete it, and the prompts
   still read it until then.
@@ -186,8 +193,8 @@ Eight sections that are not derived from sets and reps:
 - **Chat** (`/chat`) — a conversation with DeepSeek about training, recovery
   and health. Every turn re-sends the same context the weekly insight is built
   from, bar the previous insight (age, last 7 days of sessions, active and
-  recently resolved conditions, goals, typical diet, current and recently
-  stopped medication, Garmin recovery),
+  recently resolved conditions, goals, typical diet and what was given up
+  recently, current and recently stopped medication, Garmin recovery),
   plus the current block's full prescription and the last three results per
   slot — the insight lists those only when a block is ending, which left a
   week-one "what do you think of my new block?" unanswerable. All of it is
@@ -269,7 +276,8 @@ five sessions chosen to put every card into a different state (climbing inside
 the range, ready to add weight, stalled below it, and never logged), so a change
 to the session screen can be seen rather than imagined. The same sample also
 seeds an achievement, a goal in each of active/achieved, a condition in each of
-active/resolved, food and drinks at several frequencies, a medication in each of
+active/resolved, food and drinks at several frequencies (one with a start
+date, one stopped), a medication in each of
 active/stopped, and a weekly insight, so none of those sections is the one
 blank thing in an otherwise-populated local run. `make seed FORCE=1`
 replaces an existing one (make cannot take `--force` as a target argument).

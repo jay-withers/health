@@ -185,3 +185,21 @@ def test_a_bad_date_sessions_sets_are_still_checked():
         "sessions[0]: date is not YYYY-MM-DD",
         "sessions[0] entry 0 set 0: negative reps",
     ]
+
+
+def test_a_diet_item_s_dates_must_be_dates_and_in_order():
+    found = integrity.check(
+        Log(
+            diet_items=(
+                diet_item("i1", since="2026-09-01", stopped="2026-09-10"),
+                diet_item("i2", since="last week"),
+                diet_item("i3", stopped="15/09/2026"),
+                diet_item("i4", since="2026-09-10", stopped="2026-09-01"),
+            )
+        )
+    )
+    assert found == [
+        "diet_items[1]: since is not YYYY-MM-DD",
+        "diet_items[2]: stopped is not YYYY-MM-DD",
+        "diet_items[3]: since is after stopped",
+    ]

@@ -10,7 +10,7 @@
 <h2 class="slot" style="margin-top:24px">{{ heading }}</h2>
 {% for i in items %}
 <div class="card">
-  <div class="slot">{{ i.days_label }}</div>
+  <div class="slot">{{ i.days_label }}{% if i.since %} &middot; since {{ i.since }}{% endif %}</div>
   <div class="name">{{ i.name }}</div>
   {% if i.amount %}<p class="last">{{ i.amount }}</p>{% endif %}
   {% if i.note %}<p class="last">{{ i.note }}</p>{% endif %}
@@ -23,6 +23,21 @@
 {% endfor %}
 <a class="btn small" href="/diet/new?kind={{ kind }}">Add {{ "food" if kind == "food" else "a drink" }}</a>
 {% endfor %}
+
+{% if stopped %}
+<h2 class="slot" style="margin-top:24px">Stopped</h2>
+{% for i in stopped %}
+<div class="card" style="opacity:.72">
+  <div class="slot">{% if i.since %}{{ i.since }} {% endif %}&ndash; {{ i.stopped }}</div>
+  <div class="name">{{ i.name }}</div>
+  <p class="last">{{ i.days_label }}{% if i.amount %} &middot; {{ i.amount }}{% endif %}</p>
+  {% if i.note %}<p class="last">{{ i.note }}</p>{% endif %}
+  <div class="actions">
+    <a class="btn ghost small" href="/diet/{{ i.id }}/edit">Edit</a>
+  </div>
+</div>
+{% endfor %}
+{% endif %}
 
 {% if legacy %}
 <h2 class="slot" style="margin-top:24px">Your earlier description</h2>

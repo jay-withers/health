@@ -90,7 +90,7 @@ def sample_log(today: date | None = None) -> Log:
         sessions=_sessions(block, started),
         achievements=_achievements(now),
         conditions=_conditions(now),
-        diet_items=_diet_items(),
+        diet_items=_diet_items(now),
         medications=_medications(now),
         goals=_goals(now),
         insights=_insights(now),
@@ -192,12 +192,26 @@ def _conditions(now: date) -> tuple[Condition, ...]:
     )
 
 
-def _diet_items() -> tuple[DietItem, ...]:
+def _diet_items(now: date) -> tuple[DietItem, ...]:
     # Sorted by (kind, id), the order `Log.to_json` writes them in. Days
-    # spread from every day to less than weekly, so every label shows.
+    # spread from every day to less than weekly, so every label shows; one
+    # with a start date and one stopped, so both show too.
     return (
         DietItem(id="sample-beer", name="Beer", kind="drink", days_per_week=1, amount="2 pints"),
-        DietItem(id="sample-coffee", name="Coffee", kind="drink", amount="2 cups"),
+        DietItem(
+            id="sample-coffee",
+            name="Coffee",
+            kind="drink",
+            amount="2 cups",
+            since=(now - timedelta(days=20)).isoformat(),
+        ),
+        DietItem(
+            id="sample-energy-drink",
+            name="Energy drink",
+            kind="drink",
+            days_per_week=3,
+            stopped=(now - timedelta(days=12)).isoformat(),
+        ),
         DietItem(id="sample-chicken-rice", name="Chicken and rice", days_per_week=5),
         DietItem(
             id="sample-porridge",

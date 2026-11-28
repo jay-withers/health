@@ -19,7 +19,7 @@ import urllib.request
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
-from .model import GARMIN_ZONE_COUNT, Insight, Log, SetLog
+from .model import GARMIN_ZONE_COUNT, DietItem, Insight, Log, SetLog
 from .settings import secret
 
 logger = logging.getLogger(__name__)
@@ -64,9 +64,9 @@ SYSTEM_PROMPT = (
     "that some medications affect heart rate, recovery or performance when "
     "reading the Garmin data, and never advise starting, stopping or changing "
     "a medication. Start dates are given, and anything stopped or resolved "
-    "in the last few weeks is listed: a medication started or stopped "
-    "recently is a likely reason for a change in heart rate, sleep or "
-    "performance, and an injury or condition resolved recently means "
+    "in the last few weeks is listed: a medication, food or drink started, "
+    "changed or stopped recently is a likely reason for a change in heart "
+    "rate, sleep or performance, and an injury or condition resolved recently means "
     "building back gradually rather than training as if it never happened. "
     "When their age is given, let it inform what counts as good "
     "progress and how much recovery to expect, without dwelling on it. "
@@ -121,7 +121,7 @@ def _prompt(log: Log, today: date) -> str:
 
     ended_since = _ended_since(today)
     lines.extend(_condition_lines(log, ended_since))
-    lines.extend(_diet_lines(log))
+    lines.extend(_diet_lines(log, ended_since))
     lines.extend(_medication_lines(log, ended_since))
 
     lines.append("\nActive goals:")
@@ -180,19 +180,21 @@ def _previous_lines(log: Log, today: date) -> str:
     return f"\n\nThe previous summary ({recent[-1].week_of}), not to repeat:\n{summary}"
 
 
-def _diet_lines(log: Log) -> list[str]:
-    """A typical week's food and drink, most often first, with how often."""
+def _diet_lines(log: Log, ended_since: str) -> list[str]:
+    """A typical week's food and drink, most often first, with how often and
+    since when, then anything given up recently."""
     lines = ["\nTypical diet (food and drink in a usual week):"]
-    if not log.diet_items and not log.diet:
-        return [*lines, "- none recorded"]
+    current = {kind: log.diet_items_of(kind) for kind in ("food", "drink")}
+    stopped = [i for i in log.stopped_diet_items if i.stopped >= ended_since]
+    if not any(current.values()) and not log.diet:
+        lines.append("- none recorded")
     for kind, heading in (("food", "Food"), ("drink", "Drinks")):
-        items = log.diet_items_of(kind)
+        items = current[kind]
         if not items:
             continue
         lines.append(f"{heading}:")
         for i in items:
-            what = f"{i.name} ({i.amount})" if i.amount else i.name
-            line = f"- {what}: {i.days_label}"
+            line = f"- {_diet_what(i)}: {i.days_label}{_since(i.since)}"
             lines.append(f"{line}; {i.note}" if i.note else line)
     # A description saved before the diet was a list is still what was said
     # about the diet, until it is deleted. Only the latest: earlier ones were
@@ -209,7 +211,14 @@ def _diet_lines(log: Log) -> list[str]:
         ]
         if any(figures):
             lines.append(f"- a typical day: {', '.join(f for f in figures if f)}")
+    if stopped:
+        lines.append(f"Stopped in the last {RECENTLY_ENDED_WEEKS} weeks:")
+        lines.extend(f"- {_diet_what(i)}, {i.days_label}: stopped {i.stopped}" for i in stopped)
     return lines
+
+
+def _diet_what(item: DietItem) -> str:
+    return f"{item.name} ({item.amount})" if item.amount else item.name
 
 
 def _ended_since(today: date) -> str:
