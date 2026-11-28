@@ -371,6 +371,11 @@ class DietItem:
     Not a food diary: the list is the typical week, edited when it changes,
     so nothing has to be entered day by day. `days_per_week` 0 means less
     than weekly, still worth listing (a takeaway, a weekend's drinks).
+
+    `since` is when it started being had this way (blank when unknown, as
+    for anything listed before v0.59.0), so the insight can tell a change
+    from a habit. `stopped` is when it was given up: kept rather than
+    deleted, so cutting something out is a change the insight can see.
     """
 
     id: str
@@ -379,6 +384,8 @@ class DietItem:
     days_per_week: int = 7
     amount: str = ""
     note: str = ""
+    since: str = ""
+    stopped: str = ""
 
     @property
     def days_label(self) -> str:
@@ -395,10 +402,10 @@ class DietItem:
             "kind": self.kind,
             "days_per_week": self.days_per_week,
         }
-        if self.amount:
-            payload["amount"] = self.amount
-        if self.note:
-            payload["note"] = self.note
+        for key in ("amount", "note", "since", "stopped"):
+            value = getattr(self, key)
+            if value:
+                payload[key] = value
         return payload
 
     @classmethod
@@ -411,6 +418,8 @@ class DietItem:
             days_per_week=int(days if days is not None else 7),
             amount=str(payload.get("amount", "")),
             note=str(payload.get("note", "")),
+            since=str(payload.get("since", "")),
+            stopped=str(payload.get("stopped", "")),
         )
 
 
@@ -949,11 +958,22 @@ class Log:
         return replace(self, conditions=tuple(c for c in self.conditions if c.id != condition_id))
 
     def diet_items_of(self, kind: str) -> tuple[DietItem, ...]:
-        """One section of the diet, most often first, then A to Z."""
+        """One section of the current diet, most often first, then A to Z."""
         return tuple(
             sorted(
-                (i for i in self.diet_items if i.kind == kind),
+                (i for i in self.diet_items if i.kind == kind and not i.stopped),
                 key=lambda i: (-i.days_per_week, i.name.lower()),
+            )
+        )
+
+    @property
+    def stopped_diet_items(self) -> tuple[DietItem, ...]:
+        """What was given up, most recently first, then A to Z."""
+        return tuple(
+            sorted(
+                sorted((i for i in self.diet_items if i.stopped), key=lambda i: i.name.lower()),
+                key=lambda i: i.stopped,
+                reverse=True,
             )
         )
 

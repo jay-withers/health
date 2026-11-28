@@ -106,9 +106,18 @@ def diet_item(
     days_per_week: int = 7,
     amount: str = "",
     note: str = "",
+    since: str = "",
+    stopped: str = "",
 ) -> DietItem:
     return DietItem(
-        id=id, name=name, kind=kind, days_per_week=days_per_week, amount=amount, note=note
+        id=id,
+        name=name,
+        kind=kind,
+        days_per_week=days_per_week,
+        amount=amount,
+        note=note,
+        since=since,
+        stopped=stopped,
     )
 
 

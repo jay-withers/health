@@ -109,6 +109,8 @@ def test_it_has_food_and_drink_and_meds_in_both_states(log):
     assert {i.kind for i in log.diet_items} == {"food", "drink"}
     assert {i.days_per_week for i in log.diet_items} >= {0, 7}
     assert any(i.amount for i in log.diet_items)
+    assert any(i.since for i in log.diet_items)
+    assert any(i.stopped for i in log.diet_items)
     assert any(m.status == "active" for m in log.medications)
     assert any(m.status == "stopped" for m in log.medications)
 

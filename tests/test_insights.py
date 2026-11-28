@@ -318,6 +318,39 @@ def test_prompt_lists_food_then_drinks_most_often_first():
     ) in prompt
 
 
+def test_prompt_gives_a_diet_item_s_start_and_recent_stops():
+    log = Log(
+        diet_items=(
+            diet_item(id="i1", name="Coffee", kind="drink", since="2026-09-01"),
+            diet_item(
+                id="i2",
+                name="Beer",
+                kind="drink",
+                days_per_week=2,
+                amount="2 pints",
+                stopped="2026-09-10",
+            ),
+            diet_item(id="i3", name="Cola", kind="drink", stopped="2026-07-01"),
+        )
+    )
+    prompt = _prompt(log, date(2026, 9, 15))
+    assert (
+        "Drinks:\n- Coffee: every day (since 2026-09-01)\n"
+        f"Stopped in the last {RECENTLY_ENDED_WEEKS} weeks:\n"
+        "- Beer (2 pints), 2 days a week: stopped 2026-09-10"
+    ) in prompt
+    assert "Cola" not in prompt
+
+
+def test_a_diet_with_everything_stopped_says_none_then_what_stopped():
+    log = Log(diet_items=(diet_item(name="Beer", kind="drink", stopped="2026-09-10"),))
+    prompt = _prompt(log, date(2026, 9, 15))
+    assert (
+        "Typical diet (food and drink in a usual week):\n- none recorded\n"
+        f"Stopped in the last {RECENTLY_ENDED_WEEKS} weeks:\n- Beer, every day: stopped 2026-09-10"
+    ) in prompt
+
+
 def test_prompt_says_when_no_diet_or_medication_is_recorded():
     prompt = _prompt(Log(), date(2026, 9, 15))
     assert "Typical diet (food and drink in a usual week):\n- none recorded" in prompt

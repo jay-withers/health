@@ -1682,6 +1682,116 @@ def test_editing_a_diet_item(client, seeded):
     assert [(i.id, i.days_per_week, i.amount) for i in edited] == [(item_id, 3, "1 cup")]
 
 
+def test_a_new_diet_item_s_since_defaults_to_today_and_takes_a_date(client, seeded, monkeypatch):
+    monkeypatch.setattr("health.api.routes._today", lambda: date(2026, 9, 15))
+    login(client)
+    assert 'name="since" value="2026-09-15"' in client.get("/diet/new").text
+
+    client.post("/diet", data={"name": "Coffee", "kind": "drink", "since": "2026-09-01"})
+    client.post("/diet", data={"name": "Tea", "kind": "drink", "since": ""})
+    items = {i.name: i for i in store.load()[0].diet_items}
+    assert (items["Coffee"].since, items["Tea"].since) == ("2026-09-01", "")
+    assert "every day &middot; since 2026-09-01" in client.get("/diet").text
+
+
+def test_a_diet_item_s_since_must_be_a_date(client, seeded):
+    login(client)
+    response = client.post("/diet", data={"name": "Coffee", "since": "last week"})
+    assert response.status_code == 422
+    assert store.load()[0].diet_items == ()
+
+
+def test_changing_how_often_or_how_much_moves_since_to_today(client, seeded, monkeypatch):
+    monkeypatch.setattr("health.api.routes._today", lambda: date(2026, 9, 15))
+    login(client)
+    form = {"name": "Beer", "kind": "drink", "days_per_week": "3", "since": "2026-01-01"}
+    client.post("/diet", data=form)
+    item_id = store.load()[0].diet_items[0].id
+
+    client.post(f"/diet/{item_id}", data={**form, "note": "with friends"})
+    assert store.load()[0].diet_items[0].since == "2026-01-01"
+
+    client.post(f"/diet/{item_id}", data={**form, "days_per_week": "1"})
+    assert store.load()[0].diet_items[0].since == "2026-09-15"
+
+    client.post(f"/diet/{item_id}", data={**form, "amount": "2 pints", "since": "2026-09-08"})
+    assert store.load()[0].diet_items[0].since == "2026-09-08"
+
+
+def test_an_edit_without_a_since_field_keeps_the_date(client, seeded):
+    login(client)
+    client.post("/diet", data={"name": "Coffee", "since": "2026-01-01"})
+    item_id = store.load()[0].diet_items[0].id
+    client.post(f"/diet/{item_id}", data={"name": "Coffee", "note": "black"})
+    assert store.load()[0].diet_items[0].since == "2026-01-01"
+
+
+def test_stopping_a_diet_item_moves_it_to_the_stopped_list(client, seeded, monkeypatch):
+    monkeypatch.setattr("health.api.routes._today", lambda: date(2026, 9, 15))
+    login(client)
+    client.post("/diet", data={"name": "Beer", "kind": "drink", "since": "2026-01-01"})
+    item_id = store.load()[0].diet_items[0].id
+    assert f'action="/diet/{item_id}/stop"' in client.get(f"/diet/{item_id}/edit").text
+
+    assert client.post(f"/diet/{item_id}/stop").status_code == 303
+    assert store.load()[0].diet_items[0].stopped == "2026-09-15"
+    page = client.get("/diet").text
+    assert page.index(">Drinks<") < page.index("Nothing listed.", page.index(">Drinks<"))
+    assert page.index(">Stopped<") < page.index("Beer")
+    assert "2026-01-01 &ndash; 2026-09-15" in page
+    assert f'action="/diet/{item_id}/stop"' not in client.get(f"/diet/{item_id}/edit").text
+
+    # Resubmitted: the day it stopped doesn't move.
+    monkeypatch.setattr("health.api.routes._today", lambda: date(2026, 9, 20))
+    client.post(f"/diet/{item_id}/stop")
+    assert store.load()[0].diet_items[0].stopped == "2026-09-15"
+
+
+def test_a_since_in_the_future_or_after_the_stop_is_refused(client, seeded, monkeypatch):
+    monkeypatch.setattr("health.api.routes._today", lambda: date(2026, 9, 15))
+    login(client)
+    assert client.post("/diet", data={"name": "Tea", "since": "2026-09-16"}).status_code == 422
+    client.post("/diet", data={"name": "Beer", "since": "2026-01-01"})
+    item_id = store.load()[0].diet_items[0].id
+    store.update(lambda log: log.with_diet_item(replace(log.diet_items[0], stopped="2026-06-01")))
+    response = client.post(f"/diet/{item_id}", data={"name": "Beer", "since": "2026-07-01"})
+    assert response.status_code == 422
+    assert store.load()[0].diet_items[0].since == "2026-01-01"
+
+
+def test_editing_a_stopped_item_corrects_it_without_moving_since(client, seeded, monkeypatch):
+    monkeypatch.setattr("health.api.routes._today", lambda: date(2026, 9, 15))
+    login(client)
+    form = {"name": "Beer", "kind": "drink", "days_per_week": "3", "since": "2026-01-01"}
+    client.post("/diet", data=form)
+    item_id = store.load()[0].diet_items[0].id
+    client.post(f"/diet/{item_id}/stop")
+    page = client.get(f"/diet/{item_id}/edit").text
+    assert "Stopped 2026-09-15." in page
+    assert "moves to today" not in page
+
+    client.post(f"/diet/{item_id}", data={**form, "amount": "2 pints"})
+    item = store.load()[0].diet_items[0]
+    assert (item.since, item.amount, item.stopped) == ("2026-01-01", "2 pints", "2026-09-15")
+
+
+def test_still_having_a_stopped_item_puts_it_back(client, seeded, monkeypatch):
+    monkeypatch.setattr("health.api.routes._today", lambda: date(2026, 9, 15))
+    login(client)
+    client.post("/diet", data={"name": "Coffee", "kind": "drink", "since": "2026-01-01"})
+    item_id = store.load()[0].diet_items[0].id
+    client.post(f"/diet/{item_id}/stop")
+    assert f'action="/diet/{item_id}/resume"' in client.get(f"/diet/{item_id}/edit").text
+
+    assert client.post(f"/diet/{item_id}/resume").status_code == 303
+    item = store.load()[0].diet_items[0]
+    assert (item.since, item.stopped) == ("2026-01-01", "")
+    assert ">Stopped<" not in client.get("/diet").text
+    # Resubmitted on a current item: nothing to undo.
+    assert client.post(f"/diet/{item_id}/resume").status_code == 303
+    assert store.load()[0].diet_items[0] == item
+
+
 def test_deleting_a_diet_item(client, seeded):
     login(client)
     client.post("/diet", data={"name": "Coffee", "kind": "drink"})

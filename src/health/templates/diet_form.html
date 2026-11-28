@@ -31,10 +31,23 @@
            value="{{ item.amount if item else '' }}">
     <label class="slot" for="note" style="display:block;margin-top:10px">Note (optional)</label>
     <input type="text" id="note" name="note" autocomplete="off" value="{{ item.note if item else '' }}">
+    <label class="slot" for="since" style="display:block;margin-top:10px">Since (optional)</label>
+    <input type="date" id="since" name="since" value="{{ today }}">
+    {% if item and item.stopped %}<p class="last">Stopped {{ item.stopped }}.</p>
+    {% elif item %}<p class="last">Change how often or how much and this moves to today, when the new way started. Pick a different date to set it yourself.</p>{% endif %}
   </div>
   <button type="submit">{% if item %}Save{% else %}Add{% endif %}</button>
 </form>
 
+{% if item and item.stopped %}
+<form method="post" action="/diet/{{ item.id }}/resume">
+  <button type="submit" class="btn ghost small">Still having this</button>
+</form>
+{% elif item %}
+<form method="post" action="/diet/{{ item.id }}/stop">
+  <button type="submit" class="btn ghost small">Stopped having this</button>
+</form>
+{% endif %}
 {% if item %}
 <form method="post" action="/diet/{{ item.id }}/delete" data-confirm="Delete this from your diet?">
   <button type="submit" class="btn ghost small">Delete</button>

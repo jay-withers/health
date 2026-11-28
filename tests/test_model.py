@@ -32,7 +32,10 @@ def test_round_trips_through_json():
         sessions=(session("2026-09-15", "2026-09-01", "A", entry()),),
         achievements=(achievement(),),
         conditions=(condition(),),
-        diet_items=(diet_item(id="i2", kind="drink"), diet_item(amount="one bowl", note="am")),
+        diet_items=(
+            diet_item(id="i2", kind="drink", since="2026-09-01", stopped="2026-09-10"),
+            diet_item(amount="one bowl", note="am"),
+        ),
         diet=(diet(calories=2400, protein_g=160),),
         medications=(medication(note="with breakfast"),),
         goals=(goal(),),
@@ -568,6 +571,20 @@ def test_with_diet_item_replaces_by_id():
     assert [(i.id, i.days_per_week) for i in edited.diet_items] == [("i1", 3)]
     added = log.with_diet_item(diet_item(id="i2"))
     assert [i.id for i in added.diet_items] == ["i1", "i2"]
+
+
+def test_a_stopped_diet_item_leaves_its_section_for_the_stopped_list():
+    log = Log(
+        diet_items=(
+            diet_item(id="i1", name="Porridge"),
+            diet_item(id="i2", name="toast", stopped="2026-09-01"),
+            diet_item(id="i3", name="Beer", kind="drink", stopped="2026-09-10"),
+            diet_item(id="i4", name="Bagel", stopped="2026-09-01"),
+        )
+    )
+    assert [i.id for i in log.diet_items_of("food")] == ["i1"]
+    assert log.diet_items_of("drink") == ()
+    assert [i.id for i in log.stopped_diet_items] == ["i3", "i4", "i2"]
 
 
 def test_without_diet_item_removes_by_id():
