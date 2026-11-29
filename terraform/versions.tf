@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.6"
+  required_version = ">= 1.9"
 
   # Partial: per-environment values live in backends/<env>.hcl.
   #   terraform init -backend-config=backends/dev.hcl
@@ -15,7 +15,7 @@ terraform {
     # is visible.
     random = {
       source  = "hashicorp/random"
-      version = ">= 3.3.2"
+      version = "~> 3.0"
     }
   }
 }
