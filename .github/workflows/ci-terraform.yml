@@ -66,6 +66,7 @@ jobs:
     needs: plan
     if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Verify the plan job
         env:

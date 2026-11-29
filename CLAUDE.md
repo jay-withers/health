@@ -358,6 +358,18 @@ README's Backups section covers setup and restoring.
   image with no `backup` subcommand. It fails every night, and the
   job-failure alert says so, until a release with it deploys again.
 
+## Decisions not to re-litigate
+
+The long-form ones have their own sections above; one line each here so a
+review finds them all in one place.
+
+- [The tenant split](#the-tenant-split--do-not-undo-this): the Container
+  Apps environment stays in azure-container-apps, read here by name.
+- [The `command` decision](#the-command-decision--do-not-undo-this): the
+  image's `ENTRYPOINT` plus `args`, never `command`.
+- [Names that still say gymlog](#names-that-still-say-gymlog-leave-them):
+  leave them.
+
 ## Commit messages
 
 Conventional Commits, enforced by commitlint at commit-msg time. The
