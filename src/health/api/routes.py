@@ -343,22 +343,29 @@ def _day_label(log: Log, session: Session) -> str:
     return (day.label if day else "") or session.day
 
 
-def _vs_last_time(log: Log, session: Session, entry: Entry) -> tuple[str, str] | None:
-    """↑, = or ↓, and a label saying so, for `entry`'s top set against the last
-    session before `session` that trained the same exercise with sets.
+def _sessions_before(log: Log, session: Session) -> tuple[Session, ...]:
+    """Every session logged before `session`, newest first.
 
-    The same exercise however typed, in any block; "before" in log order on a
-    shared date, as everywhere. Heavier wins, then more reps, as `top_set`
-    picks. None for a set-less entry or a first time.
+    "Before" in log order on a shared date, as everywhere.
+    """
+    ordered = sorted(log.sessions, key=lambda s: s.date)
+    # By identity: two sessions can be equal field for field.
+    position = next(i for i, s in enumerate(ordered) if s is session)
+    return tuple(reversed(ordered[:position]))
+
+
+def _vs_last_time(before: Iterable[Session], entry: Entry) -> tuple[str, str] | None:
+    """↑, = or ↓, and a label saying so, for `entry`'s top set against the
+    newest session in `before` that trained the same exercise with sets.
+
+    The same exercise however typed, in any block. Heavier wins, then more
+    reps, as `top_set` picks. None for a set-less entry or a first time.
     """
     top = entry.top_set
     if top is None:
         return None
-    ordered = sorted(log.sessions, key=lambda s: s.date)
     key = _exercise_key(entry.exercise)
-    # By identity: two sessions can be equal field for field.
-    position = next(i for i, s in enumerate(ordered) if s is session)
-    for earlier in reversed(ordered[:position]):
+    for earlier in before:
         found = next(
             (e for e in _merged_spellings(earlier.entries) if _exercise_key(e.exercise) == key),
             None,
@@ -383,6 +390,7 @@ def _vs_last_time(log: Log, session: Session, entry: Entry) -> tuple[str, str] |
 def session_view(request: Request, when: str = Query("", alias="date"), day: str = "") -> Any:
     log, _etag = store.load()
     found = log.session_on(when, day)
+    before = _sessions_before(log, found) if found else ()
     return templates.TemplateResponse(
         request,
         "session_view.html",
@@ -390,14 +398,11 @@ def session_view(request: Request, when: str = Query("", alias="date"), day: str
             "session": found,
             "date": when,
             "day_label": _day_label(log, found) if found else day,
-            "entries": (
-                tuple(
-                    (entry, entry.top_set, _vs_last_time(log, found, entry))
-                    for entry in found.entries
-                )
-                if found
-                else ()
-            ),
+            "entries": tuple(
+                (entry, entry.top_set, _vs_last_time(before, entry)) for entry in found.entries
+            )
+            if found
+            else (),
         },
         # An old link, or a typed URL: the page says so, with the way back.
         status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
@@ -790,18 +795,19 @@ def _muscle(log: Log, slot: str) -> tuple[str, frozenset[str]] | None:
 @router.get("/exercises", response_class=HTMLResponse, include_in_schema=False)
 def exercises(request: Request, slot: str = "", every: bool = Query(False, alias="all")) -> Any:
     log, _etag = store.load()
-    if not slot.strip() and not every:
+    slot = slot.strip()
+    if not slot and not every:
         return templates.TemplateResponse(
             request, "exercises.html", {"muscles": tuple(name for name, _ in _muscles(log))}
         )
     listed = sorted(_every_exercise(log), key=lambda found: _a_to_z(found[0]))
-    if slot.strip():
+    if slot:
         muscle = _muscle(log, slot)
         if muscle is None:
             return templates.TemplateResponse(
                 request,
                 "exercise_list.html",
-                {"muscle": slot.strip(), "exercises": (), "query": ""},
+                {"muscle": slot, "exercises": (), "query": ""},
                 # An old link, or a typed URL: the page says so, with the way back.
                 status_code=status.HTTP_404_NOT_FOUND,
             )
