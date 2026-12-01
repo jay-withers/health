@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ date }} · Health{% endblock %}
 {% block subtitle %}{{ date }}{% if session %} · {{ day_label }}{% endif %}{% endblock %}
-{% block back %}<a class="back" href="/sessions"><span class="arrow">&larr;</span> Recent sessions</a>{% endblock %}
+{% block back %}<a class="back" href="{{ back[0] }}"><span class="arrow">&larr;</span> {{ back[1] }}</a>{% endblock %}
 {% block body %}
 
 {% if session %}

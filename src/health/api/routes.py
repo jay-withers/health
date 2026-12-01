@@ -333,14 +333,15 @@ def recent_sessions(request: Request) -> Any:
 
 
 def _day_label(log: Log, session: Session) -> str:
-    """A session's day as its own block named it, else by its key.
+    """A session's day as its own block named it, else as Strength names a
+    loose day ("Manual"), else by its key.
 
     Its own block, not the current one: day A is a different session in every
     rotation, and the manual day is in none.
     """
     block = log.block(session.block)
     day = block.days.get(session.day) if block else None
-    return (day.label if day else "") or session.day
+    return (day.label if day else "") or LOOSE_DAYS.get(session.day, session.day)
 
 
 def _sessions_before(log: Log, session: Session) -> tuple[Session, ...]:
@@ -387,16 +388,26 @@ def _vs_last_time(before: Iterable[Session], entry: Entry) -> tuple[str, str] | 
 # By query, like an exercise: `/session/{day}` is the logging form, and a
 # session is a date and a day together.
 @router.get("/sessions/view", response_class=HTMLResponse, include_in_schema=False)
-def session_view(request: Request, when: str = Query("", alias="date"), day: str = "") -> Any:
+def session_view(
+    request: Request, when: str = Query("", alias="date"), day: str = "", block: str = ""
+) -> Any:
     log, _etag = store.load()
     found = log.session_on(when, day)
     before = _sessions_before(log, found) if found else ()
+    # Back to the block page it was opened from, else the recent sessions.
+    from_block = log.block(block) if block else None
+    back = (
+        (f"/blocks/view?id={quote(from_block.id, safe='')}", from_block.name or from_block.id)
+        if from_block
+        else ("/sessions", "Recent sessions")
+    )
     return templates.TemplateResponse(
         request,
         "session_view.html",
         {
             "session": found,
             "date": when,
+            "back": back,
             "day_label": _day_label(log, found) if found else day,
             "entries": tuple(
                 (entry, entry.top_set, _vs_last_time(before, entry)) for entry in found.entries
@@ -923,6 +934,7 @@ def _block_ended(log: Log, block: Block) -> str:
 def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
     log, _etag = store.load()
     found = log.block(block_id)
+    trained = {_exercise_key(name) for name, _rows in _every_exercise(log)}
     sessions = (
         tuple(reversed(sorted(log.within_block(found.id).sessions, key=lambda s: s.date)))
         if found
@@ -934,6 +946,15 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
         {
             "block": found,
             "ended": _block_ended(log, found) if found else "",
+            # Prescribed and never logged has no history to open, so no link.
+            "logged": {
+                exercise.name
+                for day in found.days.values()
+                for exercise in day.exercises
+                if _exercise_key(exercise.name) in trained
+            }
+            if found
+            else set(),
             "sessions": tuple((session, _day_label(log, session)) for session in sessions),
         },
         # An old link, or a typed URL: the page says so, with the way back.

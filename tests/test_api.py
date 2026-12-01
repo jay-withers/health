@@ -1253,12 +1253,12 @@ def test_recent_sessions_on_one_date_read_newest_logged_first(client, seeded):
     login(client)
     rows = re.findall(SESSION_DATE + r"\s*<td>([^<]*)</td>", client.get("/sessions").text)
     assert len(rows) == RECENT_SESSIONS
-    assert rows[-1] == ("2026-09-01", "manual")
+    assert rows[-1] == ("2026-09-01", "Manual")
 
     # Both on the page: the later-logged of the two comes first.
     store.update(lambda current: replace(current, sessions=sessions[:2]))
     rows = re.findall(SESSION_DATE + r"\s*<td>([^<]*)</td>", client.get("/sessions").text)
-    assert rows == [("2026-09-01", "manual"), ("2026-09-01", "Tues")]
+    assert rows == [("2026-09-01", "Manual"), ("2026-09-01", "Tues")]
 
 
 def test_recent_sessions_without_a_current_block_still_lists_them(client):
@@ -1277,13 +1277,13 @@ def test_recent_sessions_without_a_current_block_still_lists_them(client):
     assert re.search(r">2026-09-15</a></td>\s*<td>A</td>\s*<td>1</td>", page)
 
 
-def test_recent_sessions_names_a_day_outside_the_block_by_its_key(client, seeded):
+def test_recent_sessions_names_the_manual_day_as_strength_does(client, seeded):
     login(client)
     client.post(
         "/session/manual/extra",
         data={"date": "2026-09-15", "name": "Plank", "slot": "core", "reps_0": "10"},
     )
-    assert re.search(r">2026-09-15</a></td>\s*<td>manual</td>", client.get("/sessions").text)
+    assert re.search(r">2026-09-15</a></td>\s*<td>Manual</td>", client.get("/sessions").text)
 
 
 def test_recent_sessions_before_any_session_says_so(client, seeded):
@@ -1597,9 +1597,12 @@ def test_a_block_shows_its_days_exercises_and_sessions(client, seeded):
     ]
     assert 'href="/exercise?name=Bench%20Press"' in page
     hrefs = [html.unescape(h) for h in re.findall(r'href="(/sessions/view\?[^"]*)"', page)]
-    assert hrefs[0] == "/sessions/view?date=2026-07-09&day=A"
+    assert hrefs[0] == "/sessions/view?date=2026-07-09&day=A&block=2026-07-01"
     detail = client.get(hrefs[0])
     assert detail.status_code == 200
+    # Back to the block it was opened from.
+    assert '<a class="back" href="/blocks/view?id=2026-07-01">' in detail.text
+    assert "&larr;</span> Summer</a>" in detail.text
     assert "8 \u00d7 62.5kg" in detail.text
 
 
@@ -1609,6 +1612,30 @@ def test_the_current_block_opens_too_though_it_isnt_listed(client, seeded):
     page = client.get("/blocks/view?id=2026-10-01")
     assert page.status_code == 200
     assert "<title>Autumn · Health</title>" in page.text
+
+
+@pytest.mark.parametrize("block_id", ["", "nope", "%3Cb%3E"])
+def test_a_session_not_opened_from_a_known_block_leads_back_to_recent_sessions(
+    client, seeded, block_id
+):
+    store.save(_three_blocks())
+    login(client)
+    page = client.get(f"/sessions/view?date=2026-07-09&day=A&block={block_id}").text
+    assert (
+        '<a class="back" href="/sessions"><span class="arrow">&larr;</span> Recent sessions</a>'
+        in (page)
+    )
+
+
+def test_a_block_links_only_the_exercises_with_a_history(client, seeded):
+    """Prescribed and never logged: plain text, not a link to a 404."""
+    store.save(_three_blocks())
+    login(client)
+    page = client.get("/blocks/view?id=2026-07-01").text
+    assert 'href="/exercise?name=Bench%20Press"' in page
+    assert 'href="/exercise?name=Row"' in page
+    assert "<td>Sled Push</td>" in page
+    assert "/exercise?name=Sled%20Push" not in page
 
 
 def test_a_block_with_no_sessions_says_so(client, seeded):

@@ -16,7 +16,7 @@
     {% for e in day.exercises %}
     <tr>
       <td>{{ e.slot | muscle }}</td>
-      <td><a href="/exercise?name={{ e.name | urlencode }}">{{ e.name }}</a></td>
+      <td>{% if e.name in logged %}<a href="/exercise?name={{ e.name | urlencode }}">{{ e.name }}</a>{% else %}{{ e.name }}{% endif %}</td>
       <td>{{ e.sets if e.tracked else "" }}</td>
       <td>{{ e.rep_range_label }}</td>
       <td>{{ e.rest_label }}</td>
@@ -34,7 +34,7 @@
     <tr><th>Date</th><th>Day</th><th>Exercises</th></tr>
     {% for session, day_label in sessions %}
     <tr>
-      <td><a href="/sessions/view?date={{ session.date | urlencode }}&amp;day={{ session.day | urlencode }}">{{ session.date }}</a></td>
+      <td><a href="/sessions/view?date={{ session.date | urlencode }}&amp;day={{ session.day | urlencode }}&amp;block={{ block.id | urlencode }}">{{ session.date }}</a></td>
       <td>{{ day_label }}</td>
       <td>{{ session.entries | length }}</td>
     </tr>
