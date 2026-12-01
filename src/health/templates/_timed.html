@@ -1,0 +1,10 @@
+{# A set-less exercise (the finisher): done, and timed when someone remembered the clock. #}
+<table>
+  <tr><th>Date</th><th>Time</th></tr>
+  {% for date, entry in rows %}
+  <tr>
+    <td>{{ date }}</td>
+    <td>{{ entry.time_label or "done" }}</td>
+  </tr>
+  {% endfor %}
+</table>

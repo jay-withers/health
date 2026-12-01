@@ -21,6 +21,8 @@ PAGES = [
     "/session/B",
     "/session/manual",
     "/history/chest",
+    "/exercises",
+    "/exercises/DB%20Step%20Ups",
     "/block",
     "/block/edit",
     "/achievements",

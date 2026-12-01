@@ -19,15 +19,7 @@
 {% for name, rows, best in exercises %}
 <section class="exercise">
   <h2 class="name">{{ name }}</h2>
-  <table>
-    <tr><th>Date</th><th>Top set</th></tr>
-    {% for date, top in rows %}
-    <tr>
-      <td>{{ date }}</td>
-      <td>{{ top.reps }} × {{ "%g" % top.weight }}kg{% if loop.index0 == best %} ▲{% endif %}</td>
-    </tr>
-    {% endfor %}
-  </table>
+  {% include "_top_sets.html" %}
 </section>
 {% endfor %}
 {% endif %}
@@ -36,15 +28,7 @@
 {% for name, rows in untracked %}
 <section class="exercise">
   <h2 class="name">{{ name }}</h2>
-  <table>
-    <tr><th>Date</th><th>Time</th></tr>
-    {% for date, entry in rows %}
-    <tr>
-      <td>{{ date }}</td>
-      <td>{{ entry.time_label or "done" }}</td>
-    </tr>
-    {% endfor %}
-  </table>
+  {% include "_timed.html" %}
 </section>
 {% endfor %}
 

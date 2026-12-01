@@ -1,0 +1,10 @@
+{# One exercise's heaviest set per session, newest first, its best marked. #}
+<table>
+  <tr><th>Date</th><th>Top set</th></tr>
+  {% for date, top in rows %}
+  <tr>
+    <td>{{ date }}</td>
+    <td>{{ top.reps }} × {{ "%g" % top.weight }}kg{% if loop.index0 == best %} ▲{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>

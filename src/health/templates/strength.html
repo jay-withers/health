@@ -27,7 +27,12 @@
 
 <div style="margin-top:20px">{% include "_recovery.html" %}</div>
 
-<h2 class="slot" style="margin-top:24px">History by slot</h2>
+<h2 class="slot" style="margin-top:24px">History by exercise</h2>
+<div class="chips">
+  <a class="chip" href="/exercises">Every exercise, A to Z</a>
+</div>
+
+<h2 class="slot">History by slot</h2>
 <div class="chips">
   {% for slot in slots %}
     <a class="chip" href="/history/{{ slot }}">{{ slot }}</a>

@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from appkit import csrf
 from appkit import manifest as app_manifest
@@ -578,10 +579,82 @@ def _by_exercise[T](rows: Iterable[tuple[str, T]]) -> tuple[tuple[str, tuple[T, 
     names: dict[str, str] = {}
     grouped: dict[str, list[T]] = {}
     for exercise, row in rows:
-        key = exercise.strip().casefold()
+        key = _exercise_key(exercise)
         names.setdefault(key, exercise.strip())
         grouped.setdefault(key, []).append(row)
     return tuple((names[key], tuple(found)) for key, found in grouped.items())
+
+
+def _exercise_key(name: str) -> str:
+    """One exercise however it was typed: case and surrounding space aside."""
+    return name.strip().casefold()
+
+
+def _every_exercise(log: Log) -> tuple[tuple[str, tuple[tuple[str, Entry], ...]], ...]:
+    """Every exercise ever logged, as (name, (date, entry) newest first).
+
+    Across every slot, block and day, extras and the finisher included: the
+    slot pages answer "what has this slot been", this answers "what has this
+    movement done", whichever slot it was trained in. A nameless entry has
+    nothing to list or link, so it is left out.
+    """
+    sessions = sorted(log.sessions, key=lambda s: s.date, reverse=True)
+    return tuple(
+        (name, rows)
+        for name, rows in _by_exercise(
+            (entry.exercise, (session.date, entry))
+            for session in sessions
+            for entry in session.entries
+        )
+        if name
+    )
+
+
+def _exercise_href(name: str) -> str:
+    """The exercise's page. Quoted whole, `/` too: names are free text."""
+    return "/exercises/" + quote(name, safe="")
+
+
+@router.get("/exercises", response_class=HTMLResponse, include_in_schema=False)
+def exercises(request: Request) -> Any:
+    log, _etag = store.load()
+    listed = sorted(_every_exercise(log), key=lambda found: _exercise_key(found[0]))
+    return templates.TemplateResponse(
+        request,
+        "exercises.html",
+        {
+            "exercises": tuple(
+                (name, _exercise_href(name), rows[0][0], len(rows)) for name, rows in listed
+            ),
+        },
+    )
+
+
+# `:path` so a name with a `/` in it, quoted as %2F, still reaches here:
+# the router matches on the decoded path.
+@router.get("/exercises/{name:path}", response_class=HTMLResponse, include_in_schema=False)
+def exercise_history(request: Request, name: str) -> Any:
+    log, _etag = store.load()
+    key = _exercise_key(name)
+    # Shown as most recently typed, not as the URL spelled it.
+    name, found = next(
+        ((shown, rows) for shown, rows in _every_exercise(log) if _exercise_key(shown) == key),
+        (name, ()),
+    )
+    loaded = tuple((day, top) for day, entry in found if (top := entry.top_set) is not None)
+    untracked = tuple((day, entry) for day, entry in found if entry.top_set is None)
+    return templates.TemplateResponse(
+        request,
+        "exercise.html",
+        {
+            "name": name,
+            "rows": loaded,
+            "best": _best(loaded) if loaded else None,
+            "untracked": untracked,
+        },
+        # An old link, or a typed URL: the page says so, with the way back.
+        status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
+    )
 
 
 # --- blocks ------------------------------------------------------------------
