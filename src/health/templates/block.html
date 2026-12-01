@@ -20,8 +20,9 @@
 
   <p class="last">
     Change whichever movements and rep ranges you want. Anything left as it is
-    carries over. Sets and rest come with the slot; history is keyed on the slot,
-    so swapping an exercise adds to the record rather than resetting it.
+    carries over. Sets and rest come with the slot. Each exercise keeps its own
+    history (History by exercise), so a movement you come back to picks up
+    where it left off.
   </p>
 
   {% for key, day in block.days | dictsort %}
