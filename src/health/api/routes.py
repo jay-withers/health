@@ -410,7 +410,9 @@ def session_view(
             "back": back,
             "day_label": _day_label(log, found) if found else day,
             "entries": tuple(
-                (entry, entry.top_set, _vs_last_time(before, entry)) for entry in found.entries
+                (entry, entry.top_set, _vs_last_time(before, entry))
+                # One row per exercise however typed, as on every other page.
+                for entry in _merged_spellings(found.entries)
             )
             if found
             else (),

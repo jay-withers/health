@@ -2593,6 +2593,30 @@ def test_a_session_compares_each_top_set_with_the_last_time(client, seeded):
     assert vs("2026-10-04") == ("↓", "down on last time: 6 \u00d7 25kg")
 
 
+def test_one_exercise_typed_two_ways_in_a_session_is_one_row(client, seeded):
+    """Regression: "ab wheel" and "AB WHEEL" in one session were two rows,
+    each with its own arrow, where every other page shows one."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "manual", entry("Ab Wheel", "core", (11, 0.0))),
+                session(
+                    "2026-09-03",
+                    "2026-09-01",
+                    "manual",
+                    entry("ab wheel", "core", (10, 0.0)),
+                    entry("AB WHEEL", "core", (12, 0.0)),
+                ),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/sessions/view?date=2026-09-03&day=manual").text
+    assert _vs(page) == [("AB WHEEL", "↑", "up on last time: 11 \u00d7 0kg")]
+    assert '10 \u00d7 0kg · <strong title="Top set">12 \u00d7 0kg</strong>' in page
+
+
 def test_last_time_on_a_shared_date_is_the_one_logged_before(client, seeded):
     store.save(
         Log(
