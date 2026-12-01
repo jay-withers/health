@@ -120,7 +120,9 @@ now lives under `/strength` rather than at the root. `/` is a light home page
 linking to it and to the sections below, and it is where the
 installed-to-home-screen phone icon opens.
 
-Eight sections that are not derived from sets and reps:
+Ten sections that are not derived from sets and reps. Running, Fitness &
+recovery and Weekly summary sit right after Strength Training on the home
+page; there is no Insights page any more, and `/insights` redirects to `/`.
 
 - **Achievements** (`/achievements`) — a free-text, append-only list of
   milestones. Never edited, only added to.
@@ -156,9 +158,7 @@ Eight sections that are not derived from sets and reps:
   reason for a change in heart rate, sleep or performance. So medication
   names reach DeepSeek. Both prompts tell the
   model never to advise starting, stopping or changing a medication.
-- **Insights** (`/insights`) — an index linking to the AI, HR zone, running
-  and fitness sub-pages, not a page in its own right (Strength insights open
-  from Strength Training). **AI Insights** (`/insights/ai`) is a DeepSeek-generated
+- **Weekly summary** (`/insights/ai`, its own home tile) — a DeepSeek-generated
   summary of the week, dated by when it was generated rather than the week it
   covers, written on a weekly schedule by
   `azurerm_container_app_job.insight` (`terraform/main.container-apps-job.tf`).
@@ -184,6 +184,9 @@ Eight sections that are not derived from sets and reps:
   (Sundays at 20:00 UTC) also emails the insight through Resend to
   `INSIGHT-EMAIL-TO`; the button doesn't, since whoever pressed it is already
   looking at the result.
+- **Running** (`/running`) — tiles for Running insights, HR zones and
+  **Runs** (`/running/runs`): synced runs, treadmill included, newest first,
+  with distance, time, pace and average heart rate.
   **HR Zone Insights** (`/insights/hr-zones`) is a read-only summary — a
   segmented bar plus minutes and percentage per zone, this week and over the
   last 30 days — computed from whatever Garmin sync (below) has synced; it
@@ -208,6 +211,10 @@ Eight sections that are not derived from sets and reps:
   Scoped to `activity_type == "running"`, unlike the zone breakdown: a
   cycling or swimming session's metres would no longer mean anything folded
   into a running total the way its heart-rate zones still do.
+- **Fitness & recovery** (`/fitness`) — the recovery card, then tiles for
+  **Fitness insights** (`/insights/fitness`: steps, resting heart rate and
+  sleep) and **Days** (`/fitness/days`): Garmin's daily summaries, newest
+  first.
 - **Garmin** (`/garmin`) — a cut-down browser (not a full analysis surface;
   that's HR Zone Insights above) for the last 90 days of activities and daily
   summaries (steps, resting heart rate, sleep) synced from a personal Garmin
