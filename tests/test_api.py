@@ -3798,6 +3798,14 @@ def test_a_run_of_100_m_or_more_shows_distance_and_pace():
     assert card["pace"] == "5:00 /km"
 
 
+@pytest.mark.parametrize(
+    ("seconds", "minutes"), [(0, 0), (1, 1), (45, 1), (89, 1), (90, 2), (1500, 25), (3599, 60)]
+)
+def test_a_runs_minutes_round_to_the_nearest_and_never_to_zero(seconds, minutes):
+    """Regression: `// 60` floored, so 45 s read "0 min" and 3599 s "59 min"."""
+    assert _run_card(garmin_activity(duration_seconds=seconds))["minutes"] == minutes
+
+
 def test_runs_without_any_says_to_sync(client, seeded):
     store.update(
         lambda current: current.with_garmin_sync(

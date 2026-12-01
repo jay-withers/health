@@ -1855,7 +1855,9 @@ def _run_card(run: GarminActivity) -> dict[str, Any]:
         "date": run.date,
         "kind": "" if run.activity_type == "running" else run.activity_type.replace("_", " "),
         "km": f"{km:.1f}" if measured else "",
-        "minutes": run.duration_seconds // 60,
+        # To the nearest minute, half up (not round()'s half-to-even), and a
+        # short run is still 1 min rather than 0.
+        "minutes": max(1, (run.duration_seconds + 30) // 60) if run.duration_seconds else 0,
         "pace": _pace_label(round(run.duration_seconds / km)) if measured else "",
         "avg_hr": run.avg_hr,
     }
