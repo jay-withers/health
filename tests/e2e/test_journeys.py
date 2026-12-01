@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date, timedelta
 from urllib.parse import urlparse
 
 import pytest
@@ -21,6 +22,8 @@ PAGES = [
     "/session/B",
     "/session/manual",
     "/sessions",
+    # `health seed` logs day A three weeks before the day it runs.
+    f"/sessions/view?date={(date.today() - timedelta(days=21)).isoformat()}&day=A",
     "/exercises",
     "/exercises?slot=chest",
     "/exercises?all=1",
@@ -350,6 +353,17 @@ def test_recent_sessions_shows_a_logged_session(signed_in: Page) -> None:
     rows = page.locator("table tr")
     # The seeded log has sessions: a header and at least one row.
     expect(rows.nth(1)).to_be_visible()
+
+
+def test_a_recent_session_opens_and_leads_back(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/sessions")
+    page.locator("table tr").nth(1).locator("td a").click()
+    page.wait_for_url("**/sessions/view?date=*")
+    expect(page.locator("section.exercise").first).to_be_visible()
+    expect(page.locator("strong[title='Top set']").first).to_be_visible()
+    page.locator(".back").click()
+    page.wait_for_url("**/sessions")
 
 
 def test_a_bookmarked_slot_history_opens_that_muscle(signed_in: Page) -> None:

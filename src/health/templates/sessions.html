@@ -5,13 +5,16 @@
 {% block body %}
 
 {% if recent %}
+<p class="last">Tap a date for everything logged that session.</p>
 <table>
-  <tr><th>Date</th><th>Day</th><th>Exercises</th></tr>
-  {% for session in recent %}
+  <tr><th>Date</th><th>Day</th><th>Exercises</th><th>Muscles</th><th>Sets</th></tr>
+  {% for session, muscles in recent %}
   <tr>
-    <td>{{ session.date }}</td>
+    <td><a href="/sessions/view?date={{ session.date | urlencode }}&amp;day={{ session.day | urlencode }}">{{ session.date }}</a></td>
     <td>{{ labels[session.day] if session.day in labels else session.day }}</td>
     <td>{{ session.entries | length }}</td>
+    <td>{{ muscles | map("muscle") | join(", ") }}</td>
+    <td>{{ session.entries | map(attribute="sets") | map("length") | sum }}</td>
   </tr>
   {% endfor %}
 </table>

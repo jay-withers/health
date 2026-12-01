@@ -1216,6 +1216,10 @@ def test_strength_no_longer_shows_slots_sessions_or_recovery(client, seeded):
     assert "recovery-verdict" in client.get("/insights/fitness").text
 
 
+# A recent session's date cell: a link to that session.
+SESSION_DATE = r'<td><a href="/sessions/view\?[^"]*">(\d{4}-\d{2}-\d{2})</a></td>'
+
+
 def test_recent_sessions_lists_the_last_eight_newest_first(client, seeded):
     sessions = tuple(
         session(f"2026-09-{day:02d}", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5)))
@@ -1227,10 +1231,10 @@ def test_recent_sessions_lists_the_last_eight_newest_first(client, seeded):
     assert response.status_code == 200
     page = response.text
     assert "<title>Recent sessions · Health</title>" in page
-    dates = re.findall(r"<td>(\d{4}-\d{2}-\d{2})</td>", page)
+    dates = re.findall(SESSION_DATE, page)
     assert dates == [f"2026-09-{day:02d}" for day in range(10, 2, -1)]
     # The day by its label, and how many exercises it had.
-    assert re.search(r"<td>2026-09-10</td>\s*<td>Tues</td>\s*<td>1</td>", page)
+    assert re.search(r">2026-09-10</a></td>\s*<td>Tues</td>\s*<td>1</td>", page)
     assert '<a class="back" href="/strength">' in page
 
 
@@ -1245,17 +1249,13 @@ def test_recent_sessions_on_one_date_read_newest_logged_first(client, seeded):
     )
     store.update(lambda current: replace(current, sessions=sessions))
     login(client)
-    rows = re.findall(
-        r"<td>(\d{4}-\d{2}-\d{2})</td>\s*<td>([^<]*)</td>", client.get("/sessions").text
-    )
+    rows = re.findall(SESSION_DATE + r"\s*<td>([^<]*)</td>", client.get("/sessions").text)
     assert len(rows) == RECENT_SESSIONS
     assert rows[-1] == ("2026-09-01", "manual")
 
     # Both on the page: the later-logged of the two comes first.
     store.update(lambda current: replace(current, sessions=sessions[:2]))
-    rows = re.findall(
-        r"<td>(\d{4}-\d{2}-\d{2})</td>\s*<td>([^<]*)</td>", client.get("/sessions").text
-    )
+    rows = re.findall(SESSION_DATE + r"\s*<td>([^<]*)</td>", client.get("/sessions").text)
     assert rows == [("2026-09-01", "manual"), ("2026-09-01", "Tues")]
 
 
@@ -1272,7 +1272,7 @@ def test_recent_sessions_without_a_current_block_still_lists_them(client):
     login(client)
     page = client.get("/sessions").text
     assert "No block yet" not in page
-    assert re.search(r"<td>2026-09-15</td>\s*<td>A</td>\s*<td>1</td>", page)
+    assert re.search(r">2026-09-15</a></td>\s*<td>A</td>\s*<td>1</td>", page)
 
 
 def test_recent_sessions_names_a_day_outside_the_block_by_its_key(client, seeded):
@@ -1281,7 +1281,7 @@ def test_recent_sessions_names_a_day_outside_the_block_by_its_key(client, seeded
         "/session/manual/extra",
         data={"date": "2026-09-15", "name": "Plank", "slot": "core", "reps_0": "10"},
     )
-    assert re.search(r"<td>2026-09-15</td>\s*<td>manual</td>", client.get("/sessions").text)
+    assert re.search(r">2026-09-15</a></td>\s*<td>manual</td>", client.get("/sessions").text)
 
 
 def test_recent_sessions_before_any_session_says_so(client, seeded):
@@ -1302,6 +1302,169 @@ def test_recent_sessions_needs_signing_in(client, seeded):
     response = client.get("/sessions")
     assert response.status_code == 303
     assert response.headers["location"].endswith("/login")
+
+
+# --- recent sessions, in more detail -------------------------------------------
+#
+# "can recent sessions give more details than just the date, day and number of
+# exercises?": the muscles and sets on the list, and each session opens.
+
+
+def _detail_log() -> Log:
+    return Log(
+        blocks=(block("2026-09-01", exercise()),),
+        sessions=(
+            session(
+                "2026-09-15",
+                "2026-09-01",
+                "A",
+                entry("Squat", "legs", (5, 100.0), (5, 102.5), (4, 102.5)),
+                entry("Cable Flyes", "chest", (12, 7.5), (12, 7.5)),
+                entry("Pec Deck", "Chest", (10, 30.0)),
+                entry("Pull Ups", "back", (8, 0.0), (10, 0.0)),
+                Entry(slot="finisher", exercise="Sled Push", note="done", seconds=90),
+                Entry(slot="finisher", exercise="Sandbag Lunges", note="done"),
+                Entry(slot="core", exercise="Plank", sets=(SetLog(1, 0.0),), note="left side weak"),
+                entry("Pallof", "anti rotation", (10, 5.0)),
+            ),
+        ),
+    )
+
+
+def test_recent_sessions_show_the_muscles_and_sets_each_trained(client, seeded):
+    """Muscles in the log's slot order, once each however cased; every set counted."""
+    store.save(_detail_log())
+    login(client)
+    page = client.get("/sessions").text
+    assert "<th>Muscles</th><th>Sets</th>" in page
+    assert re.search(
+        r">2026-09-15</a></td>\s*<td>Tues</td>\s*<td>8</td>\s*"
+        r"<td>Chest, Back, Legs, Core, Finisher, Anti rotation</td>\s*<td>10</td>",
+        page,
+    ), page
+
+
+def test_each_recent_session_opens_its_own_detail(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Squat", "legs", (5, 100.0))),
+                session("2026-09-15", "2026-09-01", "manual", entry("Row", "back", (8, 50.0))),
+            ),
+        )
+    )
+    login(client)
+    hrefs = re.findall(r'<td><a href="(/sessions/view\?[^"]*)">', client.get("/sessions").text)
+    hrefs = [html.unescape(href) for href in hrefs]
+    assert hrefs == [
+        "/sessions/view?date=2026-09-15&day=manual",
+        "/sessions/view?date=2026-09-15&day=A",
+    ]
+    manual, a_day = (client.get(href) for href in hrefs)
+    assert manual.status_code == a_day.status_code == 200
+    assert "Row" in manual.text and "Squat" not in manual.text
+    assert "Squat" in a_day.text and "Row" not in a_day.text
+
+
+def test_a_session_shows_every_entry_in_logged_order_with_its_sets(client, seeded):
+    store.save(_detail_log())
+    login(client)
+    response = client.get("/sessions/view?date=2026-09-15&day=A")
+    assert response.status_code == 200
+    page = response.text
+    assert "<title>2026-09-15 · Health</title>" in page
+    assert "2026-09-15 · Tues" in page
+    assert '<a class="back" href="/sessions">' in page
+    names = re.findall(r'<a href="/exercise\?name=[^"]*">([^<]*)</a>', page)
+    assert names == [
+        "Squat",
+        "Cable Flyes",
+        "Pec Deck",
+        "Pull Ups",
+        "Sled Push",
+        "Sandbag Lunges",
+        "Plank",
+        "Pallof",
+    ]
+    assert 'href="/exercise?name=Cable%20Flyes"' in page
+    # Each with its muscle.
+    assert re.findall(r'<h2 class="slot">([^<]*)</h2>', page)[:4] == [
+        "Legs",
+        "Chest",
+        "Chest",
+        "Back",
+    ]
+    # Every set, the top one marked: the first of two equal heaviest.
+    assert (
+        '5 \u00d7 100kg · <strong title="Top set">5 \u00d7 102.5kg</strong> · 4 \u00d7 102.5kg'
+        in page
+    )
+    assert '<strong title="Top set">12 \u00d7 7.5kg</strong> · 12 \u00d7 7.5kg' in page
+    # Bodyweight: reps break the tie at 0kg.
+    assert '8 \u00d7 0kg · <strong title="Top set">10 \u00d7 0kg</strong>' in page
+    # Set-less: the time, or that it was done; "done" isn't repeated as a note.
+    assert "<p>1:30</p>" in page
+    assert "<p>done</p>" in page
+    assert page.count(">done<") == 1
+    assert "left side weak" in page
+
+
+def test_a_session_page_has_no_forms(client, seeded):
+    store.save(_detail_log())
+    login(client)
+    page = client.get("/sessions/view?date=2026-09-15&day=A").text
+    assert "<form" not in page
+    assert "<input" not in page
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "date=2026-09-16&day=A",
+        "date=2026-09-15&day=B",
+        "date=2026-09-15",
+        "day=A",
+        "",
+        "date=%3Cb%3Ex%3C%2Fb%3E&day=A",
+    ],
+)
+def test_an_unknown_session_is_a_404_with_the_way_back(client, seeded, query):
+    store.save(_detail_log())
+    login(client)
+    response = client.get(f"/sessions/view?{query}")
+    assert response.status_code == 404
+    assert '<a class="back" href="/sessions">' in response.text
+    assert "No session logged" in response.text
+    assert "<b>x" not in response.text
+
+
+def test_a_session_with_an_odd_name_links_to_its_history(client, seeded):
+    name = "Push / Pull & <b>"
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(session("2026-09-15", "2026-09-01", "A", entry(name, "chest", (8, 40.0))),),
+        )
+    )
+    login(client)
+    page = client.get("/sessions/view?date=2026-09-15&day=A").text
+    [href] = re.findall(r'<a href="(/exercise\?name=[^"]*)">', page)
+    history = client.get(html.unescape(href))
+    assert history.status_code == 200
+    assert "8 \u00d7 40kg" in history.text
+
+
+def test_the_session_page_needs_signing_in_and_changes_nothing(client, seeded):
+    store.save(_detail_log())
+    response = client.get("/sessions/view?date=2026-09-15&day=A")
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("/login")
+    before = store.load_raw(store.BLOB_NAME)
+    login(client)
+    client.get("/sessions/view?date=2026-09-15&day=A")
+    client.get("/sessions")
+    assert store.load_raw(store.BLOB_NAME) == before
 
 
 @pytest.mark.parametrize(

@@ -321,8 +321,34 @@ def recent_sessions(request: Request) -> Any:
             # Oldest first then reversed, not a reverse sort: that puts the
             # later-logged of two sessions on one date first, as
             # `_every_exercise` does, so the cut drops the older one.
-            "recent": tuple(reversed(sorted(log.sessions, key=lambda s: s.date)))[:RECENT_SESSIONS],
+            "recent": tuple(
+                (session, _in_slot_order(log, (e.slot for e in session.entries)))
+                for session in tuple(reversed(sorted(log.sessions, key=lambda s: s.date)))[
+                    :RECENT_SESSIONS
+                ]
+            ),
         },
+    )
+
+
+# By query, like an exercise: `/session/{day}` is the logging form, and a
+# session is a date and a day together.
+@router.get("/sessions/view", response_class=HTMLResponse, include_in_schema=False)
+def session_view(request: Request, when: str = Query("", alias="date"), day: str = "") -> Any:
+    log, _etag = store.load()
+    found = log.session_on(when, day)
+    block = log.current_block
+    return templates.TemplateResponse(
+        request,
+        "session_view.html",
+        {
+            "session": found,
+            "date": when,
+            "day_label": (block.days[day].label if block and day in block.days else "") or day,
+            "entries": tuple((entry, entry.top_set) for entry in found.entries) if found else (),
+        },
+        # An old link, or a typed URL: the page says so, with the way back.
+        status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
     )
 
 
@@ -670,23 +696,33 @@ def _muscles(log: Log) -> tuple[tuple[str, frozenset[str]], ...]:
     slots is under each.
     """
     trained: dict[str, set[str]] = {}
-    typed: dict[str, str] = {}
+    typed: list[str] = []
     for session in sorted(log.sessions, key=lambda s: s.date, reverse=True):
         for entry in session.entries:
-            # One slot however it was typed: the same rule as a name.
             slot, name = _exercise_key(entry.slot), _exercise_key(entry.exercise)
             if slot and name:
                 trained.setdefault(slot, set()).add(name)
-                typed.setdefault(slot, entry.slot.strip())
+                typed.append(entry.slot)
+    return tuple(
+        (slot, frozenset(trained[_exercise_key(slot)])) for slot in _in_slot_order(log, typed)
+    )
+
+
+def _in_slot_order(log: Log, typed: Iterable[str]) -> tuple[str, ...]:
+    """`typed` slots, once each, in the log's slot order, then the rest A to Z.
+
+    One slot however it was typed (the same rule as a name), named as the log
+    tracks it, else as first typed. A blank slot is left out.
+    """
     tracked = {_exercise_key(slot): slot.strip() for slot in reversed(log.slots)}
     order = {key: index for index, key in reversed(list(enumerate(map(_exercise_key, log.slots))))}
-
-    def where(key: str) -> tuple[int, str]:
-        return (order.get(key, len(order)), _a_to_z(typed[key]))
-
+    named: dict[str, str] = {}
+    for slot in typed:
+        if key := _exercise_key(slot):
+            named.setdefault(key, tracked.get(key, slot.strip()))
     return tuple(
-        (tracked.get(key, typed[key]), frozenset(trained[key]))
-        for key in sorted(trained, key=where)
+        named[key]
+        for key in sorted(named, key=lambda key: (order.get(key, len(order)), _a_to_z(named[key])))
     )
 
 

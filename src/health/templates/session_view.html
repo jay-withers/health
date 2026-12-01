@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ date }} · Health{% endblock %}
+{% block subtitle %}{{ date }}{% if session %} · {{ day_label }}{% endif %}{% endblock %}
+{% block back %}<a class="back" href="/sessions"><span class="arrow">&larr;</span> Recent sessions</a>{% endblock %}
+{% block body %}
+
+{% if session %}
+{# Read-only: what was logged, in the order it was logged. The heaviest set
+   (reps breaking a tie, as the top set is everywhere) is the one in bold. #}
+{% for entry, top in entries %}
+<section class="exercise">
+  <h2 class="slot">{{ entry.slot | muscle }}</h2>
+  <p><a href="/exercise?name={{ entry.exercise | urlencode }}">{{ entry.exercise }}</a></p>
+  {% if entry.sets %}
+  <p>
+    {%- for set in entry.sets %}
+    {%- set label = set.reps ~ " × " ~ ("%g" % set.weight) ~ "kg" %}
+    {%- if not loop.first %} · {% endif %}
+    {%- if set is sameas top %}<strong title="Top set">{{ label }}</strong>{% else %}{{ label }}{% endif %}
+    {%- endfor -%}
+  </p>
+  {% else %}
+  <p>{{ entry.time_label or "done" }}</p>
+  {% endif %}
+  {% if entry.note and entry.note != "done" %}<p class="last">{{ entry.note }}</p>{% endif %}
+</section>
+{% else %}
+<p class="last">Nothing was logged in this session.</p>
+{% endfor %}
+{% else %}
+<p class="last">No session logged on {{ date }} for that day.</p>
+{% endif %}
+{% endblock %}
