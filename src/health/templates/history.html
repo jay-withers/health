@@ -14,9 +14,9 @@
 <p class="last">
   Heaviest set per session, across every block. The exercise changes; the slot does not.
   Each exercise's sessions sit together, the one trained most recently first,
-  with its own heaviest marked.
+  with its best marked where it was first reached.
 </p>
-{% for name, rows, peak in exercises %}
+{% for name, rows, best in exercises %}
 <section class="exercise">
   <h2 class="name">{{ name }}</h2>
   <table>
@@ -24,7 +24,7 @@
     {% for date, top in rows %}
     <tr>
       <td>{{ date }}</td>
-      <td>{{ top.reps }} × {{ "%g" % top.weight }}kg{% if top == peak %} ▲{% endif %}</td>
+      <td>{{ top.reps }} × {{ "%g" % top.weight }}kg{% if loop.index0 == best %} ▲{% endif %}</td>
     </tr>
     {% endfor %}
   </table>

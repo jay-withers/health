@@ -46,7 +46,8 @@ A **slot** (chest, back, ...) is stable; the exercise filling it is not. Every
 logged entry carries its slot, so `/history/chest` spans the rotation. Within
 the slot each exercise's sessions sit together, under its name, with the
 exercise trained most recently first and its sessions newest first. ▲ marks
-each exercise's own best top set (heaviest, then most reps):
+each exercise's own best top set (heaviest, then most reps), once, on the
+session that first reached it:
 
 ```
 Incline DB Press

@@ -549,16 +549,23 @@ def history(request: Request, slot: str) -> Any:
         {
             "slot": slot,
             "slots": log.slots,
-            # The peak is each exercise's own: a slot-wide one only ever marked
-            # the heaviest movement, and said nothing about a lighter one's
-            # best. Reps break a tie, or a block at one weight marks every row.
-            "exercises": tuple(
-                (name, rows, max((top for _day, top in rows), key=lambda s: (s.weight, s.reps)))
-                for name, rows in loaded
-            ),
+            "exercises": tuple((name, rows, _best(rows)) for name, rows in loaded),
             "untracked": untracked,
         },
     )
+
+
+def _best(rows: tuple[tuple[str, SetLog], ...]) -> int:
+    """Where, in newest-first `rows`, an exercise's best top set was first reached.
+
+    Each exercise's own: a slot-wide peak only ever marked the heaviest
+    movement. Reps break a weight tie, or a block at one weight marks every
+    row; the earliest of equal bests is the one that set it, so only that
+    row is marked.
+    """
+    tops = [(top.weight, top.reps) for _day, top in rows]
+    best = max(tops)
+    return len(tops) - 1 - tops[::-1].index(best)
 
 
 def _by_exercise[T](rows: Iterable[tuple[str, T]]) -> tuple[tuple[str, tuple[T, ...]], ...]:

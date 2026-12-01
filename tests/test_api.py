@@ -1257,6 +1257,26 @@ def test_history_marks_the_best_set_not_every_one_at_its_weight(client, seeded):
     assert "12 \u00d7 7.5kg ▲" in flyes
 
 
+def test_history_marks_only_the_first_time_the_best_was_reached(client, seeded):
+    """Regression: two sessions at the same best top set were both marked."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (10, 7.5))),
+                session("2026-09-22", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-29", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+            ),
+        )
+    )
+    login(client)
+    [flyes] = _sections(client.get("/history/chest").text)
+    assert flyes.count("▲") == 1
+    marked = flyes[: flyes.index("▲")]
+    # The marked row is 09-22's: the date nearest before the marker.
+    assert marked.rindex("2026-09-22") > marked.rfind("2026-09-29")
+
+
 def test_finisher_history_shows_the_time_or_that_it_was_done(client, seeded):
     """The finisher has no sets, so a set-only history showed it as never done."""
     login(client)
