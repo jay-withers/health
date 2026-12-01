@@ -10,7 +10,7 @@
   {% for session in recent %}
   <tr>
     <td>{{ session.date }}</td>
-    <td>{{ block.days[session.day].label if session.day in block.days else session.day }}</td>
+    <td>{{ labels[session.day] if session.day in labels else session.day }}</td>
     <td>{{ session.entries | length }}</td>
   </tr>
   {% endfor %}

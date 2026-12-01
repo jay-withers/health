@@ -298,13 +298,14 @@ def strength_index(request: Request) -> Any:
 def recent_sessions(request: Request) -> Any:
     log, _etag = store.load()
     block = log.current_block
-    if block is None:
+    if block is None and not log.sessions:
         return templates.TemplateResponse(request, "empty.html", {})
     return templates.TemplateResponse(
         request,
         "sessions.html",
         {
-            "block": block,
+            # Without a current block, every day shows by its key.
+            "labels": {key: day.label for key, day in block.days.items()} if block else {},
             # Oldest first then reversed, not a reverse sort: that puts the
             # later-logged of two sessions on one date first, as
             # `_every_exercise` does, so the cut drops the older one.

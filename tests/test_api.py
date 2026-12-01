@@ -1259,6 +1259,22 @@ def test_recent_sessions_on_one_date_read_newest_logged_first(client, seeded):
     assert rows == [("2026-09-01", "manual"), ("2026-09-01", "Tues")]
 
 
+def test_recent_sessions_without_a_current_block_still_lists_them(client):
+    """Regression: no current block showed the "No block yet" page even with
+    sessions logged; they are listed by their day keys instead."""
+    store.save(
+        Log(
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+            )
+        )
+    )
+    login(client)
+    page = client.get("/sessions").text
+    assert "No block yet" not in page
+    assert re.search(r"<td>2026-09-15</td>\s*<td>A</td>\s*<td>1</td>", page)
+
+
 def test_recent_sessions_names_a_day_outside_the_block_by_its_key(client, seeded):
     login(client)
     client.post(
