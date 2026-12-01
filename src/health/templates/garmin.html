@@ -13,7 +13,7 @@
 <div class="chips" data-replace style="margin-top:20px">
   <a class="chip {% if not selected_type %}on{% endif %}" href="/garmin">All</a>
   {% for t in activity_types %}
-  <a class="chip {% if t == selected_type %}on{% endif %}" href="/garmin?activity_type={{ t }}">{{ t }}</a>
+  <a class="chip {% if t == selected_type %}on{% endif %}" href="/garmin?activity_type={{ t | urlencode }}">{{ t }}</a>
   {% endfor %}
 </div>
 {% endif %}

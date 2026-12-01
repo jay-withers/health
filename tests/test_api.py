@@ -4547,6 +4547,23 @@ def test_garmin_page_filters_activities_by_type(client, seeded):
     assert "No swimming activities synced yet." in empty_page
 
 
+def test_garmin_type_chips_encode_the_type_in_their_link(client, seeded):
+    """A type that isn't URL-safe still filters to itself, not a mangled query."""
+    store.update(
+        lambda current: current.with_garmin_sync(
+            activities=[garmin_activity(id="a1", activity_type="open water&swim")],
+            days=[],
+            keep_since="2020-01-01",
+        )
+    )
+    login(client)
+    page = client.get("/garmin").text
+    assert 'href="/garmin?activity_type=open%20water%26swim"' in page
+    filtered = client.get("/garmin?activity_type=open%20water%26swim").text
+    assert "No open water&amp;swim activities" not in filtered
+    assert '<div class="name">open water&amp;swim</div>' in filtered
+
+
 def test_garmin_page_when_empty(client, seeded):
     login(client)
     page = client.get("/garmin").text

@@ -207,6 +207,27 @@ def test_back_leaves_a_page_rather_than_stepping_through_its_chips(signed_in: Pa
     assert urlparse(page.url).path == "/insights/strength"
 
 
+def test_back_leaves_garmin_rather_than_stepping_through_its_type_chips(
+    signed_in: Page,
+) -> None:
+    """The activity-type chips share the same in-place swap: the seed has
+    cycling and running, so All plus two."""
+    page = signed_in
+    page.goto("/")
+    page.goto("/garmin")
+    chips = page.locator("[data-replace] a.chip")
+    assert chips.count() >= 3
+    for i in (1, 2):
+        href = chips.nth(i).get_attribute("href")
+        assert href is not None
+        chips.nth(i).click()
+        page.wait_for_url(f"**{href}")
+        chips = page.locator("[data-replace] a.chip")
+
+    page.go_back()
+    page.wait_for_url(lambda url: urlparse(url).path == "/")
+
+
 # --- tester: reps/kg on every box, and history by exercise -------------------
 
 
