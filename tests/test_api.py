@@ -396,10 +396,10 @@ def test_the_suggestion_moves_after_a_session(client, seeded):
     # placeholders are what was done last time, per set. A raised weight beside
     # last time's reps read as a record of having lifted it.
     card = _card(client.get("/session/A").text, "Cable Flyes")
-    assert 'placeholder="7.5 kg"' in card
-    assert 'placeholder="10 kg"' not in card
-    assert 'placeholder="12 reps"' in card
-    assert 'placeholder="10 reps"' not in card
+    assert 'placeholder="7.5"' in card
+    # Neither the raised weight (10) nor the bottom of the range (10 reps).
+    assert 'placeholder="10"' not in card
+    assert 'placeholder="12"' in card
 
 
 def test_rotating_keeps_the_slot_and_the_history(client, seeded):
@@ -698,6 +698,32 @@ def test_the_card_is_name_target_and_inputs_only(client, seeded):
     assert 'class="last"' not in card
 
 
+def test_a_first_session_says_which_box_is_reps_and_which_is_weight(client):
+    """Regression: on a new block there is no last time, so no placeholders,
+    and two bare number boxes gave no clue which took the reps."""
+    store.save(Log(blocks=(block("2026-09-01", exercise()),)))
+    login(client)
+    card = _card(client.get("/session/A").text, "Cable Flyes")
+
+    for position in range(3):
+        assert f'name="reps_0_{position}"' in card
+        assert f'aria-label="Set {position + 1} reps"' in card
+        assert f'aria-label="Set {position + 1} weight in kg"' in card
+    # Visible beside every box, not a placeholder that goes when typed over.
+    assert card.count('<span class="unit" aria-hidden="true">reps</span>') == 3
+    assert card.count('<span class="unit" aria-hidden="true">kg</span>') == 3
+
+
+def test_the_add_exercise_form_labels_its_reps_and_weight(client, seeded):
+    login(client)
+    page = client.get("/session/manual").text
+    form = page[page.index('action="/session/manual/extra"') :]
+    assert 'aria-label="Set 1 reps"' in form
+    assert 'aria-label="Set 1 weight in kg"' in form
+    assert '<span class="unit" aria-hidden="true">reps</span>' in form
+    assert '<span class="unit" aria-hidden="true">kg</span>' in form
+
+
 def test_the_target_line_shows_the_range(client, seeded):
     login(client)
     card = _card(client.get("/session/A").text, "Cable Flyes")
@@ -883,8 +909,8 @@ def test_today_is_not_its_own_previous_week(client, seeded):
     # Nothing before today to go on, so no hints - not even the seed weight.
     card = _card(client.get("/session/A").text, "Cable Flyes")
     assert 'placeholder=""' in card
-    assert 'placeholder="7.5 kg"' not in card
-    assert 'placeholder="12 reps"' not in card
+    assert 'placeholder="7.5"' not in card
+    assert 'placeholder="12"' not in card
 
 
 def test_a_new_block_starts_with_empty_boxes(client):
@@ -902,9 +928,9 @@ def test_a_new_block_starts_with_empty_boxes(client):
     )
     login(client)
     card = _card(client.get("/session/A").text, "Cable Flyes")
-    assert 'placeholder="20 kg"' not in card
-    assert 'placeholder="12 reps"' not in card
-    assert 'placeholder="7.5 kg"' not in card
+    assert 'placeholder="20"' not in card
+    assert 'placeholder="12"' not in card
+    assert 'placeholder="7.5"' not in card
 
 
 def test_a_conflict_on_one_exercise_names_it(client, seeded, monkeypatch):
@@ -1148,8 +1174,87 @@ def test_history_spans_the_rotation_and_marks_the_best_set(client, seeded):
 
     assert "Cable Flyes" in page
     assert "Incline DB Press" in page
-    # The heaviest set across every block, marked once.
-    assert page.count("▲") == 1
+    # Each exercise's heaviest set, marked once per exercise.
+    assert page.count("▲") == 2
+
+
+def _sections(page: str) -> list[str]:
+    """Each exercise's section of a history page, in page order."""
+    return page.split('<section class="exercise"')[1:]
+
+
+def test_history_groups_each_exercise_most_recently_trained_first(client, seeded):
+    """Regression: one flat table interleaved the exercises by date, so a
+    block's sessions of one movement were scattered among the last block's."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session(
+                    "2026-09-18", "2026-09-01", "A", entry("Incline DB Press", "chest", (10, 18.0))
+                ),
+                session("2026-09-22", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 10.0))),
+                session(
+                    "2026-10-28", "2026-10-27", "A", entry("Incline DB Press", "chest", (11, 20.0))
+                ),
+            ),
+        )
+    )
+    login(client)
+    sections = _sections(client.get("/history/chest").text)
+
+    assert len(sections) == 2
+    press, flyes = sections
+    # Most recently trained first: the press was trained on 10-28.
+    assert "Incline DB Press" in press
+    assert "Cable Flyes" not in press
+    assert "Cable Flyes" in flyes
+    # Each exercise's sessions together, newest first.
+    assert press.index("2026-10-28") < press.index("2026-09-18")
+    assert flyes.index("2026-09-22") < flyes.index("2026-09-15")
+    assert "2026-09-15" not in press
+
+
+def test_history_marks_each_exercises_own_best(client, seeded):
+    """The peak is per exercise: a lighter movement's best set is still its best."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-22", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 10.0))),
+                session(
+                    "2026-10-28", "2026-10-27", "A", entry("Incline DB Press", "chest", (11, 20.0))
+                ),
+            ),
+        )
+    )
+    login(client)
+    press, flyes = _sections(client.get("/history/chest").text)
+
+    assert press.count("▲") == 1
+    assert flyes.count("▲") == 1
+    assert "10kg ▲" in flyes
+    assert "7.5kg ▲" not in flyes
+
+
+def test_history_marks_the_best_set_not_every_one_at_its_weight(client, seeded):
+    """At one weight for a whole block, a weight-only peak marked every row."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (10, 7.5))),
+                session("2026-09-22", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-29", "2026-09-01", "A", entry("Cable Flyes", "chest", (11, 7.5))),
+            ),
+        )
+    )
+    login(client)
+    [flyes] = _sections(client.get("/history/chest").text)
+    assert flyes.count("▲") == 1
+    assert "12 \u00d7 7.5kg ▲" in flyes
 
 
 def test_finisher_history_shows_the_time_or_that_it_was_done(client, seeded):

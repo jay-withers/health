@@ -36,18 +36,27 @@
       {% set logged = rec.sets[position] if rec and position < rec.sets | length else None %}
       {# The placeholders are what was done on this set the previous time in
          this block, and nothing else - no suggestion, no target. Empty in a
-         block's first week. #}
+         block's first week, which is why each box also carries its unit:
+         the placeholder is gone then, and once a number is typed. #}
       {% set before = card.last.sets[position] if card.last and position < card.last.sets | length else None %}
       <div class="set">
         <span>{{ position + 1 }}</span>
-        <input type="number" name="reps_{{ card.index }}_{{ position }}"
-               value="{{ logged.reps if logged else '' }}"
-               placeholder="{{ '%d reps' % before.reps if before else '' }}"
-               inputmode="numeric" min="0" max="100">
-        <input type="number" name="weight_{{ card.index }}_{{ position }}"
-               value="{{ '%g' % logged.weight if logged else '' }}"
-               placeholder="{{ '%g kg' % before.weight if before else '' }}"
-               inputmode="decimal" step="0.5" min="0" max="500">
+        <label class="field">
+          <input type="number" name="reps_{{ card.index }}_{{ position }}"
+                 value="{{ logged.reps if logged else '' }}"
+                 placeholder="{{ before.reps if before else '' }}"
+                 aria-label="Set {{ position + 1 }} reps"
+                 inputmode="numeric" min="0" max="100">
+          <span class="unit" aria-hidden="true">reps</span>
+        </label>
+        <label class="field">
+          <input type="number" name="weight_{{ card.index }}_{{ position }}"
+                 value="{{ '%g' % logged.weight if logged else '' }}"
+                 placeholder="{{ '%g' % before.weight if before else '' }}"
+                 aria-label="Set {{ position + 1 }} weight in kg"
+                 inputmode="decimal" step="0.5" min="0" max="500">
+          <span class="unit" aria-hidden="true">kg</span>
+        </label>
       </div>
       {% endfor %}
     </div>
@@ -125,10 +134,16 @@
     <div class="sets" id="extra-sets" style="margin-top:10px" data-max="{{ max_extra_sets }}">
       <div class="set">
         <span>1</span>
-        <input type="number" name="reps_0" placeholder="reps"
-               inputmode="numeric" min="0" max="100">
-        <input type="number" name="weight_0" placeholder="kg"
-               inputmode="decimal" step="0.5" min="0" max="500">
+        <label class="field">
+          <input type="number" name="reps_0" aria-label="Set 1 reps"
+                 inputmode="numeric" min="0" max="100">
+          <span class="unit" aria-hidden="true">reps</span>
+        </label>
+        <label class="field">
+          <input type="number" name="weight_0" aria-label="Set 1 weight in kg"
+                 inputmode="decimal" step="0.5" min="0" max="500">
+          <span class="unit" aria-hidden="true">kg</span>
+        </label>
       </div>
     </div>
     {# Hidden until the script that adds rows has run, so it is never a dead button. #}
@@ -168,6 +183,8 @@
     row.querySelector('span').textContent = String(position + 1);
     row.querySelectorAll('input').forEach(function (input) {
       input.name = input.name.replace(/_\d+$/, '_' + position);
+      input.setAttribute('aria-label',
+        input.getAttribute('aria-label').replace(/\d+/, String(position + 1)));
       input.value = '';
     });
     sets.appendChild(row);

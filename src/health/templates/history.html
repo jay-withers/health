@@ -10,37 +10,45 @@
   {% endfor %}
 </div>
 
-{% if rows %}
+{% if exercises %}
 <p class="last">
   Heaviest set per session, across every block. The exercise changes; the slot does not.
+  Each exercise's sessions sit together, the one trained most recently first,
+  with its own heaviest marked.
 </p>
-<table>
-  <tr><th>Date</th><th>Exercise</th><th>Top set</th></tr>
-  {% for date, exercise, top in rows %}
-  <tr>
-    <td>{{ date }}</td>
-    <td>{{ exercise }}</td>
-    <td>{{ top.reps }} × {{ "%g" % top.weight }}kg{% if top.weight == peak %} ▲{% endif %}</td>
-  </tr>
-  {% endfor %}
-</table>
+{% for name, rows, peak in exercises %}
+<section class="exercise">
+  <h2 class="name">{{ name }}</h2>
+  <table>
+    <tr><th>Date</th><th>Top set</th></tr>
+    {% for date, top in rows %}
+    <tr>
+      <td>{{ date }}</td>
+      <td>{{ top.reps }} × {{ "%g" % top.weight }}kg{% if top == peak %} ▲{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endfor %}
 {% endif %}
 
-{% if untracked %}
 {# The finisher: done, and timed when someone remembered the clock. #}
-<table>
-  <tr><th>Date</th><th>Exercise</th><th>Time</th></tr>
-  {% for date, entry in untracked %}
-  <tr>
-    <td>{{ date }}</td>
-    <td>{{ entry.exercise }}</td>
-    <td>{{ entry.time_label or "done" }}</td>
-  </tr>
-  {% endfor %}
-</table>
-{% endif %}
+{% for name, rows in untracked %}
+<section class="exercise">
+  <h2 class="name">{{ name }}</h2>
+  <table>
+    <tr><th>Date</th><th>Time</th></tr>
+    {% for date, entry in rows %}
+    <tr>
+      <td>{{ date }}</td>
+      <td>{{ entry.time_label or "done" }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endfor %}
 
-{% if not rows and not untracked %}
+{% if not exercises and not untracked %}
 <p class="last">Nothing logged for this slot yet.</p>
 {% endif %}
 {% endblock %}

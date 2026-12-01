@@ -535,20 +535,42 @@ def _entry(exercise: Exercise, index: int, form: Any) -> Entry | None:
 @router.get("/history/{slot}", response_class=HTMLResponse, include_in_schema=False)
 def history(request: Request, slot: str) -> Any:
     log, _etag = store.load()
-    rows = log.history(slot)
+    # Newest first on screen; `Log.history` returns oldest first because
+    # that is the order a chart wants.
+    loaded = _by_exercise(
+        ((exercise, (day, top)) for day, exercise, top in reversed(log.history(slot)))
+    )
+    untracked = _by_exercise(
+        ((done.exercise, (day, done)) for day, done in reversed(log.untracked_history(slot)))
+    )
     return templates.TemplateResponse(
         request,
         "history.html",
         {
             "slot": slot,
             "slots": log.slots,
-            # Newest first on screen; `Log.history` returns oldest first because
-            # that is the order a chart wants.
-            "rows": tuple(reversed(rows)),
-            "peak": max((r[2].weight for r in rows), default=0.0),
-            "untracked": tuple(reversed(log.untracked_history(slot))),
+            # The peak is each exercise's own: a slot-wide one only ever marked
+            # the heaviest movement, and said nothing about a lighter one's
+            # best. Reps break a tie, or a block at one weight marks every row.
+            "exercises": tuple(
+                (name, rows, max((top for _day, top in rows), key=lambda s: (s.weight, s.reps)))
+                for name, rows in loaded
+            ),
+            "untracked": untracked,
         },
     )
+
+
+def _by_exercise[T](rows: Iterable[tuple[str, T]]) -> tuple[tuple[str, tuple[T, ...]], ...]:
+    """(exercise, row) pairs, newest first, as each exercise's rows together.
+
+    Exercises come in the order they were last trained, newest first, and
+    each one's rows keep the order they came in.
+    """
+    grouped: dict[str, list[T]] = {}
+    for exercise, row in rows:
+        grouped.setdefault(exercise, []).append(row)
+    return tuple((exercise, tuple(found)) for exercise, found in grouped.items())
 
 
 # --- blocks ------------------------------------------------------------------
