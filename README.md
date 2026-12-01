@@ -215,10 +215,11 @@ page; there is no Insights page any more, and `/insights` redirects to `/`.
   **Fitness insights** (`/insights/fitness`: steps, resting heart rate and
   sleep) and **Days** (`/fitness/days`): Garmin's daily summaries, newest
   first.
-- **Garmin** (`/garmin`) — a cut-down browser (not a full analysis surface;
-  that's HR Zone Insights above) for the last 90 days of activities and daily
-  summaries (steps, resting heart rate, sleep) synced from a personal Garmin
-  Connect account, via the unofficial `garminconnect` library since Garmin has
+- **Garmin** (`/garmin`) — the sync button and a cut-down browser of the
+  last 90 days of activities (not a full analysis surface; that's HR Zone
+  Insights above; the daily summaries are under Fitness & recovery's Days),
+  synced, with daily steps, resting heart rate and sleep, from a personal
+  Garmin Connect account, via the unofficial `garminconnect` library since Garmin has
   no public API for one. Written on a daily schedule by
   `azurerm_container_app_job.garmin_sync`
   (`terraform/main.container-apps-job.garmin.tf`), same reasoning as the
