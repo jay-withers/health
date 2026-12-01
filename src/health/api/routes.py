@@ -535,20 +535,53 @@ def _entry(exercise: Exercise, index: int, form: Any) -> Entry | None:
 @router.get("/history/{slot}", response_class=HTMLResponse, include_in_schema=False)
 def history(request: Request, slot: str) -> Any:
     log, _etag = store.load()
-    rows = log.history(slot)
+    # Newest first on screen; `Log.history` returns oldest first because
+    # that is the order a chart wants.
+    loaded = _by_exercise(
+        ((exercise, (day, top)) for day, exercise, top in reversed(log.history(slot)))
+    )
+    untracked = _by_exercise(
+        ((done.exercise, (day, done)) for day, done in reversed(log.untracked_history(slot)))
+    )
     return templates.TemplateResponse(
         request,
         "history.html",
         {
             "slot": slot,
             "slots": log.slots,
-            # Newest first on screen; `Log.history` returns oldest first because
-            # that is the order a chart wants.
-            "rows": tuple(reversed(rows)),
-            "peak": max((r[2].weight for r in rows), default=0.0),
-            "untracked": tuple(reversed(log.untracked_history(slot))),
+            "exercises": tuple((name, rows, _best(rows)) for name, rows in loaded),
+            "untracked": untracked,
         },
     )
+
+
+def _best(rows: tuple[tuple[str, SetLog], ...]) -> int:
+    """Where, in newest-first `rows`, an exercise's best top set was first reached.
+
+    Each exercise's own: a slot-wide peak only ever marked the heaviest
+    movement. Reps break a weight tie, or a block at one weight marks every
+    row; the earliest of equal bests is the one that set it, so only that
+    row is marked.
+    """
+    tops = [(top.weight, top.reps) for _day, top in rows]
+    best = max(tops)
+    return len(tops) - 1 - tops[::-1].index(best)
+
+
+def _by_exercise[T](rows: Iterable[tuple[str, T]]) -> tuple[tuple[str, tuple[T, ...]], ...]:
+    """(exercise, row) pairs, newest first, as each exercise's rows together.
+
+    Exercises come in the order they were last trained, newest first, and
+    each one's rows keep the order they came in. Names that differ only in
+    case or surrounding space are one exercise, shown as most recently typed.
+    """
+    names: dict[str, str] = {}
+    grouped: dict[str, list[T]] = {}
+    for exercise, row in rows:
+        key = exercise.strip().casefold()
+        names.setdefault(key, exercise.strip())
+        grouped.setdefault(key, []).append(row)
+    return tuple((names[key], tuple(found)) for key, found in grouped.items())
 
 
 # --- blocks ------------------------------------------------------------------

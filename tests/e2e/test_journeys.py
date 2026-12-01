@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 import pytest
 from appkit import testing
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from .conftest import PASSCODE
 
@@ -129,6 +129,15 @@ def test_a_manual_exercise_takes_added_sets_and_the_form_clears_after(signed_in:
     expect(form.locator('input[name="name"]')).to_have_value("Half typed")
 
 
+def test_history_groups_each_exercise(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/history/chest")
+    sections = page.locator("section.exercise")
+    expect(sections.first).to_be_visible()
+    names = sections.locator("h2").all_inner_texts()
+    assert len(names) == len(set(names)), names
+
+
 def test_a_new_goal_is_listed_after_a_reload(signed_in: Page) -> None:
     page = signed_in
     title = f"Deadlift {uuid.uuid4().hex[:6]}"
@@ -188,3 +197,123 @@ def test_back_leaves_a_page_rather_than_stepping_through_its_chips(signed_in: Pa
     page.go_back()
     page.wait_for_url("**/strength")
     assert urlparse(page.url).path == "/strength"
+
+
+# --- tester: reps/kg on every box, and history by exercise -------------------
+
+
+def _unit_inside(box: Locator, unit: str) -> None:
+    shown = box.locator("xpath=..").locator(".unit")
+    expect(shown).to_have_text(unit)
+    expect(shown).to_be_visible()
+    outer, inner = box.bounding_box(), shown.bounding_box()
+    assert outer is not None and inner is not None
+    assert outer["x"] < inner["x"]
+    assert inner["x"] + inner["width"] <= outer["x"] + outer["width"]
+    assert outer["y"] <= inner["y"]
+    assert inner["y"] + inner["height"] <= outer["y"] + outer["height"]
+    # The box's text area stops short of the unit, or typed digits run under
+    # it: a later `input[type=number]` padding once won over the field's, and
+    # the bounding boxes above could not see that.
+    content_right = box.evaluate(
+        "el => el.getBoundingClientRect().right"
+        " - parseFloat(getComputedStyle(el).paddingRight)"
+        " - parseFloat(getComputedStyle(el).borderRightWidth)"
+    )
+    assert content_right <= inner["x"], (unit, content_right, inner["x"])
+
+
+@pytest.mark.parametrize("width", [320, 390])
+def test_every_set_box_says_reps_or_kg_at_phone_width(signed_in: Page, width: int) -> None:
+    """Regression: on a new block's first session the boxes have no
+    placeholders, and nothing said which of the two took the reps."""
+    page = signed_in
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto("/session/B")
+
+    # A screen reader hears which set and which box; the visible unit is not
+    # read a second time on top.
+    card = page.locator('form[action="/session/B/0"]')
+    expect(card.get_by_role("spinbutton", name="Set 1 reps", exact=True)).to_have_attribute(
+        "name", "reps_0_0"
+    )
+    expect(card.get_by_role("spinbutton", name="Set 1 weight in kg", exact=True)).to_have_attribute(
+        "name", "weight_0_0"
+    )
+    expect(card.locator(".unit").first).to_have_attribute("aria-hidden", "true")
+
+    # Every box on the day, before and after the longest values the form takes.
+    boxes = page.locator('form[action^="/session/B/"] input[type="number"]')
+    count = boxes.count()
+    assert count >= 6
+    for i in range(count):
+        box = boxes.nth(i)
+        reps = (box.get_attribute("name") or "").startswith("reps_")
+        _unit_inside(box, "reps" if reps else "kg")
+        box.fill("100" if reps else "142.5")
+        _unit_inside(box, "reps" if reps else "kg")
+    # Side by side, nothing pushed off a phone's screen.
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+    # A set the add-exercise form adds is named for its own position.
+    form = page.locator("form#add")
+    form.locator("#add-set").click()
+    expect(form.get_by_label("Set 2 reps", exact=True)).to_have_attribute("name", "reps_1")
+    expect(form.get_by_label("Set 2 weight in kg", exact=True)).to_have_attribute(
+        "name", "weight_1"
+    )
+
+
+def test_a_restored_draft_keeps_its_units(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/session/B")
+    card = page.locator('form[action="/session/B/1"]')
+    card.locator('input[name="reps_1_0"]').fill("8")
+    card.locator('input[name="weight_1_0"]').fill("60")
+    page.reload()
+    reps = card.locator('input[name="reps_1_0"]')
+    weight = card.locator('input[name="weight_1_0"]')
+    expect(reps).to_have_value("8")
+    expect(weight).to_have_value("60")
+    _unit_inside(reps, "reps")
+    _unit_inside(weight, "kg")
+
+
+def test_restored_extra_sets_are_labelled_too(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 360, "height": 740})
+    page.goto("/session/manual")
+    form = page.locator("form#add")
+    form.locator("#add-set").click()
+    form.locator("#add-set").click()
+    form.locator('input[name="reps_2"]').fill("6")
+    form.locator('input[name="weight_2"]').fill("30")
+    page.reload()
+    expect(form.locator(".set")).to_have_count(3)
+    reps = form.get_by_role("spinbutton", name="Set 3 reps", exact=True)
+    weight = form.get_by_role("spinbutton", name="Set 3 weight in kg", exact=True)
+    expect(reps).to_have_value("6")
+    expect(weight).to_have_value("30")
+    _unit_inside(reps, "reps")
+    _unit_inside(weight, "kg")
+
+
+def test_an_added_exercise_gets_its_own_history_section(signed_in: Page) -> None:
+    page = signed_in
+    name = f"Press {uuid.uuid4().hex[:6]}"
+    page.goto("/session/manual")
+    form = page.locator("form#add")
+    form.locator('input[name="name"]').fill(name)
+    form.locator('input[name="slot"]').fill("chest")
+    form.locator('input[name="reps_0"]').fill("8")
+    form.locator('input[name="weight_0"]').fill("30")
+    form.locator('[type="submit"]').click()
+    page.wait_for_url("**/session/manual#add")
+
+    page.goto("/history/chest")
+    sections = page.locator("section.exercise")
+    names = sections.locator("h2").all_inner_texts()
+    assert names.count(name) == 1, names
+    # Not necessarily first: the journeys share one log, and another may
+    # have trained chest today too.
+    expect(sections.filter(has_text=name)).to_contain_text("8 \u00d7 30kg")

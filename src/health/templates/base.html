@@ -59,6 +59,21 @@
   .sets { display: grid; gap: 8px; }
   .set { display: grid; grid-template-columns: 28px 1fr 1fr; gap: 8px; align-items: center; }
   .set span { color: var(--dim); font-size: 13px; }
+  /* A set's reps and weight boxes are otherwise two identical number boxes:
+     the unit sits inside each, on the right, typed beside rather than over.
+     The spinner goes, or desktop draws it on top of the unit. Typed in full,
+     `.field input[type=number]`: the inputs' own `padding: 12px` below is
+     as specific as `.field input` and, coming later, would win. */
+  .field { position: relative; display: block; }
+  .field input[type=number] { padding-right: 46px; appearance: textfield; -moz-appearance: textfield; }
+  .field input::-webkit-inner-spin-button,
+  .field input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .field .unit {
+    position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+    pointer-events: none;
+  }
+  /* One history section per exercise. */
+  .exercise { margin-top: 18px; }
   /* 16px minimum on inputs: anything smaller makes iOS Safari zoom the page on
      focus, and it never zooms back out. */
   input[type=number], input[type=text], input[type=password], input[type=date], textarea, select {

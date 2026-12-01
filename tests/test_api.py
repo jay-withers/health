@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from appkit import csrf
@@ -27,7 +27,7 @@ from health.api.routes import (
     _ticks,
     _trends,
 )
-from health.model import Block, Day, Log, SetLog
+from health.model import Block, Day, Entry, Log, SetLog
 
 from .factories import (
     block,
@@ -396,10 +396,10 @@ def test_the_suggestion_moves_after_a_session(client, seeded):
     # placeholders are what was done last time, per set. A raised weight beside
     # last time's reps read as a record of having lifted it.
     card = _card(client.get("/session/A").text, "Cable Flyes")
-    assert 'placeholder="7.5 kg"' in card
-    assert 'placeholder="10 kg"' not in card
-    assert 'placeholder="12 reps"' in card
-    assert 'placeholder="10 reps"' not in card
+    assert 'placeholder="7.5"' in card
+    # Neither the raised weight (10) nor the bottom of the range (10 reps).
+    assert 'placeholder="10"' not in card
+    assert 'placeholder="12"' in card
 
 
 def test_rotating_keeps_the_slot_and_the_history(client, seeded):
@@ -698,6 +698,42 @@ def test_the_card_is_name_target_and_inputs_only(client, seeded):
     assert 'class="last"' not in card
 
 
+def test_a_first_session_says_which_box_is_reps_and_which_is_weight(client):
+    """Regression: on a new block there is no last time, so no placeholders,
+    and two bare number boxes gave no clue which took the reps."""
+    store.save(Log(blocks=(block("2026-09-01", exercise()),)))
+    login(client)
+    card = _card(client.get("/session/A").text, "Cable Flyes")
+
+    for position in range(3):
+        assert f'name="reps_0_{position}"' in card
+        assert f'aria-label="Set {position + 1} reps"' in card
+        assert f'aria-label="Set {position + 1} weight in kg"' in card
+    # Visible beside every box, not a placeholder that goes when typed over.
+    assert card.count('<span class="unit" aria-hidden="true">reps</span>') == 3
+    assert card.count('<span class="unit" aria-hidden="true">kg</span>') == 3
+
+
+def test_the_add_exercise_form_labels_its_reps_and_weight(client, seeded):
+    login(client)
+    page = client.get("/session/manual").text
+    form = page[page.index('action="/session/manual/extra"') :]
+    assert '<span class="unit" aria-hidden="true">reps</span>' in form
+    assert '<span class="unit" aria-hidden="true">kg</span>' in form
+    # The manual day is nothing but this form, so these are its only boxes.
+    assert _boxes(page) == {
+        "reps_0": ("Set 1 reps", "reps"),
+        "weight_0": ("Set 1 weight in kg", "kg"),
+    }
+
+
+def test_the_finishers_time_box_has_an_accessible_name(client, seeded):
+    """Every box on the card says what it takes, the untracked one included."""
+    login(client)
+    card = _card(client.get("/session/A").text, "Sled Push")
+    assert re.search(r'<input type="text" name="seconds_1"[^>]*aria-label="Time"', card)
+
+
 def test_the_target_line_shows_the_range(client, seeded):
     login(client)
     card = _card(client.get("/session/A").text, "Cable Flyes")
@@ -883,8 +919,8 @@ def test_today_is_not_its_own_previous_week(client, seeded):
     # Nothing before today to go on, so no hints - not even the seed weight.
     card = _card(client.get("/session/A").text, "Cable Flyes")
     assert 'placeholder=""' in card
-    assert 'placeholder="7.5 kg"' not in card
-    assert 'placeholder="12 reps"' not in card
+    assert 'placeholder="7.5"' not in card
+    assert 'placeholder="12"' not in card
 
 
 def test_a_new_block_starts_with_empty_boxes(client):
@@ -902,9 +938,9 @@ def test_a_new_block_starts_with_empty_boxes(client):
     )
     login(client)
     card = _card(client.get("/session/A").text, "Cable Flyes")
-    assert 'placeholder="20 kg"' not in card
-    assert 'placeholder="12 reps"' not in card
-    assert 'placeholder="7.5 kg"' not in card
+    assert 'placeholder="20"' not in card
+    assert 'placeholder="12"' not in card
+    assert 'placeholder="7.5"' not in card
 
 
 def test_a_conflict_on_one_exercise_names_it(client, seeded, monkeypatch):
@@ -1148,8 +1184,126 @@ def test_history_spans_the_rotation_and_marks_the_best_set(client, seeded):
 
     assert "Cable Flyes" in page
     assert "Incline DB Press" in page
-    # The heaviest set across every block, marked once.
-    assert page.count("▲") == 1
+    # Each exercise's heaviest set, marked once per exercise.
+    assert page.count("▲") == 2
+
+
+def _sections(page: str) -> list[str]:
+    """Each exercise's section of a history page, in page order."""
+    return page.split('<section class="exercise"')[1:]
+
+
+def test_history_groups_each_exercise_most_recently_trained_first(client, seeded):
+    """Regression: one flat table interleaved the exercises by date, so a
+    block's sessions of one movement were scattered among the last block's."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session(
+                    "2026-09-18", "2026-09-01", "A", entry("Incline DB Press", "chest", (10, 18.0))
+                ),
+                session("2026-09-22", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 10.0))),
+                session(
+                    "2026-10-28", "2026-10-27", "A", entry("Incline DB Press", "chest", (11, 20.0))
+                ),
+            ),
+        )
+    )
+    login(client)
+    sections = _sections(client.get("/history/chest").text)
+
+    assert len(sections) == 2
+    press, flyes = sections
+    # Most recently trained first: the press was trained on 10-28.
+    assert "Incline DB Press" in press
+    assert "Cable Flyes" not in press
+    assert "Cable Flyes" in flyes
+    # Each exercise's sessions together, newest first.
+    assert press.index("2026-10-28") < press.index("2026-09-18")
+    assert flyes.index("2026-09-22") < flyes.index("2026-09-15")
+    assert "2026-09-15" not in press
+
+
+def test_history_marks_each_exercises_own_best(client, seeded):
+    """The peak is per exercise: a lighter movement's best set is still its best."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-22", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 10.0))),
+                session(
+                    "2026-10-28", "2026-10-27", "A", entry("Incline DB Press", "chest", (11, 20.0))
+                ),
+            ),
+        )
+    )
+    login(client)
+    press, flyes = _sections(client.get("/history/chest").text)
+
+    assert press.count("▲") == 1
+    assert flyes.count("▲") == 1
+    assert "10kg ▲" in flyes
+    assert "7.5kg ▲" not in flyes
+
+
+def test_history_marks_the_best_set_not_every_one_at_its_weight(client, seeded):
+    """At one weight for a whole block, a weight-only peak marked every row."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (10, 7.5))),
+                session("2026-09-22", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-29", "2026-09-01", "A", entry("Cable Flyes", "chest", (11, 7.5))),
+            ),
+        )
+    )
+    login(client)
+    [flyes] = _sections(client.get("/history/chest").text)
+    assert flyes.count("▲") == 1
+    assert "12 \u00d7 7.5kg ▲" in flyes
+
+
+def test_history_marks_only_the_first_time_the_best_was_reached(client, seeded):
+    """Regression: two sessions at the same best top set were both marked."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (10, 7.5))),
+                session("2026-09-22", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-29", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+            ),
+        )
+    )
+    login(client)
+    [flyes] = _sections(client.get("/history/chest").text)
+    assert flyes.count("▲") == 1
+    marked = flyes[: flyes.index("▲")]
+    # The marked row is 09-22's: the date nearest before the marker.
+    assert marked.rindex("2026-09-22") > marked.rfind("2026-09-29")
+
+
+def test_history_groups_spellings_of_one_exercise_under_the_latest(client, seeded):
+    """Regression: "Dips" typed one week and "dips " the next made two sections."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("dips ", "chest", (10, 20.0))),
+                session("2026-09-18", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-22", "2026-09-01", "A", entry("Dips", "chest", (10, 22.5))),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/history/chest").text
+    assert _section_names(page) == ["Dips", "Cable Flyes"]
+    dips = _sections(page)[0]
+    assert dips.index("2026-09-22") < dips.index("2026-09-15")
 
 
 def test_finisher_history_shows_the_time_or_that_it_was_done(client, seeded):
@@ -3418,3 +3572,251 @@ def test_the_form_stops_the_same_typos_before_they_are_sent(client, seeded):
     page = client.get("/session/A").text
     assert f'min="0" max="{MAX_REPS}"' in page
     assert f'min="0" max="{MAX_LOAD_KG:g}"' in page
+
+
+# --- tester: history grouped by exercise, and reps/kg on every box ----------
+
+
+def _section_names(page: str) -> list[str]:
+    return re.findall(r'<section class="exercise">\s*<h2 class="name">([^<]*)</h2>', page)
+
+
+def test_history_groups_an_exercise_that_comes_back_after_a_rotation(client, seeded):
+    """Flyes, then a block of press, then flyes again: one flyes section with
+    both blocks' sessions in it, not two sections either side of the press."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-02", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session(
+                    "2026-10-28", "2026-10-27", "A", entry("Incline DB Press", "chest", (11, 20.0))
+                ),
+                session("2026-11-25", "2026-11-24", "A", entry("Cable Flyes", "chest", (10, 10.0))),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/history/chest").text
+
+    assert _section_names(page) == ["Cable Flyes", "Incline DB Press"]
+    flyes, press = _sections(page)
+    assert flyes.index("2026-11-25") < flyes.index("2026-09-02")
+    assert "2026-10-28" in press
+    assert "2026-10-28" not in flyes
+
+
+def test_history_puts_every_session_under_its_own_exercise_only(client, seeded):
+    """Three movements interleaved over a dozen sessions, across both days."""
+    names = ("Cable Flyes", "Incline DB Press", "Pec Deck")
+    sessions = []
+    expected: dict[str, list[str]] = {name: [] for name in names}
+    start = date(2026, 9, 1)
+    for n in range(12):
+        when = (start + timedelta(days=3 * n)).isoformat()
+        name = names[n % 3]
+        sessions.append(
+            session(when, "2026-09-01", "AB"[n % 2], entry(name, "chest", (10, 5.0 + n)))
+        )
+        expected[name].append(when)
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=tuple(sessions),
+        )
+    )
+    login(client)
+    page = client.get("/history/chest").text
+
+    found = _section_names(page)
+    # Each exercise once, the most recently trained first (Pec Deck: n=11).
+    assert found == ["Pec Deck", "Incline DB Press", "Cable Flyes"]
+    for name, section in zip(found, _sections(page), strict=True):
+        dates = re.findall(r"<td>(\d{4}-\d{2}-\d{2})</td>", section)
+        assert dates == sorted(expected[name], reverse=True), name
+        assert section.count("▲") == 1
+
+
+def test_history_of_an_empty_or_unknown_slot_says_nothing_is_logged(client, seeded):
+    login(client)
+    for slot in ("chest", "no-such-slot"):
+        response = client.get(f"/history/{slot}")
+        assert response.status_code == 200
+        assert "Nothing logged for this slot yet." in response.text
+        assert '<section class="exercise"' not in response.text
+
+
+def test_history_needs_signing_in(client, seeded):
+    response = client.get("/history/chest")
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("/login")
+
+
+def test_history_escapes_and_groups_unicode_names(client, seeded):
+    name = "Développé <b>couché</b> 💪"
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry(name, "chest", (8, 40.0))),
+                session("2026-09-18", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-22", "2026-09-01", "A", entry(name, "chest", (8, 42.5))),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/history/chest").text
+    assert "<b>couché</b>" not in page
+    escaped = "Développé &lt;b&gt;couché&lt;/b&gt; 💪"
+    assert _section_names(page) == [escaped, "Cable Flyes"]
+
+
+def test_an_extra_exercise_shows_in_history_under_its_own_name(client, seeded):
+    login(client)
+    for when, weight in (("2026-09-15", "20"), ("2026-09-22", "22.5")):
+        response = client.post(
+            "/session/manual/extra",
+            data={
+                "date": when,
+                "name": "Dips ",
+                "slot": "chest",
+                "reps_0": "10",
+                "weight_0": weight,
+            },
+        )
+        assert response.status_code == 303
+    client.post("/session/A/0", data={"date": "2026-09-18", "reps_0_0": "12", "weight_0_0": "7.5"})
+
+    page = client.get("/history/chest").text
+    # The posted "Dips " is stripped, so both land in one section.
+    assert _section_names(page) == ["Dips", "Cable Flyes"]
+    dips = _sections(page)[0]
+    assert dips.index("2026-09-22") < dips.index("2026-09-15")
+
+
+_BOX = re.compile(
+    r'<input type="number" name="(?P<name>(?:reps|weight)_[\d_]+)"(?P<attrs>[^>]*)>\s*'
+    r'<span class="unit"[^>]*>(?P<unit>[^<]*)</span>'
+)
+
+
+def _boxes(page: str) -> dict[str, tuple[str, str]]:
+    """Every reps/weight box: name -> (its aria-label, the unit drawn beside it)."""
+    out = {}
+    for match in _BOX.finditer(page):
+        label = re.search(r'aria-label="([^"]*)"', match["attrs"])
+        out[match["name"]] = (label[1] if label else "", match["unit"])
+    return out
+
+
+def _all_set_inputs(page: str) -> list[str]:
+    return re.findall(r'name="((?:reps|weight)_[\d_]+)"', page)
+
+
+def _assert_every_box_says_what_it_is(page: str) -> None:
+    boxes = _boxes(page)
+    inputs = _all_set_inputs(page)
+    assert inputs, "no set boxes at all"
+    # Every set box on the page, not just the first card's, carries a unit.
+    assert sorted(boxes) == sorted(inputs)
+    for name, (label, unit) in boxes.items():
+        if name.startswith("reps_"):
+            assert unit == "reps" and label.endswith(" reps"), (name, label, unit)
+        else:
+            assert unit == "kg" and "weight" in label and "kg" in label, (name, label, unit)
+
+
+def test_every_box_on_a_new_blocks_two_days_says_reps_or_kg(client):
+    """A new block of several exercises on two days, nothing logged in it yet."""
+    store.save(
+        Log(
+            blocks=(
+                Block(
+                    id="2026-12-01",
+                    name="New block",
+                    started="2026-12-01",
+                    weeks=8,
+                    days={
+                        "A": Day(
+                            label="Tues",
+                            exercises=(
+                                exercise(slot="chest", name="Pec Deck", sets=4),
+                                exercise(slot="back", name="Row", sets=2, seed_weight=50.0),
+                                exercise(
+                                    slot="finisher", name="Sled", sets=0, rep_low=0, rep_high=0
+                                ),
+                            ),
+                        ),
+                        "B": Day(label="Fri", exercises=(exercise(slot="legs", name="Squat"),)),
+                    },
+                ),
+            ),
+            # A previous block's numbers must not leak into the new one's boxes.
+            sessions=(
+                session("2026-11-20", "2026-09-01", "A", entry("Pec Deck", "chest", (12, 40.0))),
+            ),
+        )
+    )
+    login(client)
+    a = client.get("/session/A").text
+    _assert_every_box_says_what_it_is(a)
+    card = _card(a, "Pec Deck")
+    assert len(_all_set_inputs(card)) == 8
+    assert 'placeholder="40"' not in card
+    _assert_every_box_says_what_it_is(client.get("/session/B").text)
+
+
+def test_every_box_says_reps_or_kg_with_placeholders_and_once_saved(client, seeded):
+    """Week two (last time's numbers as placeholders) and a card already saved
+    (values in the boxes): the units are there in both, and so are the hints."""
+    login(client)
+    now = datetime.now(UTC).date()  # the app's own "today"
+    today = now.isoformat()
+    last_week = (now - timedelta(days=7)).isoformat()
+    client.post(
+        "/session/A/0",
+        data={
+            "date": last_week,
+            "reps_0_0": "11",
+            "weight_0_0": "7.5",
+            "reps_0_1": "10",
+            "weight_0_1": "7.5",
+        },
+    )
+    page = client.get("/session/A").text
+    _assert_every_box_says_what_it_is(page)
+    card = _card(page, "Cable Flyes")
+    assert 'placeholder="11"' in card and 'placeholder="7.5"' in card
+    assert "Target" in card
+
+    client.post("/session/A/0", data={"date": today, "reps_0_0": "12", "weight_0_0": "10"})
+    page = client.get("/session/A").text
+    _assert_every_box_says_what_it_is(page)
+    card = _card(page, "Cable Flyes")
+    assert 'value="12"' in card and 'value="10"' in card
+
+
+def test_finisher_history_groups_each_finisher(client, seeded):
+    """Rotated finishers group like loaded movements: each its own section."""
+    sled = Entry(slot="finisher", exercise="Sled Push", note="done", seconds=90)
+    carry = Entry(slot="finisher", exercise="Farmer Carry", note="done")
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", sled),
+                session("2026-09-18", "2026-09-01", "A", carry),
+                session("2026-09-22", "2026-09-01", "A", sled),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/history/finisher").text
+    assert _section_names(page) == ["Sled Push", "Farmer Carry"]
+    sled_section, carry_section = _sections(page)
+    assert re.findall(r"<td>(\d{4}-\d{2}-\d{2})</td>", sled_section) == [
+        "2026-09-22",
+        "2026-09-15",
+    ]
+    assert "<td>1:30</td>" in sled_section
+    assert "done" in carry_section

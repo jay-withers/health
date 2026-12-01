@@ -43,11 +43,19 @@ and a cable stack, a machine and a dumbbell rack do not share a step.
 ## Slots, not exercises
 
 A **slot** (chest, back, ...) is stable; the exercise filling it is not. Every
-logged entry carries its slot, so `/history/chest` spans the rotation:
+logged entry carries its slot, so `/history/chest` spans the rotation. Within
+the slot each exercise's sessions sit together, under its name (case and
+spacing aside, so "dips" and "Dips" are one, shown as last typed), with the
+exercise trained most recently first and its sessions newest first. ▲ marks
+each exercise's own best top set (heaviest, then most reps), once, on the
+session that first reached it:
 
 ```
-2026-10-28   Incline DB Press          11 × 20kg
-2026-09-15   Low-to-High Cable Flyes   12 × 7.5kg
+Incline DB Press
+  2026-10-28   11 × 20kg ▲
+  2026-10-21   10 × 20kg
+Low-to-High Cable Flyes
+  2026-09-15   12 × 7.5kg ▲
 ```
 
 That is the one thing the spreadsheet could not do, and the reason the model is
@@ -68,6 +76,11 @@ thing in an otherwise append-only log (`Log.exercise_notes`), because it's a
 reminder, not a record of what happened. It's keyed by exercise name, like
 weight suggestions, so a renamed exercise starts without one. A note can be
 saved on its own, before any sets, without starting a session.
+
+Each set is a row of two boxes, reps then weight, and each box shows its
+unit (`reps`, `kg`) inside it on the right, so a block's first session,
+which has no placeholders, still says which is which. The placeholders, when
+there are any, are the bare numbers done on that set last time in this block.
 
 Every session page ends with **Add an exercise**, for anything the block
 doesn't prescribe, and `/session/manual` is a day that is nothing but that
