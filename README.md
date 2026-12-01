@@ -43,32 +43,31 @@ and a cable stack, a machine and a dumbbell rack do not share a step.
 ## Slots, not exercises
 
 A **slot** (chest, back, ...) is stable; the exercise filling it is not. Every
-logged entry carries its slot, so `/history?slot=chest` (or the older
-`/history/chest`) spans the rotation. Within
-the slot each exercise's sessions sit together, under its name (case and
-spacing aside, so "dips" and "Dips" are one, shown as last typed), with the
-exercise trained most recently first and its sessions newest first. ▲ marks
-each exercise's own best top set (heaviest, then most reps), once, on the
-session that first reached it:
+logged entry carries its slot, which is what lets a block rotate without
+losing the thread. History, though, is read per exercise. On `/strength` the
+**History by exercise** tile opens `/exercises`: every exercise ever logged,
+A to Z ignoring case and accents, across every slot, block and extra, with
+when it was last trained and in how many sessions. Names that differ only in
+case or surrounding spaces are one exercise, shown as last typed. Each name
+opens `/exercise?name=<name>` (a query, not a path segment, so a name like
+`..` or `a/b` still works), with its top set per session, newest first. ▲ marks
+its best top set (heaviest, then most reps), once, on the session that first
+reached it:
 
 ```
 Incline DB Press
   2026-10-28   11 × 20kg ▲
   2026-10-21   10 × 20kg
-Low-to-High Cable Flyes
-  2026-09-15   12 × 7.5kg ▲
 ```
 
+A finisher gets a Date/Time table instead, and a name never logged is a 404.
 That is the one thing the spreadsheet could not do, and the reason the model is
 shaped the way it is.
 
-To follow one movement instead, `/exercises` (linked from `/strength`) lists
-every exercise ever logged, A to Z ignoring case and accents, across every
-slot, block and extra, with when it was last trained and in how many sessions.
-Each name opens `/exercise?name=<name>` (a query, not a path segment, so a name
-like `..` or `a/b` still works): the same top sets, newest first with its own
-▲, or the Date/Time table for a finisher. Case and spacing merge as above, and
-a name never logged is a 404.
+The **Recent sessions** tile beside it opens `/sessions`: the last eight
+sessions, newest first, with their day and how many exercises each logged.
+The old per-slot history pages are gone; `/history` and `/history/<slot>`
+links redirect to `/exercises`.
 
 The current block can be edited in place at `/block/edit`: its name, start
 date and length, and each exercise's name, sets, rep range, rest, increment
