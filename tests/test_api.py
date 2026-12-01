@@ -1948,6 +1948,15 @@ def test_one_session_is_one_row_with_its_best_and_two_on_one_date_are_two(client
     assert "<td>1:00</td>" in plank
 
 
+@pytest.mark.parametrize("path", ["/history", "/history?slot=", "/history?slot=%20%20"])
+def test_a_slot_history_without_a_slot_goes_back_to_strength(client, seeded, path):
+    """Regression: it rendered a blank page with an empty title."""
+    login(client)
+    response = client.get(path)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/strength"
+
+
 # --- which day is next -------------------------------------------------------
 
 

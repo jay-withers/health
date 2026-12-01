@@ -540,6 +540,9 @@ def _entry(exercise: Exercise, index: int, form: Any) -> Entry | None:
 @router.get("/history", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/history/{slot}", response_class=HTMLResponse, include_in_schema=False)
 def history(request: Request, slot: str = "") -> Any:
+    if not slot.strip():
+        # No slot to show (a bare /history): the slots are listed on Strength.
+        return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
     log, _etag = store.load()
     # Newest first on screen; `Log.history` returns oldest first because
     # that is the order a chart wants.
