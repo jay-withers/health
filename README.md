@@ -45,14 +45,16 @@ and a cable stack, a machine and a dumbbell rack do not share a step.
 A **slot** (chest, back, ...) is stable; the exercise filling it is not. Every
 logged entry carries its slot, which is what lets a block rotate without
 losing the thread. History, though, is read per exercise. On `/strength` the
-**History by exercise** tile opens `/exercises`: every exercise ever logged,
-A to Z ignoring case and accents, across every slot, block and extra, with
-when it was last trained and in how many sessions. Names that differ only in
-case or surrounding spaces are one exercise, shown as last typed. Each name
-opens `/exercise?name=<name>` (a query, not a path segment, so a name like
-`..` or `a/b` still works), with its top set per session, newest first. ▲ marks
-its best top set (heaviest, then most reps), once, on the session that first
-reached it:
+**Exercise history** tile opens `/exercises`: a tile per muscle (slot), in the
+log's slot order, plus **All exercises** (`/exercises?all=1`). A muscle tile
+opens `/exercises?slot=<slot>`, that muscle's exercises A to Z ignoring case
+and accents, with when each was last trained and in how many sessions (across
+every slot). Names that differ only in case or surrounding spaces are one
+exercise, shown as last typed. Each name opens `/exercise?name=<name>` (a
+query, not a path segment, so a name like `..` or `a/b` still works): its
+estimated 1RM chart across every block, then its top set per session, newest
+first. ▲ marks its best top set (heaviest, then most reps), once, on the
+session that first reached it:
 
 ```
 Incline DB Press
@@ -60,14 +62,28 @@ Incline DB Press
   2026-10-21   10 × 20kg
 ```
 
-A finisher gets a Date/Time table instead, and a name never logged is a 404.
-That is the one thing the spreadsheet could not do, and the reason the model is
-shaped the way it is.
+A finisher gets a Date/Time table instead, and a name or muscle never logged
+is a 404. That is the one thing the spreadsheet could not do, and the reason
+the model is shaped the way it is.
 
-The **Recent sessions** tile beside it opens `/sessions`: the last eight
-sessions, newest first, with their day and how many exercises each logged.
-The old per-slot history pages are gone; `/history` and `/history/<slot>`
-links redirect to `/exercises`.
+The other tiles on `/strength`:
+
+- **Recent sessions** (`/sessions`): the last eight sessions, newest first,
+  with their day, muscles trained, exercises and sets. Each date opens
+  `/sessions/view?date=<date>&day=<day>`: every exercise in the order logged,
+  its muscle and every set (top set in bold), with ↑, = or ↓ against the
+  previous time that exercise was done, and finishers' times.
+- **Strength insights** (`/insights/strength`): estimated 1RM, weekly volume,
+  stalled lifts and records.
+- **Previous blocks** (`/blocks`): every block but the current one, newest
+  first, with its dates (to the day before the next block started), length
+  and sessions logged. Each opens `/blocks/view?id=<id>`: its days and
+  prescribed exercises, then its sessions.
+
+A session's day is labelled by the block it was logged in, so renaming a day
+in a later block doesn't relabel old sessions. The old per-slot history pages
+are gone: `/history?slot=<slot>` and `/history/<slot>` redirect to that
+muscle's list, and a bare `/history` to `/exercises`.
 
 The current block can be edited in place at `/block/edit`: its name, start
 date and length, and each exercise's name, sets, rep range, rest, increment
@@ -140,8 +156,9 @@ Eight sections that are not derived from sets and reps:
   reason for a change in heart rate, sleep or performance. So medication
   names reach DeepSeek. Both prompts tell the
   model never to advise starting, stopping or changing a medication.
-- **Insights** (`/insights`) — an index linking to three sub-pages, not a page
-  in its own right. **AI Insights** (`/insights/ai`) is a DeepSeek-generated
+- **Insights** (`/insights`) — an index linking to the AI, HR zone, running
+  and fitness sub-pages, not a page in its own right (Strength insights open
+  from Strength Training). **AI Insights** (`/insights/ai`) is a DeepSeek-generated
   summary of the week, dated by when it was generated rather than the week it
   covers, written on a weekly schedule by
   `azurerm_container_app_job.insight` (`terraform/main.container-apps-job.tf`).

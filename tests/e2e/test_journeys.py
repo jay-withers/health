@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date, timedelta
 from urllib.parse import urlparse
 
 import pytest
@@ -10,6 +11,10 @@ from appkit import testing
 from playwright.sync_api import Locator, Page, expect
 
 from .conftest import PASSCODE
+
+# `health seed` starts its block, and logs its first day A, three weeks
+# before the day it runs.
+SEEDED = (date.today() - timedelta(days=21)).isoformat()
 
 # Every screen reachable from the nav, with the seeded log behind it. A page
 # that renders but trips the CSP, or throws in its script, fails the
@@ -21,10 +26,16 @@ PAGES = [
     "/session/B",
     "/session/manual",
     "/sessions",
+    f"/sessions/view?date={SEEDED}&day=A",
     "/exercises",
+    "/exercises?slot=chest",
+    "/exercises?all=1",
     "/exercise?name=DB%20Step%20Ups",
     "/block",
     "/block/edit",
+    "/blocks",
+    # The seed has only the current block, which opens here though it isn't listed.
+    f"/blocks/view?id={SEEDED}",
     "/achievements",
     "/achievements/new",
     "/goals",
@@ -305,18 +316,28 @@ def test_an_added_exercise_gets_its_own_history(signed_in: Page) -> None:
     page.wait_for_url("**/session/manual#add")
 
     page.goto("/strength")
-    page.get_by_role("link", name="History by exercise").click()
+    page.get_by_role("link", name="Exercise history").click()
     page.wait_for_url("**/exercises")
+    page.get_by_role("link", name="Chest", exact=True).click()
+    page.wait_for_url("**/exercises?slot=chest")
     page.get_by_role("link", name=name, exact=True).click()
     page.wait_for_url("**/exercise?name=*")
     expect(page.locator("section.exercise")).to_contain_text("8 \u00d7 30kg")
+    # Back to the muscle it was opened from, then to the tiles.
+    page.locator(".back").click()
+    page.wait_for_url("**/exercises?slot=chest")
+    page.locator(".back").click()
+    page.wait_for_url("**/exercises")
+    expect(page.locator(".tiles a.tile").last).to_have_text("All exercises")
 
 
 def test_strength_tiles_open_their_pages_and_lead_back(signed_in: Page) -> None:
     page = signed_in
     page.goto("/strength")
     tiles = page.locator(".tiles a.tile")
-    expect(tiles).to_have_text(["Recent sessions", "History by exercise"])
+    expect(tiles).to_have_text(
+        ["Recent sessions", "Exercise history", "Strength insights", "Previous blocks"]
+    )
     # Laid out side by side by the shared tile grid, not stacked as links.
     first, second = tiles.nth(0).bounding_box(), tiles.nth(1).bounding_box()
     assert first is not None and second is not None
@@ -324,7 +345,9 @@ def test_strength_tiles_open_their_pages_and_lead_back(signed_in: Page) -> None:
 
     for label, path, heading in (
         ("Recent sessions", "/sessions", "Recent sessions"),
-        ("History by exercise", "/exercises", "Exercises"),
+        ("Exercise history", "/exercises", "Exercise history"),
+        ("Strength insights", "/insights/strength", "Strength Insights"),
+        ("Previous blocks", "/blocks", "Previous blocks"),
     ):
         page.get_by_role("link", name=label).click()
         page.wait_for_url(f"**{path}")
@@ -342,9 +365,21 @@ def test_recent_sessions_shows_a_logged_session(signed_in: Page) -> None:
     expect(rows.nth(1)).to_be_visible()
 
 
-def test_a_bookmarked_slot_history_opens_the_exercise_list(signed_in: Page) -> None:
+def test_a_recent_session_opens_and_leads_back(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/sessions")
+    page.locator("table tr").nth(1).locator("td a").click()
+    page.wait_for_url("**/sessions/view?date=*")
+    expect(page.locator("section.exercise").first).to_be_visible()
+    expect(page.locator("strong[title='Top set']").first).to_be_visible()
+    page.locator(".back").click()
+    page.wait_for_url("**/sessions")
+
+
+def test_a_bookmarked_slot_history_opens_that_muscle(signed_in: Page) -> None:
     page = signed_in
     for old in ("/history/chest", "/history?slot=chest"):
         page.goto(old)
-        assert urlparse(page.url).path == "/exercises", old
+        landed = urlparse(page.url)
+        assert (landed.path, landed.query) == ("/exercises", "slot=chest"), old
         expect(page.get_by_role("table")).to_be_visible()

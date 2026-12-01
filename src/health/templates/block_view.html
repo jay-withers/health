@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ (block.name or block.id) if block else "Block" }} · Health{% endblock %}
+{% block subtitle %}{{ (block.name or block.id) if block else "Block" }}{% endblock %}
+{% block back %}<a class="back" href="{{ back[0] }}"><span class="arrow">&larr;</span> {{ back[1] }}</a>{% endblock %}
+{% block body %}
+
+{% if block %}
+{# Read-only: what the block prescribed, then what was logged in it. #}
+<p class="last">{{ block.started }}{% if ended %} to {{ ended }}{% endif %} · {{ block.weeks }} weeks planned</p>
+
+{% for key, day in block.days | dictsort %}
+<section class="exercise">
+  <h2 class="slot">{{ day.label or key }}</h2>
+  <table>
+    <tr><th>Muscle</th><th>Exercise</th><th>Sets</th><th>Reps</th><th>Rest</th><th>Step</th></tr>
+    {% for e in day.exercises %}
+    <tr>
+      <td>{{ e.slot | muscle }}</td>
+      <td>{% if e.name in logged %}<a href="/exercise?name={{ e.name | urlencode }}">{{ e.name }}</a>{% else %}{{ e.name }}{% endif %}</td>
+      <td>{{ e.sets if e.tracked else "" }}</td>
+      <td>{{ e.rep_range_label }}</td>
+      <td>{{ e.rest_label }}</td>
+      <td>{% if e.tracked %}{{ "%g" % e.increment }}kg{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endfor %}
+
+<section class="exercise">
+  <h2 class="slot">Sessions</h2>
+  {% if sessions %}
+  <table>
+    <tr><th>Date</th><th>Day</th><th>Exercises</th></tr>
+    {% for session, day_label in sessions %}
+    <tr>
+      <td><a href="/sessions/view?date={{ session.date | urlencode }}&amp;day={{ session.day | urlencode }}&amp;block={{ block.id | urlencode }}">{{ session.date }}</a></td>
+      <td>{{ day_label }}</td>
+      <td>{{ session.entries | length }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="last">Nothing was logged in this block.</p>
+  {% endif %}
+</section>
+{% else %}
+<p class="last">No such block.</p>
+{% endif %}
+{% endblock %}

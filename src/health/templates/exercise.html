@@ -1,8 +1,15 @@
 {% extends "base.html" %}
 {% block title %}{{ name }} · Health{% endblock %}
 {% block subtitle %}{{ name }}{% endblock %}
-{% block back %}<a class="back" href="/exercises"><span class="arrow">&larr;</span> Exercises</a>{% endblock %}
+{% block back %}<a class="back" href="{{ back[0] }}"><span class="arrow">&larr;</span> {{ back[1] }}</a>{% endblock %}
 {% block body %}
+
+{% if chart %}
+{% from "_weekly_line.html" import weekly_line, weekly_line_styles %}
+{{ weekly_line_styles() }}
+{{ weekly_line("Estimated 1RM", "kg", chart,
+               ("+" if chart.change_pct > 0 else "") ~ chart.change_pct ~ "% since the first session") }}
+{% endif %}
 
 {% if rows %}
 <p class="last">

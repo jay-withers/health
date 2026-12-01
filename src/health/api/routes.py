@@ -19,10 +19,11 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from appkit import csrf
 from appkit import manifest as app_manifest
-from fastapi import APIRouter, Form, Request, Response, status
+from fastapi import APIRouter, Form, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
@@ -70,6 +71,17 @@ templates.env.globals["csrf_token"] = csrf.token
 # unset or blank (a local run), which renders nothing where /healthz would
 # say "unknown".
 templates.env.globals["app_version"] = lambda: os.environ.get("IMAGE_TAG", "").strip()
+
+
+def _label(slot: str) -> str:
+    """A slot as a tile or heading names it: "chest" as "Chest".
+
+    Only the first letter: the rest stays as typed, so "ABs" isn't "Abs".
+    """
+    return slot[:1].upper() + slot[1:]
+
+
+templates.env.filters["muscle"] = _label
 
 public = APIRouter()
 router = APIRouter()
@@ -297,20 +309,116 @@ def strength_index(request: Request) -> Any:
 @router.get("/sessions", response_class=HTMLResponse, include_in_schema=False)
 def recent_sessions(request: Request) -> Any:
     log, _etag = store.load()
-    block = log.current_block
-    if block is None and not log.sessions:
+    if log.current_block is None and not log.sessions:
         return templates.TemplateResponse(request, "empty.html", {})
     return templates.TemplateResponse(
         request,
         "sessions.html",
         {
-            # Without a current block, every day shows by its key.
-            "labels": {key: day.label for key, day in block.days.items()} if block else {},
             # Oldest first then reversed, not a reverse sort: that puts the
             # later-logged of two sessions on one date first, as
             # `_every_exercise` does, so the cut drops the older one.
-            "recent": tuple(reversed(sorted(log.sessions, key=lambda s: s.date)))[:RECENT_SESSIONS],
+            "recent": tuple(
+                (
+                    session,
+                    _day_label(log, session),
+                    _in_slot_order(log, (e.slot for e in session.entries)),
+                )
+                for session in tuple(reversed(sorted(log.sessions, key=lambda s: s.date)))[
+                    :RECENT_SESSIONS
+                ]
+            ),
         },
+    )
+
+
+def _day_label(log: Log, session: Session) -> str:
+    """A session's day as its own block named it, else as Strength names a
+    loose day ("Manual"), else by its key.
+
+    Its own block, not the current one: day A is a different session in every
+    rotation, and the manual day is in none.
+    """
+    block = log.block(session.block)
+    day = block.days.get(session.day) if block else None
+    return (day.label if day else "") or LOOSE_DAYS.get(session.day, session.day)
+
+
+def _sessions_before(log: Log, session: Session) -> tuple[Session, ...]:
+    """Every session logged before `session`, newest first.
+
+    "Before" in log order on a shared date, as everywhere.
+    """
+    ordered = sorted(log.sessions, key=lambda s: s.date)
+    # By identity: two sessions can be equal field for field.
+    position = next(i for i, s in enumerate(ordered) if s is session)
+    return tuple(reversed(ordered[:position]))
+
+
+def _vs_last_time(before: Iterable[Session], entry: Entry) -> tuple[str, str] | None:
+    """↑, = or ↓, and a label saying so, for `entry`'s top set against the
+    newest session in `before` that trained the same exercise with sets.
+
+    The same exercise however typed, in any block. Heavier wins, then more
+    reps, as `top_set` picks. None for a set-less entry or a first time.
+    """
+    top = entry.top_set
+    if top is None:
+        return None
+    key = _exercise_key(entry.exercise)
+    for earlier in before:
+        found = next(
+            (e for e in _merged_spellings(earlier.entries) if _exercise_key(e.exercise) == key),
+            None,
+        )
+        last = found.top_set if found else None
+        if last is not None:
+            now, then = (top.weight, top.reps), (last.weight, last.reps)
+            arrow, words = (
+                ("↑", "up on")
+                if now > then
+                else ("↓", "down on")
+                if now < then
+                else ("=", "same as")
+            )
+            return arrow, f"{words} last time: {last.reps} \u00d7 {last.weight:g}kg"
+    return None
+
+
+# By query, like an exercise: `/session/{day}` is the logging form, and a
+# session is a date and a day together.
+@router.get("/sessions/view", response_class=HTMLResponse, include_in_schema=False)
+def session_view(
+    request: Request, when: str = Query("", alias="date"), day: str = "", block: str = ""
+) -> Any:
+    log, _etag = store.load()
+    found = log.session_on(when, day)
+    before = _sessions_before(log, found) if found else ()
+    # Back to the block page it was opened from, else the recent sessions.
+    from_block = log.block(block) if block else None
+    back = (
+        (f"/blocks/view?id={quote(from_block.id, safe='')}", from_block.name or from_block.id)
+        if from_block
+        else ("/sessions", "Recent sessions")
+    )
+    return templates.TemplateResponse(
+        request,
+        "session_view.html",
+        {
+            "session": found,
+            "date": when,
+            "back": back,
+            "day_label": _day_label(log, found) if found else day,
+            "entries": tuple(
+                (entry, entry.top_set, _vs_last_time(before, entry))
+                # One row per exercise however typed, as on every other page.
+                for entry in _merged_spellings(found.entries)
+            )
+            if found
+            else (),
+        },
+        # An old link, or a typed URL: the page says so, with the way back.
+        status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
     )
 
 
@@ -555,12 +663,16 @@ def _entry(exercise: Exercise, index: int, form: Any) -> Entry | None:
 
 
 # History by slot was removed for history by exercise. Its links, in either
-# form, may be bookmarked, so they land on the exercise list, not a 404:
-# `:path`, so an old path-form link to a slot with a `/` in it does too.
+# form, may be bookmarked, so they land on that slot's exercises (or, without
+# one, the muscle tiles) rather than a 404: `:path`, so an old path-form link
+# to a slot with a `/` in it does too. A slot with nothing logged lands on the
+# muscle page's own 404, which has the way back.
 @router.get("/history", include_in_schema=False)
-@router.get("/history/{_slot:path}", include_in_schema=False)
-def history() -> RedirectResponse:
-    return RedirectResponse("/exercises", status_code=status.HTTP_303_SEE_OTHER)
+@router.get("/history/{path_slot:path}", include_in_schema=False)
+def history(path_slot: str = "", slot: str = "") -> RedirectResponse:
+    chosen = (path_slot or slot).strip()
+    target = f"/exercises?slot={quote(chosen, safe='')}" if chosen else "/exercises"
+    return RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
 
 
 def _best(rows: tuple[tuple[str, SetLog], ...]) -> int:
@@ -644,15 +756,95 @@ def _a_to_z(name: str) -> str:
     return "".join(c for c in letters if not unicodedata.combining(c)).casefold()
 
 
+def _muscles(log: Log) -> tuple[tuple[str, frozenset[str]], ...]:
+    """Every slot with a named exercise logged in it, as (slot, exercise keys).
+
+    The user's "muscle" is the log's slot. In the log's slot order (the order
+    they are performed), then any slot the log doesn't track, A to Z. Slots
+    that differ only in case or surrounding space are one, named as the log
+    tracks it, else as most recently typed. An exercise logged under several
+    slots is under each.
+    """
+    trained: dict[str, set[str]] = {}
+    typed: list[str] = []
+    for session in sorted(log.sessions, key=lambda s: s.date, reverse=True):
+        for entry in session.entries:
+            slot, name = _exercise_key(entry.slot), _exercise_key(entry.exercise)
+            if slot and name:
+                trained.setdefault(slot, set()).add(name)
+                typed.append(entry.slot)
+    return tuple(
+        (slot, frozenset(trained[_exercise_key(slot)])) for slot in _in_slot_order(log, typed)
+    )
+
+
+def _in_slot_order(log: Log, typed: Iterable[str]) -> tuple[str, ...]:
+    """`typed` slots, once each, in the log's slot order, then the rest A to Z.
+
+    One slot however it was typed (the same rule as a name), named as the log
+    tracks it, else as first typed. A blank slot is left out.
+    """
+    tracked = {_exercise_key(slot): slot.strip() for slot in reversed(log.slots)}
+    order = {key: index for index, key in reversed(list(enumerate(map(_exercise_key, log.slots))))}
+    named: dict[str, str] = {}
+    for slot in typed:
+        if key := _exercise_key(slot):
+            named.setdefault(key, tracked.get(key, slot.strip()))
+    return tuple(
+        named[key]
+        for key in sorted(named, key=lambda key: (order.get(key, len(order)), _a_to_z(named[key])))
+    )
+
+
+def _muscle(log: Log, slot: str) -> tuple[str, frozenset[str]] | None:
+    """`slot`'s (name, exercise keys), however it was typed, or None."""
+    key = _exercise_key(slot)
+    return next((found for found in _muscles(log) if _exercise_key(found[0]) == key), None)
+
+
+# A muscle by query parameter, like an exercise: a slot is free text too.
+# "All exercises" is `?all=1` rather than a reserved slot name, which a
+# hand-typed slot could collide with. Any value but none means all: a str,
+# not a bool, so a hand-edited `?all=yes` is the list, not a 422.
 @router.get("/exercises", response_class=HTMLResponse, include_in_schema=False)
-def exercises(request: Request) -> Any:
+def exercises(request: Request, slot: str = "", every: str = Query("", alias="all")) -> Any:
     log, _etag = store.load()
+    slot = slot.strip()
+    if not slot and not every:
+        return templates.TemplateResponse(
+            request,
+            "exercises.html",
+            {
+                "muscles": tuple(name for name, _ in _muscles(log)),
+                # Not `muscles`: an exercise with a blank slot has no muscle
+                # tile, but All still lists it.
+                "logged": bool(_every_exercise(log)),
+            },
+        )
     listed = sorted(_every_exercise(log), key=lambda found: _a_to_z(found[0]))
+    if slot:
+        muscle = _muscle(log, slot)
+        if muscle is None:
+            return templates.TemplateResponse(
+                request,
+                "exercise_list.html",
+                {"muscle": slot, "exercises": (), "query": ""},
+                # An old link, or a typed URL: the page says so, with the way back.
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        muscle_name, keys = muscle
+        listed = [found for found in listed if _exercise_key(found[0]) in keys]
+        query = f"&slot={quote(muscle_name, safe='')}"
+    else:
+        muscle_name, query = None, "&all=1"
     return templates.TemplateResponse(
         request,
-        "exercises.html",
+        "exercise_list.html",
         {
+            "muscle": muscle_name,
             "exercises": tuple((name, rows[0][0], len(rows)) for name, rows in listed),
+            # Carried onto each exercise's link, so its page leads back here.
+            "query": query,
         },
     )
 
@@ -661,8 +853,18 @@ def exercises(request: Request) -> Any:
 # splits it and a browser resolves a name of `..` or `.` away before asking
 # (quoting can't help: %2e is a dot too).
 @router.get("/exercise", response_class=HTMLResponse, include_in_schema=False)
-def exercise_history(request: Request, name: str = "") -> Any:
+def exercise_history(
+    request: Request, name: str = "", slot: str = "", every: str = Query("", alias="all")
+) -> Any:
     log, _etag = store.load()
+    # Back to the list it was opened from: a muscle's, all of them, or the tiles.
+    muscle = _muscle(log, slot) if slot.strip() else None
+    if muscle is not None:
+        back = (f"/exercises?slot={quote(muscle[0], safe='')}", _label(muscle[0]))
+    elif every:
+        back = ("/exercises?all=1", "All exercises")
+    else:
+        back = ("/exercises", "Exercise history")
     key = _exercise_key(name)
     # Shown as most recently typed, not as the URL spelled it.
     name, found = next(
@@ -679,6 +881,18 @@ def exercise_history(request: Request, name: str = "") -> Any:
             "rows": loaded,
             "best": _best(loaded) if loaded else None,
             "untracked": untracked,
+            "back": back,
+            # The insight's chart, but through the page's rows: every block,
+            # and spellings merged, where the insight keys by exact name
+            # within the current block.
+            "chart": _e1rm_chart(
+                [
+                    {"date": day, "slot": entry.slot, "e1rm": best}
+                    for day, entry in reversed(found)
+                    if (best := _best_e1rm(entry))
+                ],
+                period="latest",
+            ),
         },
         # An old link, or a typed URL: the page says so, with the way back.
         status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
@@ -686,6 +900,85 @@ def exercise_history(request: Request, name: str = "") -> Any:
 
 
 # --- blocks ------------------------------------------------------------------
+
+
+@router.get("/blocks", response_class=HTMLResponse, include_in_schema=False)
+def previous_blocks(request: Request) -> Any:
+    log, _etag = store.load()
+    current = log.current_block
+    return templates.TemplateResponse(
+        request,
+        "blocks.html",
+        {
+            "blocks": tuple(
+                (block, _block_ended(log, block), len(log.within_block(block.id).sessions))
+                for block in sorted(log.blocks, key=lambda b: b.started, reverse=True)
+                if current is None or block.id != current.id
+            ),
+        },
+    )
+
+
+def _block_ended(log: Log, block: Block) -> str:
+    """The last day `block` ran: the day before the next one started.
+
+    Truer than `started + weeks`, since a block runs until it is rotated, late
+    or early. The planned end for a block nothing followed, and for a start
+    date that doesn't parse, nothing.
+    """
+    started = _parsed_date(block.started)
+    if started is None:
+        return ""
+    # As dates, not strings: a start that doesn't parse is no block's next.
+    later = [d for b in log.blocks if (d := _parsed_date(b.started)) and d > started]
+    if later:
+        return (min(later) - timedelta(days=1)).isoformat()
+    return (started + timedelta(weeks=block.weeks, days=-1)).isoformat()
+
+
+def _parsed_date(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+# By query, like an exercise and a session. Any block opens, the current one
+# included, but only previous ones are listed: the current one has /block.
+@router.get("/blocks/view", response_class=HTMLResponse, include_in_schema=False)
+def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
+    log, _etag = store.load()
+    found = log.block(block_id)
+    trained = {_exercise_key(name) for name, _rows in _every_exercise(log)}
+    sessions = (
+        tuple(reversed(sorted(log.within_block(found.id).sessions, key=lambda s: s.date)))
+        if found
+        else ()
+    )
+    return templates.TemplateResponse(
+        request,
+        "block_view.html",
+        {
+            "block": found,
+            "ended": _block_ended(log, found) if found else "",
+            # The current block isn't listed on /blocks: back to its own page.
+            "back": ("/block", "Block")
+            if found and found == log.current_block
+            else ("/blocks", "Previous blocks"),
+            # Prescribed and never logged has no history to open, so no link.
+            "logged": {
+                exercise.name
+                for day in found.days.values()
+                for exercise in day.exercises
+                if _exercise_key(exercise.name) in trained
+            }
+            if found
+            else set(),
+            "sessions": tuple((session, _day_label(log, session)) for session in sessions),
+        },
+        # An old link, or a typed URL: the page says so, with the way back.
+        status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
+    )
 
 
 @router.get("/block", response_class=HTMLResponse, include_in_schema=False)
@@ -1861,7 +2154,7 @@ def _e1rm_by_exercise(log: Any, block: Any) -> dict[str, list[dict[str, Any]]]:
     return dict(sorted(out.items(), key=lambda item: order.get(item[1][0]["slot"], len(order))))
 
 
-def _e1rm_chart(points: list[dict[str, Any]]) -> dict[str, Any]:
+def _e1rm_chart(points: list[dict[str, Any]], period: str = "latest, this block") -> dict[str, Any]:
     """One movement's e1RM line, a point a session. Ticks only at the ends: a block
     is 16 sessions, too many dates for a phone's width."""
     if len(points) < 2:
@@ -1883,7 +2176,7 @@ def _e1rm_chart(points: list[dict[str, Any]]) -> dict[str, Any]:
     )
     first, latest = points[0]["e1rm"], points[-1]["e1rm"]
     chart["headline"] = _kg_label(latest)
-    chart["period"] = "latest, this block"
+    chart["period"] = period
     chart["change_pct"] = round(100 * (latest - first) / first)
     return chart
 
