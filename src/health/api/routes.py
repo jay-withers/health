@@ -614,11 +614,6 @@ def _every_exercise(log: Log) -> tuple[tuple[str, tuple[tuple[str, Entry], ...]]
     )
 
 
-def _exercise_href(name: str) -> str:
-    """The exercise's page. Quoted whole, `/` too: names are free text."""
-    return "/exercises/" + quote(name, safe="")
-
-
 @router.get("/exercises", response_class=HTMLResponse, include_in_schema=False)
 def exercises(request: Request) -> Any:
     log, _etag = store.load()
@@ -627,9 +622,7 @@ def exercises(request: Request) -> Any:
         request,
         "exercises.html",
         {
-            "exercises": tuple(
-                (name, _exercise_href(name), rows[0][0], len(rows)) for name, rows in listed
-            ),
+            "exercises": tuple((name, rows[0][0], len(rows)) for name, rows in listed),
         },
     )
 

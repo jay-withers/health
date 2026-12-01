@@ -8,9 +8,9 @@
 <p class="last">Every exercise ever logged, in any slot or block, A to Z. Tap one for its history.</p>
 <table>
   <tr><th>Exercise</th><th>Last trained</th><th>Sessions</th></tr>
-  {% for name, href, last, count in exercises %}
+  {% for name, last, count in exercises %}
   <tr>
-    <td><a href="{{ href }}">{{ name }}</a></td>
+    <td><a href="/exercises/{{ name | urlsegment }}">{{ name }}</a></td>
     <td>{{ last }}</td>
     <td>{{ count }}</td>
   </tr>
