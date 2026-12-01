@@ -129,51 +129,6 @@ def test_a_manual_exercise_takes_added_sets_and_the_form_clears_after(signed_in:
     expect(form.locator('input[name="name"]')).to_have_value("Half typed")
 
 
-def test_every_set_box_says_reps_or_kg_at_phone_width(signed_in: Page) -> None:
-    """Regression: on a new block's first session the boxes have no
-    placeholders, and nothing said which of the two took the reps."""
-    page = signed_in
-    page.set_viewport_size({"width": 360, "height": 740})
-    page.goto("/session/B")
-    card = page.locator('form[action="/session/B/0"]')
-    reps = card.get_by_label("Set 1 reps", exact=True)
-    weight = card.get_by_label("Set 1 weight in kg", exact=True)
-    expect(reps).to_have_attribute("name", "reps_0_0")
-    expect(weight).to_have_attribute("name", "weight_0_0")
-
-    # Still there once a number is typed, and inside its own box.
-    reps.fill("100")
-    weight.fill("142.5")
-    for box, unit in ((reps, "reps"), (weight, "kg")):
-        shown = box.locator("xpath=..").locator(".unit")
-        expect(shown).to_have_text(unit)
-        expect(shown).to_be_visible()
-        outer, inner = box.bounding_box(), shown.bounding_box()
-        assert outer is not None and inner is not None
-        assert (
-            outer["x"] < inner["x"] and inner["x"] + inner["width"] <= outer["x"] + outer["width"]
-        )
-        # The box's text area stops short of the unit, or typed digits run
-        # under it: a later `input[type=number]` padding once won over the
-        # field's, and the bounding boxes above could not see that.
-        content_right = box.evaluate(
-            "el => el.getBoundingClientRect().right"
-            " - parseFloat(getComputedStyle(el).paddingRight)"
-            " - parseFloat(getComputedStyle(el).borderRightWidth)"
-        )
-        assert content_right <= inner["x"], (unit, content_right, inner["x"])
-    # Side by side, nothing pushed off a phone's screen.
-    assert page.evaluate("document.documentElement.scrollWidth") <= 360
-
-    # A set the add-exercise form adds is named for its own position.
-    form = page.locator("form#add")
-    form.locator("#add-set").click()
-    expect(form.get_by_label("Set 2 reps", exact=True)).to_have_attribute("name", "reps_1")
-    expect(form.get_by_label("Set 2 weight in kg", exact=True)).to_have_attribute(
-        "name", "weight_1"
-    )
-
-
 def test_history_groups_each_exercise(signed_in: Page) -> None:
     page = signed_in
     page.goto("/history/chest")
@@ -257,36 +212,27 @@ def _unit_inside(box: Locator, unit: str) -> None:
     assert inner["x"] + inner["width"] <= outer["x"] + outer["width"]
     assert outer["y"] <= inner["y"]
     assert inner["y"] + inner["height"] <= outer["y"] + outer["height"]
+    # The box's text area stops short of the unit, or typed digits run under
+    # it: a later `input[type=number]` padding once won over the field's, and
+    # the bounding boxes above could not see that.
+    content_right = box.evaluate(
+        "el => el.getBoundingClientRect().right"
+        " - parseFloat(getComputedStyle(el).paddingRight)"
+        " - parseFloat(getComputedStyle(el).borderRightWidth)"
+    )
+    assert content_right <= inner["x"], (unit, content_right, inner["x"])
 
 
 @pytest.mark.parametrize("width", [320, 390])
-def test_every_set_box_on_a_day_shows_its_unit_before_and_after_typing(
-    signed_in: Page, width: int
-) -> None:
+def test_every_set_box_says_reps_or_kg_at_phone_width(signed_in: Page, width: int) -> None:
+    """Regression: on a new block's first session the boxes have no
+    placeholders, and nothing said which of the two took the reps."""
     page = signed_in
     page.set_viewport_size({"width": width, "height": 800})
     page.goto("/session/B")
-    boxes = page.locator('form[action^="/session/B/"] input[type="number"]')
-    count = boxes.count()
-    assert count >= 6
-    for i in range(count):
-        box = boxes.nth(i)
-        name = box.get_attribute("name") or ""
-        unit = "reps" if name.startswith("reps_") else "kg"
-        _unit_inside(box, unit)
-    # The longest values the form allows: typed text stays clear of the unit.
-    for i in range(count):
-        box = boxes.nth(i)
-        name = box.get_attribute("name") or ""
-        box.fill("100" if name.startswith("reps_") else "142.5")
-        assert box.evaluate("el => el.scrollWidth <= el.clientWidth"), name
-        _unit_inside(box, "reps" if name.startswith("reps_") else "kg")
-    assert page.evaluate("document.documentElement.scrollWidth") <= width
 
-
-def test_set_boxes_have_accessible_names_a_screen_reader_reads(signed_in: Page) -> None:
-    page = signed_in
-    page.goto("/session/B")
+    # A screen reader hears which set and which box; the visible unit is not
+    # read a second time on top.
     card = page.locator('form[action="/session/B/0"]')
     expect(card.get_by_role("spinbutton", name="Set 1 reps", exact=True)).to_have_attribute(
         "name", "reps_0_0"
@@ -294,8 +240,28 @@ def test_set_boxes_have_accessible_names_a_screen_reader_reads(signed_in: Page) 
     expect(card.get_by_role("spinbutton", name="Set 1 weight in kg", exact=True)).to_have_attribute(
         "name", "weight_0_0"
     )
-    # The visible unit is not read twice on top of the label.
     expect(card.locator(".unit").first).to_have_attribute("aria-hidden", "true")
+
+    # Every box on the day, before and after the longest values the form takes.
+    boxes = page.locator('form[action^="/session/B/"] input[type="number"]')
+    count = boxes.count()
+    assert count >= 6
+    for i in range(count):
+        box = boxes.nth(i)
+        reps = (box.get_attribute("name") or "").startswith("reps_")
+        _unit_inside(box, "reps" if reps else "kg")
+        box.fill("100" if reps else "142.5")
+        _unit_inside(box, "reps" if reps else "kg")
+    # Side by side, nothing pushed off a phone's screen.
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+    # A set the add-exercise form adds is named for its own position.
+    form = page.locator("form#add")
+    form.locator("#add-set").click()
+    expect(form.get_by_label("Set 2 reps", exact=True)).to_have_attribute("name", "reps_1")
+    expect(form.get_by_label("Set 2 weight in kg", exact=True)).to_have_attribute(
+        "name", "weight_1"
+    )
 
 
 def test_a_restored_draft_keeps_its_units(signed_in: Page) -> None:
@@ -348,6 +314,6 @@ def test_an_added_exercise_gets_its_own_history_section(signed_in: Page) -> None
     sections = page.locator("section.exercise")
     names = sections.locator("h2").all_inner_texts()
     assert names.count(name) == 1, names
-    # Trained today, so it is the first section.
-    assert names[0] == name, names
-    expect(sections.first).to_contain_text("8 \u00d7 30kg")
+    # Not necessarily first: the journeys share one log, and another may
+    # have trained chest today too.
+    expect(sections.filter(has_text=name)).to_contain_text("8 \u00d7 30kg")

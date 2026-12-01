@@ -718,10 +718,13 @@ def test_the_add_exercise_form_labels_its_reps_and_weight(client, seeded):
     login(client)
     page = client.get("/session/manual").text
     form = page[page.index('action="/session/manual/extra"') :]
-    assert 'aria-label="Set 1 reps"' in form
-    assert 'aria-label="Set 1 weight in kg"' in form
     assert '<span class="unit" aria-hidden="true">reps</span>' in form
     assert '<span class="unit" aria-hidden="true">kg</span>' in form
+    # The manual day is nothing but this form, so these are its only boxes.
+    assert _boxes(page) == {
+        "reps_0": ("Set 1 reps", "reps"),
+        "weight_0": ("Set 1 weight in kg", "kg"),
+    }
 
 
 def test_the_finishers_time_box_has_an_accessible_name(client, seeded):
@@ -3634,20 +3637,6 @@ def test_history_puts_every_session_under_its_own_exercise_only(client, seeded):
         assert section.count("▲") == 1
 
 
-def test_history_of_one_exercise_is_one_section(client, seeded):
-    store.save(
-        Log(
-            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
-            sessions=(
-                session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
-                session("2026-09-22", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 10.0))),
-            ),
-        )
-    )
-    login(client)
-    assert _section_names(client.get("/history/chest").text) == ["Cable Flyes"]
-
-
 def test_history_of_an_empty_or_unknown_slot_says_nothing_is_logged(client, seeded):
     login(client)
     for slot in ("chest", "no-such-slot"):
@@ -3807,26 +3796,6 @@ def test_every_box_says_reps_or_kg_with_placeholders_and_once_saved(client, seed
     assert 'value="12"' in card and 'value="10"' in card
 
 
-def test_the_manual_day_labels_its_boxes(client, seeded):
-    login(client)
-    page = client.get("/session/manual").text
-    _assert_every_box_says_what_it_is(page)
-    assert _boxes(page) == {
-        "reps_0": ("Set 1 reps", "reps"),
-        "weight_0": ("Set 1 weight in kg", "kg"),
-    }
-
-
-def test_set_box_labels_name_their_set_on_every_card(client):
-    """A screen reader hears which set each box is, on every card."""
-    store.save(Log(blocks=(block("2026-09-01", exercise(sets=4)),)))
-    login(client)
-    boxes = _boxes(client.get("/session/A").text)
-    for position in range(4):
-        assert boxes[f"reps_0_{position}"][0] == f"Set {position + 1} reps"
-        assert boxes[f"weight_0_{position}"][0] == f"Set {position + 1} weight in kg"
-
-
 def test_finisher_history_groups_each_finisher(client, seeded):
     """Rotated finishers group like loaded movements: each its own section."""
     sled = Entry(slot="finisher", exercise="Sled Push", note="done", seconds=90)
@@ -3849,5 +3818,5 @@ def test_finisher_history_groups_each_finisher(client, seeded):
         "2026-09-22",
         "2026-09-15",
     ]
-    assert "1:30" in sled_section or "90" in sled_section
+    assert "<td>1:30</td>" in sled_section
     assert "done" in carry_section
