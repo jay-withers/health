@@ -603,16 +603,14 @@ def _every_exercise(log: Log) -> tuple[tuple[str, tuple[tuple[str, Entry], ...]]
     movement done", whichever slot it was trained in. A nameless entry has
     nothing to list or link, so it is left out.
     """
-    sessions = sorted(log.sessions, key=lambda s: s.date, reverse=True)
-    return tuple(
-        (name, rows)
-        for name, rows in _by_exercise(
-            (entry.exercise, (session.date, entry))
-            for session in sessions
-            for entry in session.entries
-        )
-        if name
-    )
+    # Oldest first then reversed, as `history` does, not a reverse sort: that
+    # keeps same-date sessions in log order, which `_best` counts back from.
+    rows = [
+        (entry.exercise, (session.date, entry))
+        for session in sorted(log.sessions, key=lambda s: s.date)
+        for entry in session.entries
+    ]
+    return tuple((name, found) for name, found in _by_exercise(reversed(rows)) if name)
 
 
 def _a_to_z(name: str) -> str:

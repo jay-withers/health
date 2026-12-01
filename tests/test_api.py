@@ -1872,6 +1872,30 @@ def test_the_exercise_list_links_back_to_strength_and_the_history_to_the_list(cl
     assert 'href="/exercises"' in client.get("/exercise?name=Row").text
 
 
+def _top_set_cells(page: str) -> list[str]:
+    return re.findall(r"<td>(\d+ \u00d7 [\d.]+kg(?: ▲)?)</td>", page)
+
+
+def test_same_date_sessions_read_in_the_order_the_slot_history_shows(client, seeded):
+    """Regression: a reverse sort kept same-date sessions oldest first, so
+    the exercise page disagreed with /history, and `_best`, which counts from
+    the end for the first time a best was reached, could mark the wrong row."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Dips", "chest", (10, 20.0))),
+                session("2026-09-15", "2026-09-01", "manual", entry("Dips", "chest", (12, 20.0))),
+                session("2026-09-15", "2026-09-01", "B", entry("Dips", "chest", (8, 20.0))),
+            ),
+        )
+    )
+    login(client)
+    by_exercise = _top_set_cells(client.get("/exercise?name=Dips").text)
+    assert by_exercise == _top_set_cells(client.get("/history?slot=chest").text)
+    assert by_exercise == ["8 \u00d7 20kg", "12 \u00d7 20kg ▲", "10 \u00d7 20kg"]
+
+
 # --- which day is next -------------------------------------------------------
 
 
