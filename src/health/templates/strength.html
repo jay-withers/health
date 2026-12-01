@@ -25,35 +25,22 @@
   {% endfor %}
 </div>
 
-<div style="margin-top:20px">{% include "_recovery.html" %}</div>
-
-<h2 class="slot" style="margin-top:24px">History by exercise</h2>
-<div class="chips">
-  <a class="chip" href="/exercises">Every exercise, A to Z</a>
+<div class="tiles" style="margin-top:20px">
+  <a class="tile" href="/sessions">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="5" width="18" height="16" rx="2"/>
+      <path d="M3 10h18M8 3v4M16 3v4M7 14h2M11 14h2M15 14h2M7 18h2M11 18h2"/>
+    </svg>
+    <span>Recent sessions</span>
+  </a>
+  <a class="tile" href="/exercises">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 3v18h18"/>
+      <path d="M7 15l4-4 3 3 6-6"/>
+    </svg>
+    <span>History by exercise</span>
+  </a>
 </div>
-
-<h2 class="slot">History by slot</h2>
-<div class="chips">
-  {% for slot in slots %}
-    <a class="chip" href="/history?slot={{ slot | urlencode }}">{{ slot }}</a>
-  {% endfor %}
-</div>
-
-<h2 class="slot">Recent sessions</h2>
-{% if recent %}
-<table>
-  <tr><th>Date</th><th>Day</th><th>Exercises</th></tr>
-  {% for session in recent %}
-  <tr>
-    <td>{{ session.date }}</td>
-    <td>{{ block.days[session.day].label if session.day in block.days else session.day }}</td>
-    <td>{{ session.entries | length }}</td>
-  </tr>
-  {% endfor %}
-</table>
-{% else %}
-<p class="last">Nothing logged yet. The first session sets the baseline.</p>
-{% endif %}
 
 <div class="actions" style="margin-top:20px">
   <a class="btn ghost small" href="/block/edit">Edit block</a>

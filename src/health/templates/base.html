@@ -118,12 +118,13 @@
     display: inline-block; width: auto; padding: 8px 14px; font-size: 14px; margin-top: 0;
   }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-  /* The home page: a section is a destination to recognise at a glance, not
-     a line to read, so a square icon tile rather than the list of buttons
-     every other page uses for actions. Fixed two-column grid rather than a
-     flex-wrap of fixed-size tiles — a fixed pixel size read as too small on
-     phone widths, and this page's max-width (640px) keeps a two-up stretch
-     from ever reaching desktop-sized tiles. */
+  /* Home and the sub-menus (Strength, Insights): a section is a destination
+     to recognise at a glance, not a line to read, so a square icon tile
+     rather than the list of buttons every other page uses for actions.
+     Fixed two-column grid rather than a flex-wrap of fixed-size tiles — a
+     fixed pixel size read as too small on phone widths, and the page's
+     max-width (640px) keeps a two-up stretch from ever reaching
+     desktop-sized tiles. */
   .tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
   .tile {
     min-height: 120px; display: flex; flex-direction: column;

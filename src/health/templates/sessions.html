@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Recent sessions · Health{% endblock %}
+{% block subtitle %}Recent sessions{% endblock %}
+{% block back %}<a class="back" href="/strength"><span class="arrow">&larr;</span> Strength Training</a>{% endblock %}
+{% block body %}
+
+{% if recent %}
+<table>
+  <tr><th>Date</th><th>Day</th><th>Exercises</th></tr>
+  {% for session in recent %}
+  <tr>
+    <td>{{ session.date }}</td>
+    <td>{{ labels[session.day] if session.day in labels else session.day }}</td>
+    <td>{{ session.entries | length }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="last">Nothing logged yet. The first session sets the baseline.</p>
+{% endif %}
+{% endblock %}
