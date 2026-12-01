@@ -1180,6 +1180,7 @@ def test_strength_opens_recent_sessions_and_exercise_history_as_tiles(client, se
     assert _tiles(page) == [
         ("/sessions", "Recent sessions"),
         ("/exercises", "Exercise history"),
+        ("/insights/strength", "Strength insights"),
         ("/blocks", "Previous blocks"),
     ]
     # The two sit together in one grid, after the day buttons and before
@@ -3405,6 +3406,25 @@ def test_insights_index_links_to_both_subsections(client, seeded):
     assert 'href="/insights/running"' in page
 
 
+def test_strength_insights_live_under_strength_not_insights(client, seeded):
+    """ "strength insights would be better suited/linked from within strength
+    training": one home, its old URLs unchanged."""
+    login(client)
+    assert "/insights/strength" not in client.get("/insights").text
+    assert ("/insights/strength", "Strength insights") in _tiles(client.get("/strength").text)
+    index = client.get("/insights/strength")
+    assert index.status_code == 200
+    assert (
+        '<a class="back" href="/strength"><span class="arrow">&larr;</span> Strength Training</a>'
+        in (index.text)
+    )
+    # Its sections still lead back to it.
+    for section in ("e1rm", "volume", "stalled", "records"):
+        page = client.get(f"/insights/strength/{section}")
+        assert page.status_code == 200, section
+        assert '<a class="back" href="/insights/strength">' in page.text, section
+
+
 def test_ai_insights_page_lists_stored_insights(client, seeded):
     store.update(
         lambda current: current.with_insight(
@@ -4534,7 +4554,6 @@ def test_strength_insights_page_is_a_tile_per_section(client):
         assert re.search(rf'<span class="stat">{stat}</span>\s*<span>{label}</span>', page)
     # The detail lives behind the tiles, not on the index.
     assert "Epley" not in page and "/achievements/new" not in page
-    assert 'href="/insights/strength"' in client.get("/insights").text
 
 
 def test_strength_e1rm_page_switches_movement_in_place(client):
@@ -4919,7 +4938,7 @@ def test_strength_tiles_are_built_like_the_home_page_s(client, seeded):
     login(client)
     home = client.get("/").text
     strength = client.get("/strength").text
-    assert _tile_markup(home) and len(_tile_markup(strength)) == 3
+    assert _tile_markup(home) and len(_tile_markup(strength)) == 4
     for tile in _tile_markup(strength):
         assert tile.startswith('<a class="tile" href="">')
         assert 'viewBox="0 0 24 24"' in tile

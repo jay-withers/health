@@ -335,7 +335,9 @@ def test_strength_tiles_open_their_pages_and_lead_back(signed_in: Page) -> None:
     page = signed_in
     page.goto("/strength")
     tiles = page.locator(".tiles a.tile")
-    expect(tiles).to_have_text(["Recent sessions", "Exercise history", "Previous blocks"])
+    expect(tiles).to_have_text(
+        ["Recent sessions", "Exercise history", "Strength insights", "Previous blocks"]
+    )
     # Laid out side by side by the shared tile grid, not stacked as links.
     first, second = tiles.nth(0).bounding_box(), tiles.nth(1).bounding_box()
     assert first is not None and second is not None
@@ -344,6 +346,7 @@ def test_strength_tiles_open_their_pages_and_lead_back(signed_in: Page) -> None:
     for label, path, heading in (
         ("Recent sessions", "/sessions", "Recent sessions"),
         ("Exercise history", "/exercises", "Exercise history"),
+        ("Strength insights", "/insights/strength", "Strength Insights"),
         ("Previous blocks", "/blocks", "Previous blocks"),
     ):
         page.get_by_role("link", name=label).click()
