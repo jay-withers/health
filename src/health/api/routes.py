@@ -18,7 +18,6 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from urllib.parse import quote
 
 from appkit import csrf
 from appkit import manifest as app_manifest
@@ -70,10 +69,6 @@ templates.env.globals["csrf_token"] = csrf.token
 # unset or blank (a local run), which renders nothing where /healthz would
 # say "unknown".
 templates.env.globals["app_version"] = lambda: os.environ.get("IMAGE_TAG", "").strip()
-# A free-text name (a slot, an exercise) as one path segment of a link:
-# quoted whole, `/`, `?` and `#` included, which Jinja's own `urlencode` keeps
-# `/` of. The route takes it as `{...:path}`, since routing sees it decoded.
-templates.env.filters["urlsegment"] = lambda value: quote(str(value), safe="")
 
 public = APIRouter()
 router = APIRouter()
@@ -537,8 +532,13 @@ def _entry(exercise: Exercise, index: int, form: Any) -> Entry | None:
     return Entry(slot=exercise.slot, exercise=exercise.name, sets=tuple(sets))
 
 
-@router.get("/history/{slot:path}", response_class=HTMLResponse, include_in_schema=False)
-def history(request: Request, slot: str) -> Any:
+# A slot is free text (typed against an extra exercise), so links pass it as a
+# query parameter: in a path, `/` splits it and a browser resolves a slot of
+# `..` or `.` away before asking (quoting can't help: %2e is a dot too). The
+# path form stays for the slots that have always been linked that way.
+@router.get("/history", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/history/{slot}", response_class=HTMLResponse, include_in_schema=False)
+def history(request: Request, slot: str = "") -> Any:
     log, _etag = store.load()
     # Newest first on screen; `Log.history` returns oldest first because
     # that is the order a chart wants.
@@ -627,10 +627,9 @@ def exercises(request: Request) -> Any:
     )
 
 
-# `:path` so a name with a `/` in it, quoted as %2F, still reaches here:
-# the router matches on the decoded path.
-@router.get("/exercises/{name:path}", response_class=HTMLResponse, include_in_schema=False)
-def exercise_history(request: Request, name: str) -> Any:
+# By query parameter, not path segment, for the reason `history` gives.
+@router.get("/exercise", response_class=HTMLResponse, include_in_schema=False)
+def exercise_history(request: Request, name: str = "") -> Any:
     log, _etag = store.load()
     key = _exercise_key(name)
     # Shown as most recently typed, not as the URL spelled it.

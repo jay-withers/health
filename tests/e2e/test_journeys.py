@@ -22,7 +22,8 @@ PAGES = [
     "/session/manual",
     "/history/chest",
     "/exercises",
-    "/exercises/DB%20Step%20Ups",
+    "/exercise?name=DB%20Step%20Ups",
+    "/history?slot=chest",
     "/block",
     "/block/edit",
     "/achievements",
@@ -83,7 +84,8 @@ def test_every_page_renders_cleanly(signed_in: Page, path: str) -> None:
     assert response.status == 200, path
     # goto follows redirects: a screen that bounced elsewhere would pass on
     # the page it landed on.
-    assert urlparse(signed_in.url).path == path
+    landed = urlparse(signed_in.url)
+    assert landed.path + (f"?{landed.query}" if landed.query else "") == path
     signed_in.wait_for_load_state("load")
 
 

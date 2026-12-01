@@ -10,7 +10,7 @@
   <tr><th>Exercise</th><th>Last trained</th><th>Sessions</th></tr>
   {% for name, last, count in exercises %}
   <tr>
-    <td><a href="/exercises/{{ name | urlsegment }}">{{ name }}</a></td>
+    <td><a href="/exercise?name={{ name | urlencode }}">{{ name }}</a></td>
     <td>{{ last }}</td>
     <td>{{ count }}</td>
   </tr>

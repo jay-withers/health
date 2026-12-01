@@ -35,7 +35,7 @@
 <h2 class="slot">History by slot</h2>
 <div class="chips">
   {% for slot in slots %}
-    <a class="chip" href="/history/{{ slot | urlsegment }}">{{ slot }}</a>
+    <a class="chip" href="/history?slot={{ slot | urlencode }}">{{ slot }}</a>
   {% endfor %}
 </div>
 
