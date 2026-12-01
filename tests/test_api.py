@@ -25,6 +25,7 @@ from health.api.routes import (
     _hours_label,
     _hours_tick,
     _recovery,
+    _run_card,
     _steps_label,
     _steps_tick,
     _ticks,
@@ -3781,6 +3782,20 @@ def test_runs_lists_only_running_activities_newest_first(client, seeded):
     assert "bpm" not in treadmill
     assert "treadmill running" in treadmill
     assert "Garmin last synced 15 Sep 2026, 07:30 UTC" in page
+
+
+@pytest.mark.parametrize("meters", [1, 50, 99])
+def test_a_run_with_a_gps_dropout_distance_shows_no_distance_or_pace(meters):
+    """Regression: 1-99 m showed "0.0 km" and a pace like "500:00 /km"."""
+    card = _run_card(garmin_activity(distance_meters=meters, duration_seconds=1800))
+    assert card["km"] == ""
+    assert card["pace"] == ""
+
+
+def test_a_run_of_100_m_or_more_shows_distance_and_pace():
+    card = _run_card(garmin_activity(distance_meters=100, duration_seconds=30))
+    assert card["km"] == "0.1"
+    assert card["pace"] == "5:00 /km"
 
 
 def test_runs_without_any_says_to_sync(client, seeded):

@@ -208,18 +208,18 @@ page; there is no Insights page any more, and `/insights` redirects to `/`.
   **Running Insights** (`/insights/running`) is the distance-focused
   counterpart — total km and run count this week and over the last 30 days,
   plus a 4-bar week-over-week chart (`Log.garmin_running_distance_between`).
-  Scoped to `activity_type == "running"`, unlike the zone breakdown: a
+  Scoped to running activities (`RUNNING_ACTIVITY_TYPES`, treadmill
+  included), unlike the zone breakdown: a
   cycling or swimming session's metres would no longer mean anything folded
   into a running total the way its heart-rate zones still do.
 - **Fitness & recovery** (`/fitness`) — the recovery card, then tiles for
-  **Fitness insights** (`/insights/fitness`: steps, resting heart rate and
-  sleep) and **Days** (`/fitness/days`): Garmin's daily summaries, newest
+  **Fitness insights** (`/insights/fitness`: Garmin's daily trends) and **Days** (`/fitness/days`): Garmin's daily summaries, newest
   first.
 - **Garmin** (`/garmin`) — the sync button and a cut-down browser of the
   last 90 days of activities (not a full analysis surface; that's HR Zone
-  Insights above; the daily summaries are under Fitness & recovery's Days),
-  synced, with daily steps, resting heart rate and sleep, from a personal
-  Garmin Connect account, via the unofficial `garminconnect` library since Garmin has
+  Insights above). Activities and daily summaries are synced from a personal
+  Garmin Connect account; the daily summaries show under Fitness &
+  recovery's Days. Syncing goes via the unofficial `garminconnect` library since Garmin has
   no public API for one. Written on a daily schedule by
   `azurerm_container_app_job.garmin_sync`
   (`terraform/main.container-apps-job.garmin.tf`), same reasoning as the

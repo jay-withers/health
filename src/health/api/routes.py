@@ -1841,16 +1841,22 @@ def runs_list(request: Request) -> Any:
     )
 
 
+# Under this a run's distance is a GPS dropout, not a distance: it would
+# show as "0.0 km" at a pace of hundreds of minutes a km.
+RUN_MIN_DISTANCE_METERS = 100
+
+
 def _run_card(run: GarminActivity) -> dict[str, Any]:
     """What a run's card shows. Distance and pace only when Garmin recorded a
-    distance; `kind` names the type only when it isn't a plain run."""
+    real distance; `kind` names the type only when it isn't a plain run."""
+    measured = run.distance_meters >= RUN_MIN_DISTANCE_METERS
     km = run.distance_meters / 1000
     return {
         "date": run.date,
         "kind": "" if run.activity_type == "running" else run.activity_type.replace("_", " "),
-        "km": f"{km:.1f}" if run.distance_meters else "",
+        "km": f"{km:.1f}" if measured else "",
         "minutes": run.duration_seconds // 60,
-        "pace": _pace_label(round(run.duration_seconds / km)) if run.distance_meters else "",
+        "pace": _pace_label(round(run.duration_seconds / km)) if measured else "",
         "avg_hr": run.avg_hr,
     }
 
