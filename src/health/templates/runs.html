@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Runs · Health{% endblock %}
+{% block subtitle %}Runs{% endblock %}
+{% block back %}<a class="back" href="/running"><span class="arrow">&larr;</span> Running</a>{% endblock %}
+{% block body %}
+
+{% if runs %}
+{% for r in runs %}
+<div class="card">
+  <div class="slot">{{ r.date }}{% if r.kind %} · {{ r.kind }}{% endif %}</div>
+  <p class="last">
+    {% if r.km %}{{ r.km }} km · {% endif %}{{ r.minutes }} min
+    {% if r.pace %}· {{ r.pace }}{% endif %}
+    {% if r.avg_hr %}· avg {{ r.avg_hr }} bpm{% endif %}
+  </p>
+</div>
+{% endfor %}
+<p class="last">{% if synced_at %}Garmin last synced {{ synced_at }}{% else %}Never synced yet{% endif %} — <a href="/garmin">sync</a></p>
+{% else %}
+<p class="last">No runs synced yet — sync from <a href="/garmin">Garmin</a> first.</p>
+{% endif %}
+{% endblock %}

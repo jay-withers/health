@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Fitness &amp; recovery · Health{% endblock %}
+{% block subtitle %}Fitness &amp; recovery{% endblock %}
+{% block back %}<a class="back" href="/"><span class="arrow">&larr;</span> Home</a>{% endblock %}
+{% block body %}
+
+{# Last night's recovery first: the one thing worth seeing before choosing a tile. #}
+{% include "_recovery.html" %}
+
+<div class="tiles">
+  <a class="tile" href="/insights/fitness">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 12h4l2 8 4-16 2 8h4"/>
+    </svg>
+    <span>Fitness insights</span>
+  </a>
+  <a class="tile" href="/fitness/days">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="5" width="18" height="16" rx="2"/>
+      <path d="M3 10h18M8 3v4M16 3v4M7 14h2M11 14h2M15 14h2M7 18h2M11 18h2"/>
+    </svg>
+    <span>Days</span>
+  </a>
+</div>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Running · Health{% endblock %}
+{% block subtitle %}Running{% endblock %}
+{% block back %}<a class="back" href="/"><span class="arrow">&larr;</span> Home</a>{% endblock %}
+{% block body %}
+
+<div class="tiles">
+  <a class="tile" href="/insights/running">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 3v18h18"/>
+      <path d="M7 15l4-4 3 3 6-6"/>
+    </svg>
+    <span>Running insights</span>
+  </a>
+  <a class="tile" href="/insights/hr-zones">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M22 12h-4l-3 7-6-14-3 7H2"/>
+    </svg>
+    <span>HR zones</span>
+  </a>
+  <a class="tile" href="/running/runs">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9 6h12M9 12h12M9 18h12"/>
+      <circle cx="4.5" cy="6" r="1"/>
+      <circle cx="4.5" cy="12" r="1"/>
+      <circle cx="4.5" cy="18" r="1"/>
+    </svg>
+    <span>Runs</span>
+  </a>
+</div>
+{% endblock %}

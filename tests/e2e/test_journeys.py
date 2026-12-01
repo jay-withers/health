@@ -46,7 +46,10 @@ PAGES = [
     "/diet/new",
     "/medications",
     "/medications/new",
-    "/insights",
+    "/running",
+    "/running/runs",
+    "/fitness",
+    "/fitness/days",
     "/insights/strength",
     "/insights/strength/e1rm",
     "/insights/strength/volume",
@@ -355,6 +358,60 @@ def test_strength_tiles_open_their_pages_and_lead_back(signed_in: Page) -> None:
         assert heading in page.title()
         page.locator(".back").click()
         page.wait_for_url("**/strength")
+
+
+@pytest.mark.parametrize(
+    ("home_tile", "parent", "tiles"),
+    [
+        (
+            "Running",
+            "/running",
+            [
+                ("Running insights", "/insights/running", "Running Insights"),
+                ("HR zones", "/insights/hr-zones", "HR Zone Insights"),
+                ("Runs", "/running/runs", "Runs"),
+            ],
+        ),
+        (
+            "Fitness & recovery",
+            "/fitness",
+            [
+                ("Fitness insights", "/insights/fitness", "Fitness Insights"),
+                ("Days", "/fitness/days", "Days"),
+            ],
+        ),
+    ],
+)
+def test_running_and_fitness_tiles_open_their_pages_and_lead_back(
+    signed_in: Page, home_tile: str, parent: str, tiles: list[tuple[str, str, str]]
+) -> None:
+    page = signed_in
+    page.goto("/")
+    page.get_by_role("link", name=home_tile, exact=True).click()
+    page.wait_for_url(f"**{parent}")
+    expect(page.locator(".tiles a.tile")).to_have_text([label for label, _, _ in tiles])
+
+    for label, path, heading in tiles:
+        page.get_by_role("link", name=label, exact=True).click()
+        page.wait_for_url(f"**{path}")
+        expect(page.locator(".back")).to_have_attribute("href", parent)
+        assert heading in page.title()
+        page.locator(".back").click()
+        page.wait_for_url(f"**{parent}")
+
+    page.locator(".back").click()
+    page.wait_for_url(lambda url: urlparse(url).path == "/")
+
+
+def test_weekly_summary_opens_from_home_and_leads_back(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/")
+    page.get_by_role("link", name="Weekly summary", exact=True).click()
+    page.wait_for_url("**/insights/ai")
+    assert "Weekly summary" in page.title()
+    expect(page.get_by_role("button", name="Generate insight now")).to_be_visible()
+    page.locator(".back").click()
+    page.wait_for_url(lambda url: urlparse(url).path == "/")
 
 
 def test_recent_sessions_shows_a_logged_session(signed_in: Page) -> None:

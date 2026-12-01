@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Fitness Insights · Health{% endblock %}
 {% block subtitle %}Fitness Insights{% endblock %}
-{% block back %}<a class="back" href="/insights"><span class="arrow">&larr;</span> Insights</a>{% endblock %}
+{% block back %}<a class="back" href="/fitness"><span class="arrow">&larr;</span> Fitness &amp; recovery</a>{% endblock %}
 {% block body %}
 {% from "_weekly_line.html" import weekly_line, weekly_line_styles %}
 
 {% set charts = [steps_chart, sleep_chart, hrv_chart, resting_hr_chart, max_hr_chart, stress_chart, vo2max_chart, lt_bpm_chart, lt_pace_chart, body_battery_chart, readiness_chart, weight_chart] | select | list %}
-{% if glance or charts or recovery or intensity or trends %}
+{% if glance or charts or intensity or trends %}
 <style>
   .fit-sub { color: var(--dim); font-size: 13px; }
   /* Three gauges across for the values with a scale to sit on (a goal, a
@@ -52,8 +52,6 @@
   <div class="gauge-sub">{{ sub or "&nbsp;" | safe }}</div>
 </div>
 {% endmacro %}
-
-{% include "_recovery.html" %}
 
 {% if glance %}
 <div class="card">

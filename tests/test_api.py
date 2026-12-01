@@ -260,20 +260,22 @@ def test_the_manifest_starts_at_the_home_page(client):
 
 
 def test_home_links_to_every_section(client, seeded):
+    """Insights split into the sections they read: no Insights tile, and
+    Running, Fitness & recovery and the weekly summary each get their own."""
     login(client)
-    page = client.get("/").text
-    for href in (
-        "/strength",
-        "/achievements",
-        "/goals",
-        "/conditions",
-        "/diet",
-        "/medications",
-        "/insights",
-        "/garmin",
-        "/chat",
-    ):
-        assert f'href="{href}"' in page
+    assert _tiles(client.get("/").text) == [
+        ("/strength", "Strength Training"),
+        ("/running", "Running"),
+        ("/fitness", "Fitness &amp; recovery"),
+        ("/insights/ai", "Weekly summary"),
+        ("/achievements", "Achievements"),
+        ("/goals", "Goals"),
+        ("/conditions", "Injuries &amp; Conditions"),
+        ("/diet", "Diet"),
+        ("/medications", "Medication"),
+        ("/garmin", "Garmin"),
+        ("/chat", "Chat"),
+    ]
 
 
 def test_logging_a_session_records_only_what_was_filled_in(client, seeded):
@@ -1215,7 +1217,7 @@ def test_strength_no_longer_shows_slots_sessions_or_recovery(client, seeded):
     assert "2026-09-15" not in page
     assert "<table" not in page
     assert "recovery-verdict" not in page
-    assert "recovery-verdict" in client.get("/insights/fitness").text
+    assert "recovery-verdict" in client.get("/fitness").text
 
 
 # A recent session's date cell: a link to that session.
@@ -3675,19 +3677,155 @@ def test_the_new_medication_form_renders(client, seeded):
 # --- Insights: an index, an AI summary, and a heart-rate-zone breakdown -----
 
 
-def test_insights_index_links_to_both_subsections(client, seeded):
+def test_the_insights_index_is_gone_and_redirects_home(client, seeded):
+    """Its tiles moved under Running, Fitness & recovery and Home; an old
+    bookmark lands on Home rather than a 404."""
     login(client)
-    page = client.get("/insights").text
-    assert 'href="/insights/ai"' in page
-    assert 'href="/insights/hr-zones"' in page
-    assert 'href="/insights/running"' in page
+    response = client.get("/insights", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+
+
+def _back(page: str) -> tuple[str, str]:
+    """A page's back link as (href, label)."""
+    found = re.search(
+        r'<a class="back" href="([^"]*)"><span class="arrow">&larr;</span> ([^<]*)</a>', page
+    )
+    assert found is not None
+    return found.group(1), found.group(2)
+
+
+def test_running_opens_its_insights_hr_zones_and_runs_as_tiles(client, seeded):
+    login(client)
+    page = client.get("/running").text
+    assert _tiles(page) == [
+        ("/insights/running", "Running insights"),
+        ("/insights/hr-zones", "HR zones"),
+        ("/running/runs", "Runs"),
+    ]
+    assert _back(page) == ("/", "Home")
+    assert "<title>Running · Health</title>" in page
+
+
+def test_fitness_opens_its_insights_and_days_as_tiles(client, seeded):
+    login(client)
+    page = client.get("/fitness").text
+    assert _tiles(page) == [
+        ("/insights/fitness", "Fitness insights"),
+        ("/fitness/days", "Days"),
+    ]
+    assert _back(page) == ("/", "Home")
+    assert "<title>Fitness &amp; recovery · Health</title>" in page
+
+
+@pytest.mark.parametrize(
+    ("path", "back"),
+    [
+        ("/insights/running", ("/running", "Running")),
+        ("/insights/hr-zones", ("/running", "Running")),
+        ("/running/runs", ("/running", "Running")),
+        ("/insights/fitness", ("/fitness", "Fitness &amp; recovery")),
+        ("/fitness/days", ("/fitness", "Fitness &amp; recovery")),
+        ("/insights/ai", ("/", "Home")),
+    ],
+)
+def test_each_moved_page_goes_back_to_its_new_parent(client, seeded, path, back):
+    login(client)
+    response = client.get(path)
+    assert response.status_code == 200
+    assert _back(response.text) == back
+
+
+def test_the_ai_insights_page_is_the_weekly_summary(client, seeded):
+    login(client)
+    page = client.get("/insights/ai").text
+    assert "<title>Weekly summary · Health</title>" in page
+    assert '<span class="sub">Weekly summary</span>' in page
+    assert "AI Insights" not in page
+    # Still generates on demand.
+    assert '<form method="post" action="/insights/ai"' in page
+
+
+def test_runs_lists_only_running_activities_newest_first(client, seeded):
+    store.update(
+        lambda current: current.with_garmin_sync(
+            activities=[
+                garmin_activity(
+                    id="r1", date="2026-09-10", distance_meters=5000, duration_seconds=1500
+                ),
+                garmin_activity(id="c1", date="2026-09-12", activity_type="cycling"),
+                garmin_activity(
+                    id="r2",
+                    date="2026-09-14",
+                    activity_type="treadmill_running",
+                    distance_meters=0,
+                    avg_hr=0,
+                ),
+            ],
+            days=[],
+            keep_since="2020-01-01",
+            synced_at="2026-09-15T07:30:00+00:00",
+        )
+    )
+    login(client)
+    page = client.get("/running/runs").text
+    assert "cycling" not in page
+    assert page.index("2026-09-14") < page.index("2026-09-10")
+    assert "5.0 km" in page
+    assert "25 min" in page
+    assert "5:00 /km" in page
+    assert "avg 140 bpm" in page
+    # A run without a distance has no pace to show, and no heart rate without one.
+    treadmill = page[page.index("2026-09-14") : page.index("2026-09-10")]
+    assert "/km" not in treadmill
+    assert "bpm" not in treadmill
+    assert "treadmill running" in treadmill
+    assert "Garmin last synced 15 Sep 2026, 07:30 UTC" in page
+
+
+def test_runs_without_any_says_to_sync(client, seeded):
+    store.update(
+        lambda current: current.with_garmin_sync(
+            activities=[garmin_activity(id="c1", activity_type="cycling")],
+            days=[],
+            keep_since="2020-01-01",
+        )
+    )
+    login(client)
+    page = client.get("/running/runs").text
+    assert "No runs synced yet" in page
+    assert 'href="/garmin"' in page
+
+
+def test_days_lists_garmin_days_newest_first(client, seeded):
+    store.update(
+        lambda current: current.with_garmin_sync(
+            activities=[garmin_activity(id="c1", activity_type="cycling")],
+            days=[
+                garmin_day(date="2026-09-14", steps=9000),
+                garmin_day(date="2026-09-15", steps=7000),
+            ],
+            keep_since="2020-01-01",
+        )
+    )
+    login(client)
+    page = client.get("/fitness/days").text
+    assert page.index("7000 steps") < page.index("9000 steps")
+    assert "cycling" not in page
+    assert "Never synced yet" in page
+
+
+def test_days_without_any_says_to_sync(client, seeded):
+    login(client)
+    page = client.get("/fitness/days").text
+    assert "No daily summaries synced yet" in page
+    assert 'href="/garmin"' in page
 
 
 def test_strength_insights_live_under_strength_not_insights(client, seeded):
     """ "strength insights would be better suited/linked from within strength
     training": one home, its old URLs unchanged."""
     login(client)
-    assert "/insights/strength" not in client.get("/insights").text
     assert ("/insights/strength", "Strength insights") in _tiles(client.get("/strength").text)
     index = client.get("/insights/strength")
     assert index.status_code == 200
@@ -4541,7 +4679,7 @@ def test_recovery_band_is_at_least_one_either_side():
     ]
 
 
-def test_recovery_card_shows_on_the_fitness_page(client, seeded):
+def test_recovery_card_tops_fitness_and_recovery(client, seeded):
     today = date.today()
     store.update(
         lambda current: current.with_garmin_sync(
@@ -4554,15 +4692,21 @@ def test_recovery_card_shows_on_the_fitness_page(client, seeded):
         )
     )
     login(client)
-    fitness = client.get("/insights/fitness").text
+    fitness = client.get("/fitness").text
     assert 'class="recovery-verdict take-it-easy">Take it easy<' in fitness
-    assert fitness.index("Recovery") < fitness.index("At a glance")
+    assert fitness.index("recovery-verdict") < fitness.index('class="tiles"')
     assert "normal 57-63" in fitness
+    # One place for it: the fitness insights page below no longer repeats it.
+    insights = client.get("/insights/fitness").text
+    assert "recovery-verdict" not in insights
+    assert "At a glance" in insights
 
 
 def test_recovery_card_is_hidden_without_last_night(client, seeded):
     login(client)
-    assert "recovery-verdict" not in client.get("/insights/fitness").text
+    page = client.get("/fitness").text
+    assert "recovery-verdict" not in page
+    assert _tiles(page)  # the tiles still show
 
 
 def test_fitness_insights_page_charts_max_hr_and_shows_it_beside_resting(client, seeded):
@@ -5715,11 +5859,9 @@ def test_an_unknown_block_is_a_404(client, query):
     assert "<script>" not in response.text
 
 
-def test_strength_insights_left_the_insights_page_and_go_back_to_strength(client):
+def test_strength_insights_go_back_to_strength(client):
     store.save(_two_blocks())
     login(client)
-    insights = client.get("/insights").text
-    assert "/insights/strength" not in _hrefs(insights)
     page = client.get("/insights/strength").text
     back = re.search(r'<a class="back" href="([^"]*)"', page)
     assert back is not None and back.group(1) == "/strength"

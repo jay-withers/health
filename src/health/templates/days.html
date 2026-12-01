@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Days · Health{% endblock %}
+{% block subtitle %}Days{% endblock %}
+{% block back %}<a class="back" href="/fitness"><span class="arrow">&larr;</span> Fitness &amp; recovery</a>{% endblock %}
+{% block body %}
+
+{% if days %}
+{% for d in days %}
+{% include "_garmin_day.html" %}
+{% endfor %}
+<p class="last">{% if synced_at %}Garmin last synced {{ synced_at }}{% else %}Never synced yet{% endif %} — <a href="/garmin">sync</a></p>
+{% else %}
+<p class="last">No daily summaries synced yet — sync from <a href="/garmin">Garmin</a> first.</p>
+{% endif %}
+{% endblock %}
