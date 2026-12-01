@@ -1573,6 +1573,18 @@ def test_a_block_with_a_start_that_doesnt_parse_shows_no_end(client, seeded):
     assert client.get("/blocks/view?id=odd").status_code == 200
 
 
+def test_a_block_ends_before_the_next_parseable_start(client, seeded):
+    """Regression: later blocks were found and compared as strings, so one
+    started "2026-08" (after "2026-07-01" as text, but not a date) was taken
+    as the next start, failed to parse, and the planned end showed instead."""
+    log = _three_blocks()
+    odd = replace(log.blocks[0], id="odd", name="Odd", started="2026-08")
+    store.save(replace(log, blocks=(*log.blocks, odd)))
+    login(client)
+    rows = {name: ran for _h, name, ran, _w, _n in _block_rows(client.get("/blocks").text)}
+    assert rows["Summer"] == "2026-07-01 to 2026-08-19"
+
+
 def test_a_block_shows_its_days_exercises_and_sessions(client, seeded):
     store.save(_three_blocks())
     login(client)

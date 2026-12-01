@@ -925,16 +925,21 @@ def _block_ended(log: Log, block: Block) -> str:
     or early. The planned end for a block nothing followed, and for a start
     date that doesn't parse, nothing.
     """
-    try:
-        started = date.fromisoformat(block.started)
-    except ValueError:
+    started = _parsed_date(block.started)
+    if started is None:
         return ""
-    later = [b.started for b in log.blocks if b.started > block.started]
+    # As dates, not strings: a start that doesn't parse is no block's next.
+    later = [d for b in log.blocks if (d := _parsed_date(b.started)) and d > started]
+    if later:
+        return (min(later) - timedelta(days=1)).isoformat()
+    return (started + timedelta(weeks=block.weeks, days=-1)).isoformat()
+
+
+def _parsed_date(text: str) -> date | None:
     try:
-        return (date.fromisoformat(min(later)) - timedelta(days=1)).isoformat()
+        return date.fromisoformat(text)
     except ValueError:
-        # No later block (`min` of nothing), or its start doesn't parse.
-        return (started + timedelta(weeks=block.weeks, days=-1)).isoformat()
+        return None
 
 
 # By query, like an exercise and a session. Any block opens, the current one
