@@ -343,6 +343,40 @@ def _day_label(log: Log, session: Session) -> str:
     return (day.label if day else "") or session.day
 
 
+def _vs_last_time(log: Log, session: Session, entry: Entry) -> tuple[str, str] | None:
+    """↑, = or ↓, and a label saying so, for `entry`'s top set against the last
+    session before `session` that trained the same exercise with sets.
+
+    The same exercise however typed, in any block; "before" in log order on a
+    shared date, as everywhere. Heavier wins, then more reps, as `top_set`
+    picks. None for a set-less entry or a first time.
+    """
+    top = entry.top_set
+    if top is None:
+        return None
+    ordered = sorted(log.sessions, key=lambda s: s.date)
+    key = _exercise_key(entry.exercise)
+    # By identity: two sessions can be equal field for field.
+    position = next(i for i, s in enumerate(ordered) if s is session)
+    for earlier in reversed(ordered[:position]):
+        found = next(
+            (e for e in _merged_spellings(earlier.entries) if _exercise_key(e.exercise) == key),
+            None,
+        )
+        last = found.top_set if found else None
+        if last is not None:
+            now, then = (top.weight, top.reps), (last.weight, last.reps)
+            arrow, words = (
+                ("↑", "up on")
+                if now > then
+                else ("↓", "down on")
+                if now < then
+                else ("=", "same as")
+            )
+            return arrow, f"{words} last time: {last.reps} \u00d7 {last.weight:g}kg"
+    return None
+
+
 # By query, like an exercise: `/session/{day}` is the logging form, and a
 # session is a date and a day together.
 @router.get("/sessions/view", response_class=HTMLResponse, include_in_schema=False)
@@ -356,7 +390,14 @@ def session_view(request: Request, when: str = Query("", alias="date"), day: str
             "session": found,
             "date": when,
             "day_label": _day_label(log, found) if found else day,
-            "entries": tuple((entry, entry.top_set) for entry in found.entries) if found else (),
+            "entries": (
+                tuple(
+                    (entry, entry.top_set, _vs_last_time(log, found, entry))
+                    for entry in found.entries
+                )
+                if found
+                else ()
+            ),
         },
         # An old link, or a typed URL: the page says so, with the way back.
         status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
@@ -814,6 +855,17 @@ def exercise_history(
             "best": _best(loaded) if loaded else None,
             "untracked": untracked,
             "back": back,
+            # The insight's chart, but through the page's rows: every block,
+            # and spellings merged, where the insight keys by exact name
+            # within the current block.
+            "chart": _e1rm_chart(
+                [
+                    {"date": day, "slot": entry.slot, "e1rm": best}
+                    for day, entry in reversed(found)
+                    if (best := _best_e1rm(entry))
+                ],
+                period="latest",
+            ),
         },
         # An old link, or a typed URL: the page says so, with the way back.
         status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
@@ -2056,7 +2108,7 @@ def _e1rm_by_exercise(log: Any, block: Any) -> dict[str, list[dict[str, Any]]]:
     return dict(sorted(out.items(), key=lambda item: order.get(item[1][0]["slot"], len(order))))
 
 
-def _e1rm_chart(points: list[dict[str, Any]]) -> dict[str, Any]:
+def _e1rm_chart(points: list[dict[str, Any]], period: str = "latest, this block") -> dict[str, Any]:
     """One movement's e1RM line, a point a session. Ticks only at the ends: a block
     is 16 sessions, too many dates for a phone's width."""
     if len(points) < 2:
@@ -2078,7 +2130,7 @@ def _e1rm_chart(points: list[dict[str, Any]]) -> dict[str, Any]:
     )
     first, latest = points[0]["e1rm"], points[-1]["e1rm"]
     chart["headline"] = _kg_label(latest)
-    chart["period"] = "latest, this block"
+    chart["period"] = period
     chart["change_pct"] = round(100 * (latest - first) / first)
     return chart
 

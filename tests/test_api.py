@@ -2426,6 +2426,178 @@ def test_the_muscle_pages_need_signing_in(client, seeded):
         assert response.headers["location"].endswith("/login")
 
 
+# --- an exercise's estimated 1RM, and each session against the last ------------
+
+
+def _chart_points(page: str) -> list[str]:
+    """The e1RM chart's points as its aria-label reads them, or [] for no chart."""
+    found = re.search(r'<svg class="weekly"[^>]*aria-label="Estimated 1RM: ([^"]*)"', page)
+    return found.group(1).split(", ") if found else []
+
+
+def test_an_exercise_charts_its_estimated_1rm_across_blocks_and_spellings(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()), block("2026-10-01", exercise())),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("dips ", "chest", (10, 20.0))),
+                session("2026-09-22", "2026-09-01", "A", entry("Dips", "chest", (12, 20.0))),
+                session(
+                    "2026-10-02",
+                    "2026-10-01",
+                    "manual",
+                    entry("DIPS", "triceps", (8, 30.0)),
+                    entry("dips", "triceps", (6, 20.0)),
+                ),
+                # Bodyweight, and timed: no estimate, so no point.
+                session("2026-10-04", "2026-10-01", "A", entry("Dips", "chest", (15, 0.0))),
+                session(
+                    "2026-10-06",
+                    "2026-10-01",
+                    "A",
+                    Entry(slot="chest", exercise="Dips", note="done", seconds=60),
+                ),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/exercise?name=Dips").text
+    # Oldest first, one a session, the best of a session's merged spellings:
+    # 20 x (1 + 10/30) = 26.7, 20 x 1.4 = 28, 30 x (1 + 8/30) = 38.
+    assert _chart_points(page) == ["15 Sep 26.7", "22 Sep 28", "02 Oct 38"]
+    assert "38 kg · latest · +43% since the first session" in page
+    # Above the table.
+    assert page.index('<svg class="weekly"') < page.index("<table>")
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        # One point: no line to draw.
+        (entry("Row", "back", (8, 50.0)),),
+        # Bodyweight only: nothing to estimate.
+        (entry("Row", "back", (8, 0.0)), entry("Row", "back", (10, 0.0))),
+        # Set-less.
+        (
+            Entry(slot="finisher", exercise="Row", note="done", seconds=90),
+            Entry(slot="finisher", exercise="Row", note="done"),
+        ),
+    ],
+)
+def test_no_chart_without_two_estimates(client, seeded, entries):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=tuple(
+                session(f"2026-09-{n + 1:02d}", "2026-09-01", "A", e) for n, e in enumerate(entries)
+            ),
+        )
+    )
+    login(client)
+    response = client.get("/exercise?name=Row")
+    assert response.status_code == 200
+    assert '<svg class="weekly"' not in response.text
+
+
+def test_the_strength_insight_chart_still_says_this_block(client):
+    today = date.today()
+    store.save(_strength_log(today))
+    login(client)
+    assert "latest, this block" in client.get("/insights/strength/e1rm").text
+
+
+def _vs(page: str) -> list[tuple[str, str, str]]:
+    """Each entry on a session page as (name, arrow, label); blanks for none."""
+    return [
+        (name, arrow, title)
+        for name, _span, title, arrow in re.findall(
+            r'<a href="/exercise\?name=[^"]*">([^<]*)</a>'
+            r'( <span class="vs" role="img" title="([^"]*)" aria-label="[^"]*">([^<]*)</span>)?',
+            page,
+        )
+    ]
+
+
+def test_a_session_compares_each_top_set_with_the_last_time(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()), block("2026-10-01", exercise())),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("Dips", "chest", (10, 20.0))),
+                # More reps at the same weight: up.
+                session("2026-09-03", "2026-09-01", "A", entry("dips ", "chest", (12, 20.0))),
+                # The same top set: same. Its other sets don't count.
+                session(
+                    "2026-09-05", "2026-09-01", "A", entry("DIPS", "chest", (12, 20.0), (8, 20.0))
+                ),
+                # Heavier for fewer reps, in the next block: up.
+                session("2026-10-02", "2026-10-01", "A", entry("Dips", "triceps", (6, 25.0))),
+                # Lighter: down.
+                session("2026-10-04", "2026-10-01", "A", entry("Dips", "chest", (15, 22.5))),
+            ),
+        )
+    )
+    login(client)
+
+    def vs(day: str) -> tuple[str, str]:
+        [(_name, arrow, label)] = _vs(client.get(f"/sessions/view?date={day}&day=A").text)
+        return arrow, label
+
+    assert vs("2026-09-01") == ("", "")
+    assert vs("2026-09-03") == ("↑", "up on last time: 10 \u00d7 20kg")
+    assert vs("2026-09-05") == ("=", "same as last time: 12 \u00d7 20kg")
+    assert vs("2026-10-02") == ("↑", "up on last time: 12 \u00d7 20kg")
+    assert vs("2026-10-04") == ("↓", "down on last time: 6 \u00d7 25kg")
+
+
+def test_last_time_on_a_shared_date_is_the_one_logged_before(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Row", "back", (8, 50.0))),
+                session("2026-09-15", "2026-09-01", "manual", entry("Row", "back", (8, 45.0))),
+                session("2026-09-10", "2026-09-01", "A", entry("Row", "back", (8, 40.0))),
+            ),
+        )
+    )
+    login(client)
+    [(_n, arrow, label)] = _vs(client.get("/sessions/view?date=2026-09-15&day=A").text)
+    assert (arrow, label) == ("↑", "up on last time: 8 \u00d7 40kg")
+    [(_n, arrow, label)] = _vs(client.get("/sessions/view?date=2026-09-15&day=manual").text)
+    assert (arrow, label) == ("↓", "down on last time: 8 \u00d7 50kg")
+
+
+def test_last_time_skips_a_session_without_sets_and_set_less_entries_show_nothing(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("Plank", "core", (1, 10.0))),
+                session(
+                    "2026-09-03",
+                    "2026-09-01",
+                    "A",
+                    Entry(slot="core", exercise="Plank", note="done", seconds=60),
+                ),
+                session(
+                    "2026-09-05",
+                    "2026-09-01",
+                    "A",
+                    entry("plank", "core", (1, 10.0)),
+                    entry("Squat", "legs", (5, 100.0)),
+                ),
+            ),
+        )
+    )
+    login(client)
+    assert _vs(client.get("/sessions/view?date=2026-09-03&day=A").text) == [("Plank", "", "")]
+    assert _vs(client.get("/sessions/view?date=2026-09-05&day=A").text) == [
+        ("plank", "=", "same as last time: 1 \u00d7 10kg"),
+        ("Squat", "", ""),
+    ]
+
+
 def _top_set_cells(page: str) -> list[str]:
     return re.findall(r"<td>(\d+ \u00d7 [\d.]+kg(?: ▲)?)</td>", page)
 

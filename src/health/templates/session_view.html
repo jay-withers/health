@@ -7,10 +7,11 @@
 {% if session %}
 {# Read-only: what was logged, in the order it was logged. The heaviest set
    (reps breaking a tie, as the top set is everywhere) is the one in bold. #}
-{% for entry, top in entries %}
+{% for entry, top, vs in entries %}
 <section class="exercise">
   <h2 class="slot">{{ entry.slot | muscle }}</h2>
-  <p><a href="/exercise?name={{ entry.exercise | urlencode }}">{{ entry.exercise }}</a></p>
+  <p><a href="/exercise?name={{ entry.exercise | urlencode }}">{{ entry.exercise }}</a>
+    {%- if vs %} <span class="vs" role="img" title="{{ vs[1] }}" aria-label="{{ vs[1] }}">{{ vs[0] }}</span>{% endif %}</p>
   {% if entry.sets %}
   <p>
     {%- for set in entry.sets %}
