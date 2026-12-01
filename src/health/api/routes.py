@@ -305,7 +305,10 @@ def recent_sessions(request: Request) -> Any:
         "sessions.html",
         {
             "block": block,
-            "recent": sorted(log.sessions, key=lambda s: s.date, reverse=True)[:RECENT_SESSIONS],
+            # Oldest first then reversed, not a reverse sort: that puts the
+            # later-logged of two sessions on one date first, as
+            # `_every_exercise` does, so the cut drops the older one.
+            "recent": tuple(reversed(sorted(log.sessions, key=lambda s: s.date)))[:RECENT_SESSIONS],
         },
     )
 

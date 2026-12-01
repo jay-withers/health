@@ -19,6 +19,7 @@ from health import settings as settings_module
 from health.api.main import create_app
 from health.api.routes import (
     MAX_EXTRA_SETS,
+    RECENT_SESSIONS,
     _chosen_range,
     _fitness_chart,
     _hours_label,
@@ -1231,6 +1232,31 @@ def test_recent_sessions_lists_the_last_eight_newest_first(client, seeded):
     # The day by its label, and how many exercises it had.
     assert re.search(r"<td>2026-09-10</td>\s*<td>Tues</td>\s*<td>1</td>", page)
     assert '<a class="back" href="/strength">' in page
+
+
+def test_recent_sessions_on_one_date_read_newest_logged_first(client, seeded):
+    """Regression: a stable reverse sort kept same-date sessions oldest
+    logged first, so at the cut the newer one was the one dropped."""
+    flyes = entry("Cable Flyes", "chest", (12, 7.5))
+    sessions = (
+        session("2026-09-01", "2026-09-01", "A", flyes),
+        session("2026-09-01", "2026-09-01", "manual", flyes),
+        *(session(f"2026-09-{day:02d}", "2026-09-01", "A", flyes) for day in range(2, 9)),
+    )
+    store.update(lambda current: replace(current, sessions=sessions))
+    login(client)
+    rows = re.findall(
+        r"<td>(\d{4}-\d{2}-\d{2})</td>\s*<td>([^<]*)</td>", client.get("/sessions").text
+    )
+    assert len(rows) == RECENT_SESSIONS
+    assert rows[-1] == ("2026-09-01", "manual")
+
+    # Both on the page: the later-logged of the two comes first.
+    store.update(lambda current: replace(current, sessions=sessions[:2]))
+    rows = re.findall(
+        r"<td>(\d{4}-\d{2}-\d{2})</td>\s*<td>([^<]*)</td>", client.get("/sessions").text
+    )
+    assert rows == [("2026-09-01", "manual"), ("2026-09-01", "Tues")]
 
 
 def test_recent_sessions_names_a_day_outside_the_block_by_its_key(client, seeded):
