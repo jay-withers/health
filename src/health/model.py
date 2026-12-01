@@ -923,7 +923,9 @@ class Log:
         return replace(self, blocks=(*others, block))
 
     def ensuring_slot(self, slot: str) -> Log:
-        """Track `slot` on the History-by-slot page, if it isn't already.
+        """Track `slot`, if it isn't already: the chat and weekly-insight
+        prompts read each tracked slot's history, and strength insights order
+        their movements by slot.
 
         For a slot typed in by hand against a manually-added exercise —
         "core", say — rather than one of the seven the sheet came with.
