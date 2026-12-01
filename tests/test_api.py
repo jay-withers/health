@@ -1326,6 +1326,21 @@ def test_a_slot_with_nothing_in_it_says_so(client, seeded):
     assert "Nothing logged for this slot yet" in client.get("/history/legs").text
 
 
+@pytest.mark.parametrize("slot", ["core/abs", "upper?", "legs #2"])
+def test_a_typed_slot_with_url_characters_links_to_its_own_history(client, seeded, slot):
+    """Regression: a hand-typed slot went into its chip's href unquoted, so a
+    `/` 404'd and a `?` or `#` opened another slot's page."""
+    login(client)
+    client.post(
+        "/session/manual/extra",
+        data={"date": "2026-09-15", "name": "Plank", "slot": slot, "reps_0": "10"},
+    )
+    for page in ("/strength", "/history/chest"):
+        hrefs = re.findall(r'href="(/history/[^"]*)"', client.get(page).text)
+        [href] = [h for h in hrefs if "Plank" in client.get(h).text]
+        assert client.get(href).status_code == 200
+
+
 # --- history by exercise -----------------------------------------------------
 
 

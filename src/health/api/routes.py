@@ -70,6 +70,10 @@ templates.env.globals["csrf_token"] = csrf.token
 # unset or blank (a local run), which renders nothing where /healthz would
 # say "unknown".
 templates.env.globals["app_version"] = lambda: os.environ.get("IMAGE_TAG", "").strip()
+# A free-text name (a slot, an exercise) as one path segment of a link:
+# quoted whole, `/`, `?` and `#` included, which Jinja's own `urlencode` keeps
+# `/` of. The route takes it as `{...:path}`, since routing sees it decoded.
+templates.env.filters["urlsegment"] = lambda value: quote(str(value), safe="")
 
 public = APIRouter()
 router = APIRouter()
@@ -533,7 +537,7 @@ def _entry(exercise: Exercise, index: int, form: Any) -> Entry | None:
     return Entry(slot=exercise.slot, exercise=exercise.name, sets=tuple(sets))
 
 
-@router.get("/history/{slot}", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/history/{slot:path}", response_class=HTMLResponse, include_in_schema=False)
 def history(request: Request, slot: str) -> Any:
     log, _etag = store.load()
     # Newest first on screen; `Log.history` returns oldest first because

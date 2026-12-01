@@ -6,7 +6,7 @@
 
 <div class="chips" data-replace>
   {% for s in slots %}
-    <a class="chip {% if s == slot %}on{% endif %}" href="/history/{{ s }}">{{ s }}</a>
+    <a class="chip {% if s == slot %}on{% endif %}" href="/history/{{ s | urlsegment }}">{{ s }}</a>
   {% endfor %}
 </div>
 
