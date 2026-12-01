@@ -1277,6 +1277,25 @@ def test_history_marks_only_the_first_time_the_best_was_reached(client, seeded):
     assert marked.rindex("2026-09-22") > marked.rfind("2026-09-29")
 
 
+def test_history_groups_spellings_of_one_exercise_under_the_latest(client, seeded):
+    """Regression: "Dips" typed one week and "dips " the next made two sections."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("dips ", "chest", (10, 20.0))),
+                session("2026-09-18", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-22", "2026-09-01", "A", entry("Dips", "chest", (10, 22.5))),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/history/chest").text
+    assert _section_names(page) == ["Dips", "Cable Flyes"]
+    dips = _sections(page)[0]
+    assert dips.index("2026-09-22") < dips.index("2026-09-15")
+
+
 def test_finisher_history_shows_the_time_or_that_it_was_done(client, seeded):
     """The finisher has no sets, so a set-only history showed it as never done."""
     login(client)

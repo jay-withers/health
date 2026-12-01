@@ -572,12 +572,16 @@ def _by_exercise[T](rows: Iterable[tuple[str, T]]) -> tuple[tuple[str, tuple[T, 
     """(exercise, row) pairs, newest first, as each exercise's rows together.
 
     Exercises come in the order they were last trained, newest first, and
-    each one's rows keep the order they came in.
+    each one's rows keep the order they came in. Names that differ only in
+    case or surrounding space are one exercise, shown as most recently typed.
     """
+    names: dict[str, str] = {}
     grouped: dict[str, list[T]] = {}
     for exercise, row in rows:
-        grouped.setdefault(exercise, []).append(row)
-    return tuple((exercise, tuple(found)) for exercise, found in grouped.items())
+        key = exercise.strip().casefold()
+        names.setdefault(key, exercise.strip())
+        grouped.setdefault(key, []).append(row)
+    return tuple((names[key], tuple(found)) for key, found in grouped.items())
 
 
 # --- blocks ------------------------------------------------------------------

@@ -44,7 +44,8 @@ and a cable stack, a machine and a dumbbell rack do not share a step.
 
 A **slot** (chest, back, ...) is stable; the exercise filling it is not. Every
 logged entry carries its slot, so `/history/chest` spans the rotation. Within
-the slot each exercise's sessions sit together, under its name, with the
+the slot each exercise's sessions sit together, under its name (case and
+spacing aside, so "dips" and "Dips" are one, shown as last typed), with the
 exercise trained most recently first and its sessions newest first. ▲ marks
 each exercise's own best top set (heaviest, then most reps), once, on the
 session that first reached it:
