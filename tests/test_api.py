@@ -724,6 +724,13 @@ def test_the_add_exercise_form_labels_its_reps_and_weight(client, seeded):
     assert '<span class="unit" aria-hidden="true">kg</span>' in form
 
 
+def test_the_finishers_time_box_has_an_accessible_name(client, seeded):
+    """Every box on the card says what it takes, the untracked one included."""
+    login(client)
+    card = _card(client.get("/session/A").text, "Sled Push")
+    assert re.search(r'<input type="text" name="seconds_1"[^>]*aria-label="Time"', card)
+
+
 def test_the_target_line_shows_the_range(client, seeded):
     login(client)
     card = _card(client.get("/session/A").text, "Cable Flyes")

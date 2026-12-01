@@ -74,7 +74,7 @@
     <div class="sets">
       <div class="set">
         <span>time</span>
-        <input type="text" name="seconds_{{ card.index }}"
+        <input type="text" name="seconds_{{ card.index }}" aria-label="Time"
                value="{{ rec.time_label if rec and rec.seconds else '' }}"
                placeholder="{{ card.last.time_label if card.last and card.last.time_label else '' }}"
                inputmode="numeric" autocomplete="off">
