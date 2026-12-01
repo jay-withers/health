@@ -16,7 +16,7 @@
 # separately, a Renovate "non-major" bump moved the runtime from 3.12 to 3.14
 # and left the builder on 3.12; the resulting image had no site-packages on
 # sys.path at all and died with a bare "No module named".
-FROM ghcr.io/jay-withers/dev-containers/python-app-builder:v0.25.20@sha256:4f0185192c6d72ca40f5cc75085ac2024e00c9564530e5bc39b52da2270a6926 AS builder
+FROM ghcr.io/jay-withers/dev-containers/python-app-builder:v0.25.21@sha256:e68a11c2dd11ddfcc1dd65726433603ddb584ed7673a00f413bc530c90a4e30f AS builder
 
 # python-app already sets this; restated because the relative COPYs below
 # depend on it, and hadolint cannot see a WORKDIR set by the parent image.
@@ -39,7 +39,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 
 # Brings /app/.venv/bin on PATH and WORKDIR /app.
-FROM ghcr.io/jay-withers/dev-containers/python-app:v0.25.20@sha256:974de1ab3b50e7b37583bddab322114b04bfdc739aaff08253f641f80febde95
+FROM ghcr.io/jay-withers/dev-containers/python-app:v0.25.21@sha256:b7b140f365b75c960061889aaa8a671ed40a1a1cf32ba4cf5fb4f00eb5ddd33d
 
 # This label is what connects the pushed package to this repository, and that
 # connection is what gives a workflow's GITHUB_TOKEN write access to it. Without
