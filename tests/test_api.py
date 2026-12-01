@@ -2478,6 +2478,28 @@ def test_following_a_muscle_tile_and_back_round_trips(client, seeded):
     assert f'href="{tiles["Anti rotation"]}"' in page
 
 
+@pytest.mark.parametrize("value", ["1", "yes", "x", "0", "%3Cb%3E"])
+def test_any_value_of_all_means_all_exercises(client, seeded, value):
+    """Regression: `all` was a bool, so anything but 1/true/yes-style values
+    returned FastAPI's 422 JSON instead of a page."""
+    store.save(_muscle_log())
+    login(client)
+    response = client.get(f"/exercises?all={value}")
+    assert response.status_code == 200
+    assert "<title>All exercises · Health</title>" in response.text
+    page = client.get(f"/exercise?name=Row&all={value}")
+    assert page.status_code == 200
+    assert '<a class="back" href="/exercises?all=1">' in page.text
+
+
+def test_an_empty_all_is_the_tiles(client, seeded):
+    store.save(_muscle_log())
+    login(client)
+    page = client.get("/exercises?all=").text
+    assert "<title>Exercise history · Health</title>" in page
+    assert '<a class="back" href="/exercises">' in client.get("/exercise?name=Row&all=").text
+
+
 def test_the_muscle_pages_need_signing_in(client, seeded):
     for path in ("/exercises?slot=chest", "/exercises?all=1"):
         response = client.get(path)

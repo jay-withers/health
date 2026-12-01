@@ -804,9 +804,10 @@ def _muscle(log: Log, slot: str) -> tuple[str, frozenset[str]] | None:
 
 # A muscle by query parameter, like an exercise: a slot is free text too.
 # "All exercises" is `?all=1` rather than a reserved slot name, which a
-# hand-typed slot could collide with.
+# hand-typed slot could collide with. Any value but none means all: a str,
+# not a bool, so a hand-edited `?all=yes` is the list, not a 422.
 @router.get("/exercises", response_class=HTMLResponse, include_in_schema=False)
-def exercises(request: Request, slot: str = "", every: bool = Query(False, alias="all")) -> Any:
+def exercises(request: Request, slot: str = "", every: str = Query("", alias="all")) -> Any:
     log, _etag = store.load()
     slot = slot.strip()
     if not slot and not every:
@@ -853,7 +854,7 @@ def exercises(request: Request, slot: str = "", every: bool = Query(False, alias
 # (quoting can't help: %2e is a dot too).
 @router.get("/exercise", response_class=HTMLResponse, include_in_schema=False)
 def exercise_history(
-    request: Request, name: str = "", slot: str = "", every: bool = Query(False, alias="all")
+    request: Request, name: str = "", slot: str = "", every: str = Query("", alias="all")
 ) -> Any:
     log, _etag = store.load()
     # Back to the list it was opened from: a muscle's, all of them, or the tiles.
