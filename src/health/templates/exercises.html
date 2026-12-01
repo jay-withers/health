@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Exercises · Health{% endblock %}
+{% block subtitle %}Exercises{% endblock %}
+{% block back %}<a class="back" href="/strength"><span class="arrow">&larr;</span> Strength Training</a>{% endblock %}
+{% block body %}
+
+{% if exercises %}
+<p class="last">Every exercise ever logged, in any slot or block, A to Z. Tap one for its history.</p>
+<table>
+  <tr><th>Exercise</th><th>Last trained</th><th>Sessions</th></tr>
+  {% for name, last, count in exercises %}
+  <tr>
+    <td><a href="/exercise?name={{ name | urlencode }}">{{ name }}</a></td>
+    <td>{{ last }}</td>
+    <td>{{ count }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="last">Nothing logged yet. The first session sets the baseline.</p>
+{% endif %}
+{% endblock %}

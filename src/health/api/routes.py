@@ -13,6 +13,7 @@ import os
 import pathlib
 import re
 import statistics
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import replace
@@ -532,8 +533,16 @@ def _entry(exercise: Exercise, index: int, form: Any) -> Entry | None:
     return Entry(slot=exercise.slot, exercise=exercise.name, sets=tuple(sets))
 
 
+# A slot is free text (typed against an extra exercise), so links pass it as a
+# query parameter: in a path, `/` splits it and a browser resolves a slot of
+# `..` or `.` away before asking (quoting can't help: %2e is a dot too). The
+# path form stays for the slots that have always been linked that way.
+@router.get("/history", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/history/{slot}", response_class=HTMLResponse, include_in_schema=False)
-def history(request: Request, slot: str) -> Any:
+def history(request: Request, slot: str = "") -> Any:
+    if not slot.strip():
+        # No slot to show (a bare /history): the slots are listed on Strength.
+        return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
     log, _etag = store.load()
     # Newest first on screen; `Log.history` returns oldest first because
     # that is the order a chart wants.
@@ -578,10 +587,103 @@ def _by_exercise[T](rows: Iterable[tuple[str, T]]) -> tuple[tuple[str, tuple[T, 
     names: dict[str, str] = {}
     grouped: dict[str, list[T]] = {}
     for exercise, row in rows:
-        key = exercise.strip().casefold()
+        key = _exercise_key(exercise)
         names.setdefault(key, exercise.strip())
         grouped.setdefault(key, []).append(row)
     return tuple((names[key], tuple(found)) for key, found in grouped.items())
+
+
+def _exercise_key(name: str) -> str:
+    """One exercise however it was typed: case and surrounding space aside."""
+    return name.strip().casefold()
+
+
+def _every_exercise(log: Log) -> tuple[tuple[str, tuple[tuple[str, Entry], ...]], ...]:
+    """Every exercise ever logged, as (name, (date, entry) newest first).
+
+    Across every slot, block and day, extras and the finisher included: the
+    slot pages answer "what has this slot been", this answers "what has this
+    movement done", whichever slot it was trained in. A nameless entry has
+    nothing to list or link, so it is left out.
+    """
+    # Oldest first then reversed, as `history` does, not a reverse sort: that
+    # keeps same-date sessions in log order, which `_best` counts back from.
+    rows = [
+        (entry.exercise, (session.date, entry))
+        for session in sorted(log.sessions, key=lambda s: s.date)
+        for entry in _merged_spellings(session.entries)
+    ]
+    return tuple((name, found) for name, found in _by_exercise(reversed(rows)) if name)
+
+
+def _merged_spellings(entries: Iterable[Entry]) -> tuple[Entry, ...]:
+    """One entry per exercise in one session, however it was typed.
+
+    A session keeps "ab wheel" and "AB WHEEL" apart (`Session.with_entry`
+    matches names exactly), but they are one exercise trained once: one
+    row, with every set (so its top set is the best of them) and the time if
+    either had one. For display only; the log keeps both as stored.
+    """
+    merged: dict[str, Entry] = {}
+    for entry in entries:
+        key = _exercise_key(entry.exercise)
+        before = merged.get(key)
+        merged[key] = (
+            entry
+            if before is None
+            else replace(
+                entry, sets=(*before.sets, *entry.sets), seconds=entry.seconds or before.seconds
+            )
+        )
+    return tuple(merged.values())
+
+
+def _a_to_z(name: str) -> str:
+    """Where `name` sorts A to Z: by its letters, accents and case aside.
+
+    The sort only: "Écarté" and "Ecarte" stay two exercises, as typed.
+    """
+    letters = unicodedata.normalize("NFKD", name)
+    return "".join(c for c in letters if not unicodedata.combining(c)).casefold()
+
+
+@router.get("/exercises", response_class=HTMLResponse, include_in_schema=False)
+def exercises(request: Request) -> Any:
+    log, _etag = store.load()
+    listed = sorted(_every_exercise(log), key=lambda found: _a_to_z(found[0]))
+    return templates.TemplateResponse(
+        request,
+        "exercises.html",
+        {
+            "exercises": tuple((name, rows[0][0], len(rows)) for name, rows in listed),
+        },
+    )
+
+
+# By query parameter, not path segment, for the reason `history` gives.
+@router.get("/exercise", response_class=HTMLResponse, include_in_schema=False)
+def exercise_history(request: Request, name: str = "") -> Any:
+    log, _etag = store.load()
+    key = _exercise_key(name)
+    # Shown as most recently typed, not as the URL spelled it.
+    name, found = next(
+        ((shown, rows) for shown, rows in _every_exercise(log) if _exercise_key(shown) == key),
+        (name, ()),
+    )
+    loaded = tuple((day, top) for day, entry in found if (top := entry.top_set) is not None)
+    untracked = tuple((day, entry) for day, entry in found if entry.top_set is None)
+    return templates.TemplateResponse(
+        request,
+        "exercise.html",
+        {
+            "name": name,
+            "rows": loaded,
+            "best": _best(loaded) if loaded else None,
+            "untracked": untracked,
+        },
+        # An old link, or a typed URL: the page says so, with the way back.
+        status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
+    )
 
 
 # --- blocks ------------------------------------------------------------------

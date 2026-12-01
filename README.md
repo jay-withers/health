@@ -43,7 +43,8 @@ and a cable stack, a machine and a dumbbell rack do not share a step.
 ## Slots, not exercises
 
 A **slot** (chest, back, ...) is stable; the exercise filling it is not. Every
-logged entry carries its slot, so `/history/chest` spans the rotation. Within
+logged entry carries its slot, so `/history?slot=chest` (or the older
+`/history/chest`) spans the rotation. Within
 the slot each exercise's sessions sit together, under its name (case and
 spacing aside, so "dips" and "Dips" are one, shown as last typed), with the
 exercise trained most recently first and its sessions newest first. ▲ marks
@@ -60,6 +61,14 @@ Low-to-High Cable Flyes
 
 That is the one thing the spreadsheet could not do, and the reason the model is
 shaped the way it is.
+
+To follow one movement instead, `/exercises` (linked from `/strength`) lists
+every exercise ever logged, A to Z ignoring case and accents, across every
+slot, block and extra, with when it was last trained and in how many sessions.
+Each name opens `/exercise?name=<name>` (a query, not a path segment, so a name
+like `..` or `a/b` still works): the same top sets, newest first with its own
+▲, or the Date/Time table for a finisher. Case and spacing merge as above, and
+a name never logged is a 404.
 
 The current block can be edited in place at `/block/edit`: its name, start
 date and length, and each exercise's name, sets, rep range, rest, increment

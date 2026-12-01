@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · Health{% endblock %}
+{% block subtitle %}{{ name }}{% endblock %}
+{% block back %}<a class="back" href="/exercises"><span class="arrow">&larr;</span> Exercises</a>{% endblock %}
+{% block body %}
+
+{% if rows %}
+<p class="last">
+  Heaviest set per session, across every slot and block, newest first,
+  with its best marked where it was first reached.
+</p>
+<section class="exercise">
+  {% include "_top_sets.html" %}
+</section>
+{% endif %}
+
+{% if untracked %}
+<section class="exercise">
+  {# Only beside the top sets: on its own, the Time column says enough. #}
+  {% if rows %}<h2 class="slot">Without sets: done, or timed</h2>{% endif %}
+  {% with rows = untracked %}{% include "_timed.html" %}{% endwith %}
+</section>
+{% endif %}
+
+{% if not rows and not untracked %}
+<p class="last">Nothing logged for this exercise.</p>
+{% endif %}
+{% endblock %}

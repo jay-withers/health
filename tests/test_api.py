@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from urllib.parse import urlparse
 
 import pytest
 from appkit import csrf
@@ -1324,6 +1326,659 @@ def test_finisher_history_shows_the_time_or_that_it_was_done(client, seeded):
 def test_a_slot_with_nothing_in_it_says_so(client, seeded):
     login(client)
     assert "Nothing logged for this slot yet" in client.get("/history/legs").text
+
+
+@pytest.mark.parametrize("slot", ["core/abs", "upper?", "legs #2", "a&b", "..", "."])
+def test_a_typed_slot_with_url_characters_links_to_its_own_history(client, seeded, slot):
+    """Regression: a hand-typed slot went into its chip's href unquoted, so a
+    `/` 404'd and a `?` or `#` opened another slot's page; and as a path
+    segment, quoted or not, a browser resolves `..` and `.` away."""
+    login(client)
+    client.post(
+        "/session/manual/extra",
+        data={"date": "2026-09-15", "name": "Plank", "slot": slot, "reps_0": "10"},
+    )
+    for page in ("/strength", "/history/chest"):
+        hrefs = re.findall(r'href="(/history[/?][^"]*)"', client.get(page).text)
+        [href] = [h for h in hrefs if "Plank" in client.get(h).text]
+        assert client.get(href).status_code == 200
+
+
+# --- history by exercise -----------------------------------------------------
+
+
+def _listed(page: str) -> list[tuple[str, str]]:
+    """The exercise list's (href, name) links, in page order."""
+    return re.findall(r'<td><a href="(/exercise\?name=[^"]*)">([^<]*)</a></td>', page)
+
+
+def test_strength_links_to_the_exercise_list(client, seeded):
+    login(client)
+    assert 'href="/exercises"' in client.get("/strength").text
+
+
+def test_every_exercise_is_listed_once_a_to_z(client, seeded):
+    """Across slots, blocks and days, extras and finishers too; case aside."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session(
+                    "2026-09-15",
+                    "2026-09-01",
+                    "A",
+                    entry("Cable Flyes", "chest", (12, 7.5)),
+                    entry("dips ", "chest", (10, 20.0)),
+                    Entry(slot="finisher", exercise="Sled Push", note="done", seconds=90),
+                ),
+                session("2026-09-17", "2026-09-01", "manual", entry("ab wheel", "core", (10, 0.0))),
+                session(
+                    "2026-10-28", "2026-10-27", "B", entry("Incline DB Press", "chest", (11, 20.0))
+                ),
+                session("2026-10-30", "2026-10-27", "B", entry("Dips", "triceps", (10, 22.5))),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/exercises").text
+
+    assert [name for _href, name in _listed(page)] == [
+        "ab wheel",
+        "Cable Flyes",
+        "Dips",
+        "Incline DB Press",
+        "Sled Push",
+    ]
+    hrefs = dict((name, href) for href, name in _listed(page))
+    assert hrefs["Incline DB Press"] == "/exercise?name=Incline%20DB%20Press"
+    # Dips: both spellings, both slots, one row, last trained 10-30, twice.
+    dips = page[page.index(">Dips<") :]
+    assert re.match(r">Dips</a></td>\s*<td>2026-10-30</td>\s*<td>2</td>", dips)
+
+
+def test_the_exercise_list_sorts_accented_names_by_their_letters(client, seeded):
+    """Regression: casefold alone put "Élévation" after "Zercher Squat"."""
+    names = ("Zercher Squat", "Élévation latérale", "Dips", "émeu walk", "Écarté")
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=tuple(
+                session(f"2026-09-{10 + n:02d}", "2026-09-01", "A", entry(name, "chest", (8, 1.0)))
+                for n, name in enumerate(names)
+            ),
+        )
+    )
+    login(client)
+    assert [name for _href, name in _listed(client.get("/exercises").text)] == [
+        "Dips",
+        "Écarté",
+        "Élévation latérale",
+        "émeu walk",
+        "Zercher Squat",
+    ]
+
+
+def test_the_exercise_list_without_any_sessions_says_so(client, seeded):
+    login(client)
+    page = client.get("/exercises").text
+    assert _listed(page) == []
+    assert "Nothing logged yet" in page
+
+
+def test_an_exercise_history_spans_slots_and_blocks_newest_first(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("dips ", "chest", (10, 20.0))),
+                session("2026-09-18", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-22", "2026-09-01", "A", entry("Dips", "chest", (12, 22.5))),
+                session("2026-10-30", "2026-10-27", "manual", entry("DIPS", "triceps", (8, 22.5))),
+            ),
+        )
+    )
+    login(client)
+    response = client.get("/exercise?name=Dips")
+    assert response.status_code == 200
+    page = response.text
+
+    # Named as most recently typed, whatever case the URL used.
+    assert "<title>DIPS · Health</title>" in page
+    assert re.findall(r"<td>(\d{4}-\d{2}-\d{2})</td>", page) == [
+        "2026-10-30",
+        "2026-09-22",
+        "2026-09-15",
+    ]
+    assert "2026-09-18" not in page
+    # Its best: 12 at 22.5 beats the later 8 at 22.5.
+    assert page.count("▲") == 1
+    assert "12 \u00d7 22.5kg ▲" in page
+    lower = client.get("/exercise?name=dips").text
+    assert (
+        lower[lower.index("<table>") : lower.index("</table>")]
+        == (page[page.index("<table>") : page.index("</table>")])
+    )
+
+
+def test_a_finisher_history_shows_the_time_or_that_it_was_done(client, seeded):
+    login(client)
+    client.post("/session/A/1", data={"date": "2026-09-15", "seconds_1": "1:30"})
+    client.post("/session/A/1", data={"date": "2026-09-18", "done_1": "1"})
+    page = client.get("/exercise?name=Sled%20Push").text
+
+    assert "<th>Time</th>" in page
+    assert "<th>Top set</th>" not in page
+    assert page.index("2026-09-18") < page.index("<td>1:30</td>")
+    assert "<td>done</td>" in page
+
+
+def test_a_name_with_a_slash_and_markup_round_trips_through_its_link(client, seeded):
+    name = "Push / Pull <b>💪</b>?#"
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(session("2026-09-15", "2026-09-01", "A", entry(name, "chest", (8, 40.0))),),
+        )
+    )
+    login(client)
+    [(href, shown)] = _listed(client.get("/exercises").text)
+    assert shown == "Push / Pull &lt;b&gt;💪&lt;/b&gt;?#"
+
+    page = client.get(href)
+    assert page.status_code == 200
+    assert "<b>" not in page.text
+    assert "8 \u00d7 40kg ▲" in page.text
+
+
+def test_an_unknown_exercise_is_a_404_with_the_way_back(client, seeded):
+    login(client)
+    response = client.get("/exercise?name=No%20Such%20Thing")
+    assert response.status_code == 404
+    assert "Nothing logged for this exercise." in response.text
+    assert 'href="/exercises"' in response.text
+
+
+def test_the_exercise_pages_need_signing_in(client, seeded):
+    for path in ("/exercises", "/exercise?name=Cable%20Flyes"):
+        response = client.get(path)
+        assert response.status_code == 303
+        assert response.headers["location"].endswith("/login")
+
+
+# --- exercise list and history, from the request alone ------------------------
+#
+# "all of the exercises listed in alpha order and then click in each one to get
+# the history": the list is reached from Strength, every row is a link, and
+# every link leads to that exercise's own sessions and nothing else.
+
+
+def _every_dated_row(page: str) -> list[str]:
+    return re.findall(r"<td>(\d{4}-\d{2}-\d{2})</td>", page)
+
+
+def test_the_list_is_a_to_z_whatever_the_case_it_was_typed_in(client, seeded):
+    names = ["zercher squat", "Bench Press", "arnold press", "Cable Flyes", "deadlift", "Ab Wheel"]
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=tuple(
+                session(f"2026-09-{10 + n:02d}", "2026-09-01", "A", entry(name, "chest", (8, 10.0)))
+                for n, name in enumerate(names)
+            ),
+        )
+    )
+    login(client)
+    assert [name for _href, name in _listed(client.get("/exercises").text)] == [
+        "Ab Wheel",
+        "arnold press",
+        "Bench Press",
+        "Cable Flyes",
+        "deadlift",
+        "zercher squat",
+    ]
+
+
+def test_the_strength_link_reaches_the_list(client, seeded):
+    login(client)
+    strength = client.get("/strength").text
+    href = re.search(r'href="(/exercises)"', strength)
+    assert href is not None
+    assert client.get(href.group(1)).status_code == 200
+
+
+def test_every_listed_exercise_links_to_only_its_own_sessions(client, seeded):
+    """Four movements interleaved across days, slots and blocks; the same
+    date shared by several of them. Each link shows exactly its dates."""
+    names = ("Squat", "bench press", "Row", "Overhead Press")
+    expected: dict[str, list[str]] = {name: [] for name in names}
+    sessions = []
+    start = date(2026, 9, 1)
+    for n in range(10):
+        when = (start + timedelta(days=2 * n)).isoformat()
+        picked = (names[n % 4], names[(n + 1) % 4])
+        sessions.append(
+            session(
+                when,
+                "2026-09-01" if n < 5 else "2026-10-01",
+                "AB"[n % 2],
+                *(
+                    entry(name, ("legs", "chest")[i], (10, 20.0 + n))
+                    for i, name in enumerate(picked)
+                ),
+            )
+        )
+        for name in picked:
+            expected[name].append(when)
+    store.save(Log(blocks=(block("2026-09-01", exercise()),), sessions=tuple(sessions)))
+    login(client)
+
+    listed = _listed(client.get("/exercises").text)
+    assert sorted(name for _h, name in listed) == sorted(names)
+    for href, name in listed:
+        response = client.get(href)
+        assert response.status_code == 200, name
+        assert f"<title>{name} · Health</title>" in response.text
+        assert _every_dated_row(response.text) == sorted(expected[name], reverse=True), name
+
+
+def test_the_list_counts_and_dates_each_exercise(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("Squat", "legs", (5, 100.0))),
+                session("2026-09-03", "2026-09-01", "B", entry("Row", "back", (8, 50.0))),
+                session("2026-09-08", "2026-09-01", "A", entry("Squat", "legs", (5, 102.5))),
+                session("2026-09-08", "2026-09-01", "manual", entry("Row", "back", (8, 52.5))),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/exercises").text
+    assert re.search(r">Row</a></td>\s*<td>2026-09-08</td>\s*<td>2</td>", page)
+    assert re.search(r">Squat</a></td>\s*<td>2026-09-08</td>\s*<td>2</td>", page)
+
+
+def test_the_history_shows_what_was_lifted_each_session(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session(
+                    "2026-09-01", "2026-09-01", "A", entry("Squat", "legs", (5, 100.0), (5, 102.5))
+                ),
+                session("2026-09-08", "2026-09-01", "A", entry("Squat", "legs", (3, 107.5))),
+                session("2026-09-15", "2026-09-01", "A", entry("Squat", "legs", (12, 0.0))),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/exercise?name=Squat").text
+    assert _every_dated_row(page) == ["2026-09-15", "2026-09-08", "2026-09-01"]
+    assert "5 \u00d7 102.5kg" in page
+    assert "3 \u00d7 107.5kg" in page
+    # Bodyweight: still a readable row, not dropped.
+    assert "12 \u00d7 0kg" in page
+
+
+def test_an_exercise_logged_through_the_session_form_is_listed_and_linked(client, seeded):
+    """End to end through the public surface: log it, find it, open it."""
+    login(client)
+    today = date.today().isoformat()
+    client.post(
+        "/session/manual/extra",
+        data={
+            "date": today,
+            "name": "Face Pulls",
+            "slot": "shoulders",
+            "reps_0": "15",
+            "weight_0": "12.5",
+        },
+    )
+    listed = _listed(client.get("/exercises").text)
+    assert ("/exercise?name=Face%20Pulls", "Face Pulls") in listed
+    page = client.get("/exercise?name=Face%20Pulls").text
+    assert today in page
+    assert "15 \u00d7 12.5kg" in page
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Développé couché",
+        "50% Squat",
+        "Row #2",
+        "Curl?",
+        "Push/Pull",
+        "a+b",
+        "Back\\Ext",
+        "Sit-up & twist",
+    ],
+)
+def test_every_awkward_name_opens_its_own_history(client, seeded, name):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry(name, "chest", (8, 40.0))),
+                session("2026-09-03", "2026-09-01", "A", entry("Other", "chest", (8, 1.0))),
+            ),
+        )
+    )
+    login(client)
+    hrefs = [href for href, _shown in _listed(client.get("/exercises").text)]
+    [href] = [h for h in hrefs if h != "/exercise?name=Other"]
+    response = client.get(href)
+    assert response.status_code == 200
+    assert _every_dated_row(response.text) == ["2026-09-01"]
+
+
+@pytest.mark.parametrize("name", ["..", "."])
+def test_a_dot_name_still_opens_its_own_history(client, seeded, name):
+    """A browser resolves /exercises/.. to / before it asks, so the link must
+    not be a bare dot segment."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(session("2026-09-01", "2026-09-01", "A", entry(name, "chest", (8, 40.0))),),
+        )
+    )
+    login(client)
+    [(href, _shown)] = _listed(client.get("/exercises").text)
+    # In a query, not a path: no dot segment for the browser to resolve away.
+    assert urlparse(href).path == "/exercise", href
+    response = client.get(href)
+    assert response.status_code == 200
+    assert _every_dated_row(response.text) == ["2026-09-01"]
+
+
+def test_a_nameless_entry_is_not_listed_and_breaks_nothing(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session(
+                    "2026-09-01",
+                    "2026-09-01",
+                    "A",
+                    entry("   ", "chest", (8, 40.0)),
+                    entry("Row", "back", (8, 40.0)),
+                ),
+            ),
+        )
+    )
+    login(client)
+    assert [name for _h, name in _listed(client.get("/exercises").text)] == ["Row"]
+    for path in ("/exercise", "/exercise?name=%20%20%20"):
+        assert client.get(path).status_code in (404, 307, 308), path
+
+
+def test_the_exercise_pages_change_nothing(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("dips ", "chest", (8, 40.0))),
+            ),
+        )
+    )
+    before = store.load_raw(store.BLOB_NAME)
+    login(client)
+    client.get("/exercises")
+    client.get("/exercise?name=Dips")
+    client.get("/exercise?name=nope")
+    assert store.load_raw(store.BLOB_NAME) == before
+
+
+# --- exercise history, round 2: the URL scheme and the edges ------------------
+
+
+ODD_NAMES = ("..", ".", "a/b", "#", "?", "&", "a+b", "%", "%2e", "?name=x", "a b", "=")
+
+
+def test_every_odd_name_in_one_log_links_to_only_its_own_dates(client, seeded):
+    """The acceptance list's names side by side: no link may open another's page."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=tuple(
+                session(f"2026-09-{n + 1:02d}", "2026-09-01", "A", entry(name, "chest", (8, 10.0)))
+                for n, name in enumerate(ODD_NAMES)
+            ),
+        )
+    )
+    login(client)
+    listed = _listed(client.get("/exercises").text)
+    assert len(listed) == len(ODD_NAMES)
+    for href, _shown in listed:
+        assert urlparse(href).path == "/exercise", href
+        assert "#" not in href, href
+    by_name = {name: f"2026-09-{n + 1:02d}" for n, name in enumerate(ODD_NAMES)}
+    for href, shown in listed:
+        response = client.get(href)
+        assert response.status_code == 200, href
+        dates = _every_dated_row(response.text)
+        assert len(dates) == 1, (href, dates)
+        [name] = [n for n, d in by_name.items() if d == dates[0]]
+        assert f"<title>{_html_escape(name)} · Health</title>" in response.text, (href, shown)
+
+
+def _html_escape(text: str) -> str:
+    return html.escape(text, quote=True)
+
+
+def test_names_that_differ_only_by_accent_each_open_their_own(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("Ecarte", "chest", (8, 10.0))),
+                session("2026-09-03", "2026-09-01", "A", entry("Écarté", "chest", (8, 12.0))),
+            ),
+        )
+    )
+    login(client)
+    listed = _listed(client.get("/exercises").text)
+    assert sorted(name for _h, name in listed) == ["Ecarte", "Écarté"]
+    for href, name in listed:
+        expected = "2026-09-01" if name == "Ecarte" else "2026-09-03"
+        assert _every_dated_row(client.get(href).text) == [expected], name
+
+
+def test_an_exercise_with_and_without_sets_shows_every_date(client, seeded):
+    """Complete: a session logged as done, with no sets, still appears."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("Plank", "core", (1, 0.0))),
+                session(
+                    "2026-09-03",
+                    "2026-09-01",
+                    "A",
+                    Entry(slot="core", exercise="Plank", note="done", seconds=60),
+                ),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/exercise?name=Plank")
+    assert page.status_code == 200
+    assert sorted(_every_dated_row(page.text)) == ["2026-09-01", "2026-09-03"]
+    assert "1:00" in page.text
+
+
+def test_a_typed_name_in_the_url_is_escaped_on_the_404(client, seeded):
+    login(client)
+    response = client.get("/exercise", params={"name": "<script>alert(1)</script>"})
+    assert response.status_code == 404
+    assert "<script>alert(1)" not in response.text
+    assert "&lt;script&gt;" in response.text
+
+
+def test_the_old_slot_path_and_the_new_query_show_the_same_history(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-03", "2026-09-01", "A", entry("Row", "back", (8, 40.0))),
+            ),
+        )
+    )
+    login(client)
+    old = client.get("/history/chest")
+    new = client.get("/history?slot=chest")
+    assert old.status_code == new.status_code == 200
+
+    def body(page: str) -> str:
+        # Up to the script: its CSP nonce differs per response.
+        return page[page.index('<div class="chips"') : page.index("<script")]
+
+    assert "Cable Flyes" in body(new.text)
+    assert body(old.text) == body(new.text)
+    assert _every_dated_row(new.text) == ["2026-09-01"]
+    # The current slot's chip is marked on, whichever form was used.
+    assert re.search(r'class="chip on"\s*href="/history\?slot=chest"', new.text)
+
+
+def test_an_old_slot_path_with_an_encoded_space_still_works(client, seeded):
+    login(client)
+    client.post(
+        "/session/manual/extra",
+        data={"date": "2026-09-15", "name": "Plank", "slot": "core work", "reps_0": "10"},
+    )
+    for path in ("/history/core%20work", "/history?slot=core%20work", "/history?slot=core+work"):
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert "Plank" in response.text, path
+
+
+def test_the_slot_history_by_query_needs_signing_in(client, seeded):
+    response = client.get("/history?slot=chest")
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("/login")
+
+
+def test_the_exercise_list_links_back_to_strength_and_the_history_to_the_list(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(session("2026-09-01", "2026-09-01", "A", entry("Row", "back", (8, 40.0))),),
+        )
+    )
+    login(client)
+    assert 'href="/strength"' in client.get("/exercises").text
+    assert 'href="/exercises"' in client.get("/exercise?name=Row").text
+
+
+def _top_set_cells(page: str) -> list[str]:
+    return re.findall(r"<td>(\d+ \u00d7 [\d.]+kg(?: ▲)?)</td>", page)
+
+
+def test_same_date_sessions_read_in_the_order_the_slot_history_shows(client, seeded):
+    """Regression: a reverse sort kept same-date sessions oldest first, so
+    the exercise page disagreed with /history, and `_best`, which counts from
+    the end for the first time a best was reached, could mark the wrong row."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Dips", "chest", (10, 20.0))),
+                session("2026-09-15", "2026-09-01", "manual", entry("Dips", "chest", (12, 20.0))),
+                session("2026-09-15", "2026-09-01", "B", entry("Dips", "chest", (8, 20.0))),
+            ),
+        )
+    )
+    login(client)
+    by_exercise = _top_set_cells(client.get("/exercise?name=Dips").text)
+    assert by_exercise == _top_set_cells(client.get("/history?slot=chest").text)
+    assert by_exercise == ["8 \u00d7 20kg", "12 \u00d7 20kg ▲", "10 \u00d7 20kg"]
+
+
+def test_one_session_counts_once_however_the_name_was_cased(client, seeded):
+    """Found by hand: "ab wheel" and "AB WHEEL" logged on the same day are two
+    entries in one session. The list merges them into one exercise, so its
+    Sessions column must count that day once, not twice."""
+    login(client)
+    for name in ("ab wheel", "AB WHEEL"):
+        client.post(
+            "/session/manual/extra",
+            data={"date": "2026-09-15", "name": name, "slot": "core", "reps_0": "10"},
+        )
+    page = client.get("/exercises").text
+    assert len(_listed(page)) == 1
+    assert re.search(r"</a></td>\s*<td>2026-09-15</td>\s*<td>1</td>", page), page
+
+
+def test_one_session_is_one_row_with_its_best_and_two_on_one_date_are_two(client, seeded):
+    """Spellings merged within a session: its best top set, or one timed row.
+    Sessions are (date, day): an A day and a manual day on one date are two."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session(
+                    "2026-09-15",
+                    "2026-09-01",
+                    "A",
+                    entry("Dips", "chest", (10, 20.0)),
+                    entry("dips", "chest", (8, 22.5)),
+                ),
+                session("2026-09-15", "2026-09-01", "manual", entry("DIPS", "chest", (6, 20.0))),
+                session(
+                    "2026-09-17",
+                    "2026-09-01",
+                    "A",
+                    Entry(slot="core", exercise="Plank", note="done"),
+                    Entry(slot="core", exercise="plank", note="done", seconds=60),
+                ),
+            ),
+        )
+    )
+    login(client)
+    listed = client.get("/exercises").text
+    assert re.search(r">DIPS</a></td>\s*<td>2026-09-15</td>\s*<td>2</td>", listed)
+    assert re.search(r">plank</a></td>\s*<td>2026-09-17</td>\s*<td>1</td>", listed)
+
+    dips = client.get("/exercise?name=dips").text
+    assert _top_set_cells(dips) == ["6 \u00d7 20kg", "8 \u00d7 22.5kg ▲"]
+    plank = client.get("/exercise?name=plank").text
+    assert _every_dated_row(plank) == ["2026-09-17"]
+    assert "<td>1:00</td>" in plank
+
+
+@pytest.mark.parametrize("path", ["/history", "/history?slot=", "/history?slot=%20%20"])
+def test_a_slot_history_without_a_slot_goes_back_to_strength(client, seeded, path):
+    """Regression: it rendered a blank page with an empty title."""
+    login(client)
+    response = client.get(path)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/strength"
+
+
+def test_the_set_less_table_is_labelled_only_beside_the_top_sets(client, seeded):
+    """Regression: with both, two unlabelled tables sat one under the other."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("Plank", "core", (1, 0.0))),
+                session(
+                    "2026-09-03",
+                    "2026-09-01",
+                    "A",
+                    Entry(slot="core", exercise="Plank", note="done", seconds=60),
+                    Entry(slot="finisher", exercise="Sled Push", note="done"),
+                ),
+            ),
+        )
+    )
+    login(client)
+    both = client.get("/exercise?name=Plank").text
+    label = "Without sets: done, or timed"
+    assert both.index("<th>Top set</th>") < both.index(label) < both.index("<th>Time</th>")
+    assert label not in client.get("/exercise?name=Sled%20Push").text
 
 
 # --- which day is next -------------------------------------------------------

@@ -282,6 +282,15 @@ class Entry:
         return payload
 
     @property
+    def top_set(self) -> SetLog | None:
+        """The heaviest set, or None for a set-less entry like the finisher.
+
+        Reps break a tie, or a 12 at the same weight as an earlier 10 would
+        never show: `max` keeps the first.
+        """
+        return max(self.sets, key=lambda s: (s.weight, s.reps), default=None)
+
+    @property
     def time_label(self) -> str:
         """`90` -> `1:30`, `45` -> `0:45`. Empty when untimed."""
         if not self.seconds:
@@ -859,11 +868,9 @@ class Log:
         out: list[tuple[str, str, SetLog]] = []
         for session in sorted(self.sessions, key=lambda s: s.date):
             for entry in session.entries:
-                if entry.slot == slot and entry.sets:
-                    # Reps break a tie, or a 12 at the same weight as an
-                    # earlier 10 would never show: `max` keeps the first.
-                    heaviest = max(entry.sets, key=lambda s: (s.weight, s.reps))
-                    out.append((session.date, entry.exercise, heaviest))
+                top = entry.top_set
+                if entry.slot == slot and top is not None:
+                    out.append((session.date, entry.exercise, top))
         return tuple(out)
 
     def untracked_history(self, slot: str) -> tuple[tuple[str, Entry], ...]:
