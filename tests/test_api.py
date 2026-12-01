@@ -4245,3 +4245,94 @@ def test_every_box_says_reps_or_kg_with_placeholders_and_once_saved(client, seed
     _assert_every_box_says_what_it_is(page)
     card = _card(page, "Cable Flyes")
     assert 'value="12"' in card and 'value="10"' in card
+
+
+# --- strength sub-menu tiles (tester) ----------------------------------------
+
+
+def _tile_markup(page: str) -> list[str]:
+    """Each tile's opening tag through its label, with the href and label blanked."""
+    found = re.findall(
+        r'(<a class="tile" href="[^"]*">\s*<svg [^>]*>.*?</svg>\s*<span>)', page, re.S
+    )
+    return [re.sub(r'href="[^"]*"', 'href=""', tile) for tile in found]
+
+
+def test_strength_tiles_are_built_like_the_home_page_s(client, seeded):
+    """Same element, class and icon-then-label shape, inside the same grid."""
+    login(client)
+    home = client.get("/").text
+    strength = client.get("/strength").text
+    assert _tile_markup(home) and len(_tile_markup(strength)) == 2
+    for tile in _tile_markup(strength):
+        assert tile.startswith('<a class="tile" href="">')
+        assert 'viewBox="0 0 24 24"' in tile
+    # Both pages wrap their tiles in the one `.tiles` grid the stylesheet styles.
+    assert '<div class="tiles"' in home and '<div class="tiles"' in strength
+    # No chips left over from the old History by exercise / by slot rows.
+    assert 'class="chip' not in strength
+
+
+def test_strength_keeps_its_banner_day_buttons_loose_day_and_block_links(client, seeded):
+    """Nothing but the slot history, recovery and the inline table went."""
+    store.update(
+        lambda current: current.with_session(
+            session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5)))
+        )
+    )
+    login(client)
+    page = client.get("/strength").text
+    # The block started 2026-09-01 with 8 weeks: well past due by now.
+    assert 'class="banner"' in page and 'href="/block">Pick new exercises' in page
+    assert 'href="/session/A"' in page
+    assert "Tues" in page
+    assert 'href="/session/manual"' in page
+    assert 'href="/block/edit"' in page
+    assert 'href="/block"' in page
+    assert "Strength Training · Test block · week" in page
+
+
+def test_from_strength_each_tile_opens_and_history_reaches_an_exercise(client, seeded):
+    """Click through as a person would: tile, list, one exercise's history."""
+    store.update(
+        lambda current: current.with_session(
+            session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5)))
+        )
+    )
+    login(client)
+    hrefs = dict((label, href) for href, label in _tiles(client.get("/strength").text))
+    recent = client.get(hrefs["Recent sessions"])
+    assert recent.status_code == 200
+    assert "2026-09-15" in recent.text
+    listing = client.get(hrefs["History by exercise"])
+    assert listing.status_code == 200
+    links = _listed(listing.text)
+    assert [name for _href, name in links] == ["Cable Flyes"]
+    history = client.get(html.unescape(links[0][0]))
+    assert history.status_code == 200
+    assert "12 \u00d7 7.5kg" in history.text
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/history/%2e%2e", "/history?slot=../etc", "/history?slot=%F0%9F%92%AA", "/history/caf%C3%A9"],
+)
+def test_odd_old_slot_history_links_still_land_on_the_list(client, seeded, path):
+    login(client)
+    response = client.get(path)
+    assert response.status_code == 301
+    assert response.headers["location"] == "/exercises"
+    assert client.get(response.headers["location"]).status_code == 200
+
+
+def test_the_new_pages_change_nothing(client, seeded):
+    store.update(
+        lambda current: current.with_session(
+            session("2026-09-15", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5)))
+        )
+    )
+    login(client)
+    before = store.load()[0]
+    for path in ("/strength", "/sessions", "/exercises", "/history?slot=chest"):
+        client.get(path)
+    assert store.load()[0] == before
