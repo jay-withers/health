@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 import pytest
 from appkit import testing
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from .conftest import PASSCODE
 
@@ -233,3 +233,112 @@ def test_back_leaves_a_page_rather_than_stepping_through_its_chips(signed_in: Pa
     page.go_back()
     page.wait_for_url("**/strength")
     assert urlparse(page.url).path == "/strength"
+
+
+# --- tester: reps/kg on every box, and history by exercise -------------------
+
+
+def _unit_inside(box: Locator, unit: str) -> None:
+    shown = box.locator("xpath=..").locator(".unit")
+    expect(shown).to_have_text(unit)
+    expect(shown).to_be_visible()
+    outer, inner = box.bounding_box(), shown.bounding_box()
+    assert outer is not None and inner is not None
+    assert outer["x"] < inner["x"]
+    assert inner["x"] + inner["width"] <= outer["x"] + outer["width"]
+    assert outer["y"] <= inner["y"]
+    assert inner["y"] + inner["height"] <= outer["y"] + outer["height"]
+
+
+@pytest.mark.parametrize("width", [320, 390])
+def test_every_set_box_on_a_day_shows_its_unit_before_and_after_typing(
+    signed_in: Page, width: int
+) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto("/session/B")
+    boxes = page.locator('form[action^="/session/B/"] input[type="number"]')
+    count = boxes.count()
+    assert count >= 6
+    for i in range(count):
+        box = boxes.nth(i)
+        name = box.get_attribute("name") or ""
+        unit = "reps" if name.startswith("reps_") else "kg"
+        _unit_inside(box, unit)
+    # The longest values the form allows: typed text stays clear of the unit.
+    for i in range(count):
+        box = boxes.nth(i)
+        name = box.get_attribute("name") or ""
+        box.fill("100" if name.startswith("reps_") else "142.5")
+        assert box.evaluate("el => el.scrollWidth <= el.clientWidth"), name
+        _unit_inside(box, "reps" if name.startswith("reps_") else "kg")
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+def test_set_boxes_have_accessible_names_a_screen_reader_reads(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/session/B")
+    card = page.locator('form[action="/session/B/0"]')
+    expect(card.get_by_role("spinbutton", name="Set 1 reps", exact=True)).to_have_attribute(
+        "name", "reps_0_0"
+    )
+    expect(card.get_by_role("spinbutton", name="Set 1 weight in kg", exact=True)).to_have_attribute(
+        "name", "weight_0_0"
+    )
+    # The visible unit is not read twice on top of the label.
+    expect(card.locator(".unit").first).to_have_attribute("aria-hidden", "true")
+
+
+def test_a_restored_draft_keeps_its_units(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/session/B")
+    card = page.locator('form[action="/session/B/1"]')
+    card.locator('input[name="reps_1_0"]').fill("8")
+    card.locator('input[name="weight_1_0"]').fill("60")
+    page.reload()
+    reps = card.locator('input[name="reps_1_0"]')
+    weight = card.locator('input[name="weight_1_0"]')
+    expect(reps).to_have_value("8")
+    expect(weight).to_have_value("60")
+    _unit_inside(reps, "reps")
+    _unit_inside(weight, "kg")
+
+
+def test_restored_extra_sets_are_labelled_too(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 360, "height": 740})
+    page.goto("/session/manual")
+    form = page.locator("form#add")
+    form.locator("#add-set").click()
+    form.locator("#add-set").click()
+    form.locator('input[name="reps_2"]').fill("6")
+    form.locator('input[name="weight_2"]').fill("30")
+    page.reload()
+    expect(form.locator(".set")).to_have_count(3)
+    reps = form.get_by_role("spinbutton", name="Set 3 reps", exact=True)
+    weight = form.get_by_role("spinbutton", name="Set 3 weight in kg", exact=True)
+    expect(reps).to_have_value("6")
+    expect(weight).to_have_value("30")
+    _unit_inside(reps, "reps")
+    _unit_inside(weight, "kg")
+
+
+def test_an_added_exercise_gets_its_own_history_section(signed_in: Page) -> None:
+    page = signed_in
+    name = f"Press {uuid.uuid4().hex[:6]}"
+    page.goto("/session/manual")
+    form = page.locator("form#add")
+    form.locator('input[name="name"]').fill(name)
+    form.locator('input[name="slot"]').fill("chest")
+    form.locator('input[name="reps_0"]').fill("8")
+    form.locator('input[name="weight_0"]').fill("30")
+    form.locator('[type="submit"]').click()
+    page.wait_for_url("**/session/manual#add")
+
+    page.goto("/history/chest")
+    sections = page.locator("section.exercise")
+    names = sections.locator("h2").all_inner_texts()
+    assert names.count(name) == 1, names
+    # Trained today, so it is the first section.
+    assert names[0] == name, names
+    expect(sections.first).to_contain_text("8 \u00d7 30kg")
