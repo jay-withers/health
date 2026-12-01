@@ -4,7 +4,7 @@
 {% block back %}<a class="back" href="/strength"><span class="arrow">&larr;</span> Strength Training</a>{% endblock %}
 {% block body %}
 
-{% if muscles %}
+{% if logged %}
 {# One tile per slot with something logged in it, in the log's slot order,
    then every exercise. One icon for every muscle: a slot is free text. #}
 <div class="tiles">

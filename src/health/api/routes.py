@@ -809,7 +809,14 @@ def exercises(request: Request, slot: str = "", every: bool = Query(False, alias
     slot = slot.strip()
     if not slot and not every:
         return templates.TemplateResponse(
-            request, "exercises.html", {"muscles": tuple(name for name, _ in _muscles(log))}
+            request,
+            "exercises.html",
+            {
+                "muscles": tuple(name for name, _ in _muscles(log)),
+                # Not `muscles`: an exercise with a blank slot has no muscle
+                # tile, but All still lists it.
+                "logged": bool(_every_exercise(log)),
+            },
         )
     listed = sorted(_every_exercise(log), key=lambda found: _a_to_z(found[0]))
     if slot:

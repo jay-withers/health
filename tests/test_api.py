@@ -2406,6 +2406,22 @@ def test_a_blank_slot_or_name_gets_no_tile(client, seeded):
     assert "Row" in [n for _h, n in _listed(client.get("/exercises?all=1").text)]
 
 
+def test_exercises_with_only_blank_slots_still_reach_all_exercises(client, seeded):
+    """Regression: with no muscle to tile, the page said "Nothing logged yet"
+    and offered no way to the exercises it did have."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(session("2026-09-15", "2026-09-01", "manual", entry("Row", " ", (8, 40.0))),),
+        )
+    )
+    login(client)
+    page = client.get("/exercises").text
+    assert _tiles(page) == [("/exercises?all=1", "All exercises")]
+    assert "Nothing logged yet" not in page
+    assert [n for _h, n in _listed(client.get("/exercises?all=1").text)] == ["Row"]
+
+
 def test_each_page_leads_back_to_where_it_was_opened_from(client, seeded):
     store.save(_muscle_log())
     login(client)
