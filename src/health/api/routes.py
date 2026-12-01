@@ -19,10 +19,11 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from appkit import csrf
 from appkit import manifest as app_manifest
-from fastapi import APIRouter, Form, Request, Response, status
+from fastapi import APIRouter, Form, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
@@ -70,6 +71,17 @@ templates.env.globals["csrf_token"] = csrf.token
 # unset or blank (a local run), which renders nothing where /healthz would
 # say "unknown".
 templates.env.globals["app_version"] = lambda: os.environ.get("IMAGE_TAG", "").strip()
+
+
+def _label(slot: str) -> str:
+    """A slot as a tile or heading names it: "chest" as "Chest".
+
+    Only the first letter: the rest stays as typed, so "ABs" isn't "Abs".
+    """
+    return slot[:1].upper() + slot[1:]
+
+
+templates.env.filters["muscle"] = _label
 
 public = APIRouter()
 router = APIRouter()
@@ -555,12 +567,16 @@ def _entry(exercise: Exercise, index: int, form: Any) -> Entry | None:
 
 
 # History by slot was removed for history by exercise. Its links, in either
-# form, may be bookmarked, so they land on the exercise list, not a 404:
-# `:path`, so an old path-form link to a slot with a `/` in it does too.
+# form, may be bookmarked, so they land on that slot's exercises (or, without
+# one, the muscle tiles) rather than a 404: `:path`, so an old path-form link
+# to a slot with a `/` in it does too. A slot with nothing logged lands on the
+# muscle page's own 404, which has the way back.
 @router.get("/history", include_in_schema=False)
-@router.get("/history/{_slot:path}", include_in_schema=False)
-def history() -> RedirectResponse:
-    return RedirectResponse("/exercises", status_code=status.HTTP_303_SEE_OTHER)
+@router.get("/history/{path_slot:path}", include_in_schema=False)
+def history(path_slot: str = "", slot: str = "") -> RedirectResponse:
+    chosen = (path_slot or slot).strip()
+    target = f"/exercises?slot={quote(chosen, safe='')}" if chosen else "/exercises"
+    return RedirectResponse(target, status_code=status.HTTP_303_SEE_OTHER)
 
 
 def _best(rows: tuple[tuple[str, SetLog], ...]) -> int:
@@ -644,15 +660,76 @@ def _a_to_z(name: str) -> str:
     return "".join(c for c in letters if not unicodedata.combining(c)).casefold()
 
 
+def _muscles(log: Log) -> tuple[tuple[str, frozenset[str]], ...]:
+    """Every slot with a named exercise logged in it, as (slot, exercise keys).
+
+    The user's "muscle" is the log's slot. In the log's slot order (the order
+    they are performed), then any slot the log doesn't track, A to Z. Slots
+    that differ only in case or surrounding space are one, named as the log
+    tracks it, else as most recently typed. An exercise logged under several
+    slots is under each.
+    """
+    trained: dict[str, set[str]] = {}
+    typed: dict[str, str] = {}
+    for session in sorted(log.sessions, key=lambda s: s.date, reverse=True):
+        for entry in session.entries:
+            # One slot however it was typed: the same rule as a name.
+            slot, name = _exercise_key(entry.slot), _exercise_key(entry.exercise)
+            if slot and name:
+                trained.setdefault(slot, set()).add(name)
+                typed.setdefault(slot, entry.slot.strip())
+    tracked = {_exercise_key(slot): slot.strip() for slot in reversed(log.slots)}
+    order = {key: index for index, key in reversed(list(enumerate(map(_exercise_key, log.slots))))}
+
+    def where(key: str) -> tuple[int, str]:
+        return (order.get(key, len(order)), _a_to_z(typed[key]))
+
+    return tuple(
+        (tracked.get(key, typed[key]), frozenset(trained[key]))
+        for key in sorted(trained, key=where)
+    )
+
+
+def _muscle(log: Log, slot: str) -> tuple[str, frozenset[str]] | None:
+    """`slot`'s (name, exercise keys), however it was typed, or None."""
+    key = _exercise_key(slot)
+    return next((found for found in _muscles(log) if _exercise_key(found[0]) == key), None)
+
+
+# A muscle by query parameter, like an exercise: a slot is free text too.
+# "All exercises" is `?all=1` rather than a reserved slot name, which a
+# hand-typed slot could collide with.
 @router.get("/exercises", response_class=HTMLResponse, include_in_schema=False)
-def exercises(request: Request) -> Any:
+def exercises(request: Request, slot: str = "", every: bool = Query(False, alias="all")) -> Any:
     log, _etag = store.load()
+    if not slot.strip() and not every:
+        return templates.TemplateResponse(
+            request, "exercises.html", {"muscles": tuple(name for name, _ in _muscles(log))}
+        )
     listed = sorted(_every_exercise(log), key=lambda found: _a_to_z(found[0]))
+    if slot.strip():
+        muscle = _muscle(log, slot)
+        if muscle is None:
+            return templates.TemplateResponse(
+                request,
+                "exercise_list.html",
+                {"muscle": slot.strip(), "exercises": (), "query": ""},
+                # An old link, or a typed URL: the page says so, with the way back.
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        muscle_name, keys = muscle
+        listed = [found for found in listed if _exercise_key(found[0]) in keys]
+        query = f"&slot={quote(muscle_name, safe='')}"
+    else:
+        muscle_name, query = None, "&all=1"
     return templates.TemplateResponse(
         request,
-        "exercises.html",
+        "exercise_list.html",
         {
+            "muscle": muscle_name,
             "exercises": tuple((name, rows[0][0], len(rows)) for name, rows in listed),
+            # Carried onto each exercise's link, so its page leads back here.
+            "query": query,
         },
     )
 
@@ -661,8 +738,18 @@ def exercises(request: Request) -> Any:
 # splits it and a browser resolves a name of `..` or `.` away before asking
 # (quoting can't help: %2e is a dot too).
 @router.get("/exercise", response_class=HTMLResponse, include_in_schema=False)
-def exercise_history(request: Request, name: str = "") -> Any:
+def exercise_history(
+    request: Request, name: str = "", slot: str = "", every: bool = Query(False, alias="all")
+) -> Any:
     log, _etag = store.load()
+    # Back to the list it was opened from: a muscle's, all of them, or the tiles.
+    muscle = _muscle(log, slot) if slot.strip() else None
+    if muscle is not None:
+        back = (f"/exercises?slot={quote(muscle[0], safe='')}", _label(muscle[0]))
+    elif every:
+        back = ("/exercises?all=1", "All exercises")
+    else:
+        back = ("/exercises", "Exercise history")
     key = _exercise_key(name)
     # Shown as most recently typed, not as the URL spelled it.
     name, found = next(
@@ -679,6 +766,7 @@ def exercise_history(request: Request, name: str = "") -> Any:
             "rows": loaded,
             "best": _best(loaded) if loaded else None,
             "untracked": untracked,
+            "back": back,
         },
         # An old link, or a typed URL: the page says so, with the way back.
         status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,

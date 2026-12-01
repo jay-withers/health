@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% set heading = muscle | muscle if muscle else "All exercises" %}
+{% block title %}{{ heading }} · Health{% endblock %}
+{% block subtitle %}{{ heading }}{% endblock %}
+{% block back %}<a class="back" href="/exercises"><span class="arrow">&larr;</span> Exercise history</a>{% endblock %}
+{% block body %}
+
+{% if exercises %}
+<p class="last">
+  {% if muscle %}Every exercise logged as {{ heading }}{% else %}Every exercise ever logged, in any slot or block{% endif %},
+  A to Z. Tap one for its history.
+</p>
+<table>
+  <tr><th>Exercise</th><th>Last trained</th><th>Sessions</th></tr>
+  {% for name, last, count in exercises %}
+  <tr>
+    <td><a href="/exercise?name={{ name | urlencode }}{{ query }}">{{ name }}</a></td>
+    <td>{{ last }}</td>
+    <td>{{ count }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% elif muscle %}
+<p class="last">Nothing logged as {{ heading }}.</p>
+{% else %}
+<p class="last">Nothing logged yet. The first session sets the baseline.</p>
+{% endif %}
+{% endblock %}

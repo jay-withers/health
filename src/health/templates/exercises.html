@@ -1,21 +1,28 @@
 {% extends "base.html" %}
-{% block title %}Exercises · Health{% endblock %}
-{% block subtitle %}Exercises{% endblock %}
+{% block title %}Exercise history · Health{% endblock %}
+{% block subtitle %}Exercise history{% endblock %}
 {% block back %}<a class="back" href="/strength"><span class="arrow">&larr;</span> Strength Training</a>{% endblock %}
 {% block body %}
 
-{% if exercises %}
-<p class="last">Every exercise ever logged, in any slot or block, A to Z. Tap one for its history.</p>
-<table>
-  <tr><th>Exercise</th><th>Last trained</th><th>Sessions</th></tr>
-  {% for name, last, count in exercises %}
-  <tr>
-    <td><a href="/exercise?name={{ name | urlencode }}">{{ name }}</a></td>
-    <td>{{ last }}</td>
-    <td>{{ count }}</td>
-  </tr>
+{% if muscles %}
+{# One tile per slot with something logged in it, in the log's slot order,
+   then every exercise. One icon for every muscle: a slot is free text. #}
+<div class="tiles">
+  {% for muscle in muscles %}
+  <a class="tile" href="/exercises?slot={{ muscle | urlencode }}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+      <path d="M2 12h2M4 8v8M6 6v12M18 6v12M20 8v8M22 12h-2M6 12h12"/>
+    </svg>
+    <span>{{ muscle | muscle }}</span>
+  </a>
   {% endfor %}
-</table>
+  <a class="tile" href="/exercises?all=1">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>
+    </svg>
+    <span>All exercises</span>
+  </a>
+</div>
 {% else %}
 <p class="last">Nothing logged yet. The first session sets the baseline.</p>
 {% endif %}

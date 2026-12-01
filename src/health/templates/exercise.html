@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ name }} · Health{% endblock %}
 {% block subtitle %}{{ name }}{% endblock %}
-{% block back %}<a class="back" href="/exercises"><span class="arrow">&larr;</span> Exercises</a>{% endblock %}
+{% block back %}<a class="back" href="{{ back[0] }}"><span class="arrow">&larr;</span> {{ back[1] }}</a>{% endblock %}
 {% block body %}
 
 {% if rows %}
