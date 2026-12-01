@@ -1896,6 +1896,58 @@ def test_same_date_sessions_read_in_the_order_the_slot_history_shows(client, see
     assert by_exercise == ["8 \u00d7 20kg", "12 \u00d7 20kg ▲", "10 \u00d7 20kg"]
 
 
+def test_one_session_counts_once_however_the_name_was_cased(client, seeded):
+    """Found by hand: "ab wheel" and "AB WHEEL" logged on the same day are two
+    entries in one session. The list merges them into one exercise, so its
+    Sessions column must count that day once, not twice."""
+    login(client)
+    for name in ("ab wheel", "AB WHEEL"):
+        client.post(
+            "/session/manual/extra",
+            data={"date": "2026-09-15", "name": name, "slot": "core", "reps_0": "10"},
+        )
+    page = client.get("/exercises").text
+    assert len(_listed(page)) == 1
+    assert re.search(r"</a></td>\s*<td>2026-09-15</td>\s*<td>1</td>", page), page
+
+
+def test_one_session_is_one_row_with_its_best_and_two_on_one_date_are_two(client, seeded):
+    """Spellings merged within a session: its best top set, or one timed row.
+    Sessions are (date, day): an A day and a manual day on one date are two."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session(
+                    "2026-09-15",
+                    "2026-09-01",
+                    "A",
+                    entry("Dips", "chest", (10, 20.0)),
+                    entry("dips", "chest", (8, 22.5)),
+                ),
+                session("2026-09-15", "2026-09-01", "manual", entry("DIPS", "chest", (6, 20.0))),
+                session(
+                    "2026-09-17",
+                    "2026-09-01",
+                    "A",
+                    Entry(slot="core", exercise="Plank", note="done"),
+                    Entry(slot="core", exercise="plank", note="done", seconds=60),
+                ),
+            ),
+        )
+    )
+    login(client)
+    listed = client.get("/exercises").text
+    assert re.search(r">DIPS</a></td>\s*<td>2026-09-15</td>\s*<td>2</td>", listed)
+    assert re.search(r">plank</a></td>\s*<td>2026-09-17</td>\s*<td>1</td>", listed)
+
+    dips = client.get("/exercise?name=dips").text
+    assert _top_set_cells(dips) == ["6 \u00d7 20kg", "8 \u00d7 22.5kg ▲"]
+    plank = client.get("/exercise?name=plank").text
+    assert _every_dated_row(plank) == ["2026-09-17"]
+    assert "<td>1:00</td>" in plank
+
+
 # --- which day is next -------------------------------------------------------
 
 

@@ -608,9 +608,31 @@ def _every_exercise(log: Log) -> tuple[tuple[str, tuple[tuple[str, Entry], ...]]
     rows = [
         (entry.exercise, (session.date, entry))
         for session in sorted(log.sessions, key=lambda s: s.date)
-        for entry in session.entries
+        for entry in _merged_spellings(session.entries)
     ]
     return tuple((name, found) for name, found in _by_exercise(reversed(rows)) if name)
+
+
+def _merged_spellings(entries: Iterable[Entry]) -> tuple[Entry, ...]:
+    """One entry per exercise in one session, however it was typed.
+
+    A session keeps "ab wheel" and "AB WHEEL" apart (`Session.with_entry`
+    matches names exactly), but they are one exercise trained once: one
+    row, with every set (so its top set is the best of them) and the time if
+    either had one. For display only; the log keeps both as stored.
+    """
+    merged: dict[str, Entry] = {}
+    for entry in entries:
+        key = _exercise_key(entry.exercise)
+        before = merged.get(key)
+        merged[key] = (
+            entry
+            if before is None
+            else replace(
+                entry, sets=(*before.sets, *entry.sets), seconds=entry.seconds or before.seconds
+            )
+        )
+    return tuple(merged.values())
 
 
 def _a_to_z(name: str) -> str:
