@@ -9,17 +9,11 @@
 </form>
 <p class="last" style="margin-top:8px">{% if synced_at %}Last synced {{ synced_at }}{% else %}Never synced yet{% endif %}{% if age is not none %} · age {{ age }}, from your Garmin profile{% endif %}</p>
 
-<div class="chips" data-replace style="margin-top:20px">
-  <a class="chip {% if view == 'activities' %}on{% endif %}" href="/garmin?view=activities">Activities</a>
-  <a class="chip {% if view == 'days' %}on{% endif %}" href="/garmin?view=days">Days</a>
-</div>
-
-{% if view == 'activities' %}
 {% if activity_types %}
-<div class="chips">
-  <a class="chip {% if not selected_type %}on{% endif %}" href="/garmin?view=activities">All</a>
+<div class="chips" data-replace style="margin-top:20px">
+  <a class="chip {% if not selected_type %}on{% endif %}" href="/garmin">All</a>
   {% for t in activity_types %}
-  <a class="chip {% if t == selected_type %}on{% endif %}" href="/garmin?view=activities&activity_type={{ t }}">{{ t }}</a>
+  <a class="chip {% if t == selected_type %}on{% endif %}" href="/garmin?activity_type={{ t }}">{{ t }}</a>
   {% endfor %}
 </div>
 {% endif %}
@@ -38,15 +32,5 @@
 {% endfor %}
 {% else %}
 <p class="last">{% if selected_type %}No {{ selected_type }} activities synced yet.{% else %}No activities synced yet.{% endif %}</p>
-{% endif %}
-
-{% else %}
-{% if days %}
-{% for d in days %}
-{% include "_garmin_day.html" %}
-{% endfor %}
-{% else %}
-<p class="last">No daily summaries synced yet.</p>
-{% endif %}
 {% endif %}
 {% endblock %}

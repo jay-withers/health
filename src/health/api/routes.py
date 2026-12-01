@@ -1866,8 +1866,7 @@ def fitness_index(request: Request) -> Any:
 
 @router.get("/fitness/days", response_class=HTMLResponse, include_in_schema=False)
 def fitness_days(request: Request) -> Any:
-    """Garmin's day-by-day summaries, read-only; /garmin?view=days is the same
-    list beside the sync button."""
+    """Garmin's day-by-day summaries, read-only; /garmin?view=days redirects here."""
     log, _etag = store.load()
     return templates.TemplateResponse(
         request,
@@ -3026,17 +3025,19 @@ def _pace_label(seconds_per_km: int) -> str:
 
 
 @router.get("/garmin", response_class=HTMLResponse, include_in_schema=False)
-def garmin_list(request: Request, view: str = "activities", activity_type: str = "") -> Any:
-    """Activities and days are two different shapes of data — steps/sleep vs.
-    duration/heart rate — so only one is ever on screen, picked by `view`
-    (`?view=days` for the other; anything else falls back to activities
-    rather than 404ing on a typo'd link).
+def garmin_list(request: Request, view: str = "", activity_type: str = "") -> Any:
+    """The sync button and the raw activity list.
+
+    The day-by-day view moved to Fitness & recovery (/fitness/days); an old
+    `?view=days` link lands there. Any other `view` is ignored.
 
     `activity_type` narrows the activities list to one Garmin activity type
     (`running`, `cycling`, ...); the options offered come from the *full*
     list, not the filtered one, so picking "running" does not make every
     other type disappear from the chip row too.
     """
+    if view == "days":
+        return RedirectResponse("/fitness/days", status_code=status.HTTP_303_SEE_OTHER)
     log, _etag = store.load()
     activities = sorted(log.garmin_activities, key=lambda a: a.date, reverse=True)
     activity_types = sorted({a.activity_type for a in activities if a.activity_type})
@@ -3046,11 +3047,9 @@ def garmin_list(request: Request, view: str = "activities", activity_type: str =
         request,
         "garmin.html",
         {
-            "view": view if view == "days" else "activities",
             "activities": activities,
             "activity_types": activity_types,
             "selected_type": activity_type,
-            "days": sorted(log.garmin_days, key=lambda d: d.date, reverse=True),
             "synced_at": _format_synced_at(log.garmin_synced_at),
             "age": log.age_on(_today()),
         },

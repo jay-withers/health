@@ -4483,9 +4483,20 @@ def test_garmin_page_lists_synced_activities_and_days(client, seeded):
     assert "9000 steps" not in activities_page  # days is a separate view
     assert "Last synced 15 Sep 2026, 07:30 UTC" in activities_page
 
-    days_page = client.get("/garmin?view=days").text
+    # Days moved to Fitness & recovery; Garmin keeps sync and the activity list.
+    assert 'href="/garmin?view=days"' not in activities_page
+    days_page = client.get("/fitness/days").text
     assert "9000 steps" in days_page
     assert "cycling" not in days_page
+
+
+def test_garmin_days_view_redirects_to_fitness_days(client, seeded):
+    login(client)
+    response = client.get("/garmin?view=days", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/fitness/days"
+    # Any other view is the activity list, as before.
+    assert client.get("/garmin?view=nonsense").status_code == 200
 
 
 def test_garmin_page_filters_activities_by_type(client, seeded):
@@ -4730,7 +4741,7 @@ def test_fitness_insights_page_charts_max_hr_and_shows_it_beside_resting(client,
     assert "Max HR" in page
     assert "168 bpm · past 7 days" in page
     assert "bpm · max 168" in page
-    days = client.get("/garmin?view=days").text
+    days = client.get("/fitness/days").text
     assert "max HR 168" in days
 
 
@@ -6324,9 +6335,13 @@ def test_tester_garmin_keeps_sync_and_the_raw_activity_list(client, seeded):
 
 
 def test_tester_the_garmin_days_view_still_lands_on_a_day_by_day_page(client, seeded):
-    """An old bookmark of Garmin's day view must still show the days."""
+    """An old bookmark of Garmin's day view must still show the days: it
+    redirects to Fitness & recovery's Days page."""
     _garmin_seeded()
     login(client)
+    response = client.get("/garmin?view=days", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/fitness/days"
     landed = client.get("/garmin?view=days", follow_redirects=True)
     assert landed.status_code == 200
     assert "steps" in landed.text.lower()
