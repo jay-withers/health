@@ -31,6 +31,6 @@ jobs:
       contents: read
       actions: read
       security-events: write
-    uses: jay-withers/workflows/.github/workflows/codeql.yml@f748462468ce1fc5b385413fba07e41afc28c1db # v1.32.2
+    uses: jay-withers/workflows/.github/workflows/codeql.yml@a454075618f4acd82a353df25c3322bc335cc337 # v1.41.2
     with:
       languages: '["python", "actions"]'
