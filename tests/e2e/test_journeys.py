@@ -153,6 +153,15 @@ def test_every_set_box_says_reps_or_kg_at_phone_width(signed_in: Page) -> None:
         assert (
             outer["x"] < inner["x"] and inner["x"] + inner["width"] <= outer["x"] + outer["width"]
         )
+        # The box's text area stops short of the unit, or typed digits run
+        # under it: a later `input[type=number]` padding once won over the
+        # field's, and the bounding boxes above could not see that.
+        content_right = box.evaluate(
+            "el => el.getBoundingClientRect().right"
+            " - parseFloat(getComputedStyle(el).paddingRight)"
+            " - parseFloat(getComputedStyle(el).borderRightWidth)"
+        )
+        assert content_right <= inner["x"], (unit, content_right, inner["x"])
     # Side by side, nothing pushed off a phone's screen.
     assert page.evaluate("document.documentElement.scrollWidth") <= 360
 
