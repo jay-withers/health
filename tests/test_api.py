@@ -1395,6 +1395,28 @@ def test_every_exercise_is_listed_once_a_to_z(client, seeded):
     assert re.match(r">Dips</a></td>\s*<td>2026-10-30</td>\s*<td>2</td>", dips)
 
 
+def test_the_exercise_list_sorts_accented_names_by_their_letters(client, seeded):
+    """Regression: casefold alone put "Élévation" after "Zercher Squat"."""
+    names = ("Zercher Squat", "Élévation latérale", "Dips", "émeu walk", "Écarté")
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=tuple(
+                session(f"2026-09-{10 + n:02d}", "2026-09-01", "A", entry(name, "chest", (8, 1.0)))
+                for n, name in enumerate(names)
+            ),
+        )
+    )
+    login(client)
+    assert [name for _href, name in _listed(client.get("/exercises").text)] == [
+        "Dips",
+        "Écarté",
+        "Élévation latérale",
+        "émeu walk",
+        "Zercher Squat",
+    ]
+
+
 def test_the_exercise_list_without_any_sessions_says_so(client, seeded):
     login(client)
     page = client.get("/exercises").text

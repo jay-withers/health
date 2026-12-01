@@ -13,6 +13,7 @@ import os
 import pathlib
 import re
 import statistics
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import replace
@@ -614,10 +615,19 @@ def _every_exercise(log: Log) -> tuple[tuple[str, tuple[tuple[str, Entry], ...]]
     )
 
 
+def _a_to_z(name: str) -> str:
+    """Where `name` sorts A to Z: by its letters, accents and case aside.
+
+    The sort only: "Écarté" and "Ecarte" stay two exercises, as typed.
+    """
+    letters = unicodedata.normalize("NFKD", name)
+    return "".join(c for c in letters if not unicodedata.combining(c)).casefold()
+
+
 @router.get("/exercises", response_class=HTMLResponse, include_in_schema=False)
 def exercises(request: Request) -> Any:
     log, _etag = store.load()
-    listed = sorted(_every_exercise(log), key=lambda found: _exercise_key(found[0]))
+    listed = sorted(_every_exercise(log), key=lambda found: _a_to_z(found[0]))
     return templates.TemplateResponse(
         request,
         "exercises.html",
