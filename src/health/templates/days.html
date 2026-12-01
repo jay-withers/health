@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Days · Health{% endblock %}
+{% block subtitle %}Days{% endblock %}
+{% block back %}<a class="back" href="/fitness"><span class="arrow">&larr;</span> Fitness &amp; recovery</a>{% endblock %}
+{% block body %}
+
+{% if days %}
+{% for d in days %}
+<div class="card">
+  <div class="slot">{{ d.date }}</div>
+  <p class="last">
+    {{ d.steps }} steps
+    {% if d.resting_hr %}· resting HR {{ d.resting_hr }}{% endif %}
+    {% if d.max_hr %}· max HR {{ d.max_hr }}{% endif %}
+    {% if d.sleep_seconds %}· sleep {{ d.sleep_seconds // 3600 }}h{{ (d.sleep_seconds % 3600) // 60 }}m{% endif %}
+    {% if d.body_battery_high %}· Body Battery {{ d.body_battery_high }}-{{ d.body_battery_low }}{% endif %}
+    {% if d.training_readiness %}· readiness {{ d.training_readiness }}{% endif %}
+    {% if d.intensity_minutes %}· {{ d.intensity_minutes }} intensity min{% endif %}
+    {% if d.weight_grams %}· {{ "%.1f" | format(d.weight_grams / 1000) }} kg{% endif %}
+  </p>
+</div>
+{% endfor %}
+<p class="last">{% if synced_at %}Garmin last synced {{ synced_at }}{% else %}Never synced yet{% endif %} — <a href="/garmin">sync</a></p>
+{% else %}
+<p class="last">No daily summaries synced yet — sync from <a href="/garmin">Garmin</a> first.</p>
+{% endif %}
+{% endblock %}

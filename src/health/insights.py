@@ -2,8 +2,8 @@
 
 Generated on a weekly schedule by a Container App Job (see
 terraform/main.container-apps-job.tf), and also on request — from the CLI by
-hand, or from a button on the web app's `/insights` page. There is no
-cooldown between runs; whatever calls this gets a fresh insight.
+hand, or from a button on the web app's weekly summary page (`/insights/ai`).
+There is no cooldown between runs; whatever calls this gets a fresh insight.
 
 DeepSeek's API is OpenAI-compatible, so a plain `urllib.request` call is
 enough — the same reasoning that keeps the Dockerfile's own healthcheck off a

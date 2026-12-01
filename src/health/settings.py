@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     # The weekly insight email (`health insight --email`, see mailer.py). FROM
     # must be on a domain verified in Resend; the recipient is the secret
     # INSIGHT-EMAIL-TO. PUBLIC_URL, when set, adds a link back to the
-    # insights page.
+    # weekly summary page (/insights/ai).
     insight_email_from: str = ""
     public_url: str = ""
 

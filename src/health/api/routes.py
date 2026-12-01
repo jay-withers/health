@@ -31,6 +31,7 @@ from .. import store
 from ..model import (
     DIET_KINDS,
     GARMIN_ZONE_COUNT,
+    RUNNING_ACTIVITY_TYPES,
     Achievement,
     Block,
     Condition,
@@ -38,6 +39,7 @@ from ..model import (
     DietItem,
     Entry,
     Exercise,
+    GarminActivity,
     Goal,
     Log,
     Medication,
@@ -1800,13 +1802,91 @@ def delete_medication(medication_id: str) -> Any:
     return RedirectResponse("/medications", status_code=status.HTTP_303_SEE_OTHER)
 
 
-# --- Insights: an index over an AI summary and a heart-rate-zone breakdown ---
+# --- Running and Fitness & recovery: pages of tiles over their insights -----
+#
+# Insights live with what they read, under these two, Strength Training and
+# (the AI's weekly summary, /insights/ai) Home itself. Their /insights/...
+# URLs stay put; only the index that used to list them went.
 
 
-@router.get("/insights", response_class=HTMLResponse, include_in_schema=False)
-def insights_index(request: Request) -> Any:
-    """Just the two tiles below — neither subsection needs the log to link to itself."""
-    return templates.TemplateResponse(request, "insights.html", {})
+@router.get("/insights", include_in_schema=False)
+def insights_index() -> Any:
+    """Gone: its tiles moved to Home, Running and Fitness & recovery. An old
+    bookmark lands on Home rather than a 404."""
+    return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.get("/running", response_class=HTMLResponse, include_in_schema=False)
+def running_index(request: Request) -> Any:
+    return templates.TemplateResponse(request, "running.html", {})
+
+
+@router.get("/running/runs", response_class=HTMLResponse, include_in_schema=False)
+def runs_list(request: Request) -> Any:
+    """Every synced run, newest first: the same `RUNNING_ACTIVITY_TYPES` the
+    running insights count, so a treadmill run is here too."""
+    log, _etag = store.load()
+    runs = sorted(
+        (a for a in log.garmin_activities if a.activity_type in RUNNING_ACTIVITY_TYPES),
+        key=lambda a: a.date,
+        reverse=True,
+    )
+    return templates.TemplateResponse(
+        request,
+        "runs.html",
+        {
+            "runs": [_run_card(a) for a in runs],
+            "synced_at": _format_synced_at(log.garmin_synced_at),
+        },
+    )
+
+
+# Under this a run's distance is a GPS dropout, not a distance: it would
+# show as "0.0 km" at a pace of hundreds of minutes a km.
+RUN_MIN_DISTANCE_METERS = 100
+
+
+def _run_card(run: GarminActivity) -> dict[str, Any]:
+    """What a run's card shows. Distance and pace only when Garmin recorded a
+    real distance; `kind` names the type only when it isn't a plain run."""
+    measured = run.distance_meters >= RUN_MIN_DISTANCE_METERS
+    km = run.distance_meters / 1000
+    return {
+        "date": run.date,
+        "kind": "" if run.activity_type == "running" else run.activity_type.replace("_", " "),
+        "km": f"{km:.1f}" if measured else "",
+        # To the nearest minute, half up (not round()'s half-to-even), and a
+        # short run is still 1 min rather than 0.
+        "minutes": max(1, (run.duration_seconds + 30) // 60) if run.duration_seconds else 0,
+        "pace": _pace_label(round(run.duration_seconds / km)) if measured else "",
+        "avg_hr": run.avg_hr,
+    }
+
+
+@router.get("/fitness", response_class=HTMLResponse, include_in_schema=False)
+def fitness_index(request: Request) -> Any:
+    """Tiles, under last night's recovery card (hidden without a reading)."""
+    log, _etag = store.load()
+    return templates.TemplateResponse(
+        request, "fitness.html", {"recovery": _recovery(log, _today())}
+    )
+
+
+@router.get("/fitness/days", response_class=HTMLResponse, include_in_schema=False)
+def fitness_days(request: Request) -> Any:
+    """Garmin's day-by-day summaries, read-only; /garmin?view=days redirects here."""
+    log, _etag = store.load()
+    return templates.TemplateResponse(
+        request,
+        "days.html",
+        {
+            "days": sorted(log.garmin_days, key=lambda d: d.date, reverse=True),
+            "synced_at": _format_synced_at(log.garmin_synced_at),
+        },
+    )
+
+
+# --- Weekly summary (the AI insight) ---------------------------------------
 
 
 @router.get("/insights/ai", response_class=HTMLResponse, include_in_schema=False)
@@ -2328,7 +2408,6 @@ def fitness_insights(request: Request, span: str = "week") -> Any:
         "insights_fitness.html",
         {
             "glance": _at_a_glance(log, today),
-            "recovery": _recovery(log, today),
             "trends": _trends(log, today),
             "span": span,
             "steps_chart": _fitness_chart(
@@ -2954,17 +3033,19 @@ def _pace_label(seconds_per_km: int) -> str:
 
 
 @router.get("/garmin", response_class=HTMLResponse, include_in_schema=False)
-def garmin_list(request: Request, view: str = "activities", activity_type: str = "") -> Any:
-    """Activities and days are two different shapes of data — steps/sleep vs.
-    duration/heart rate — so only one is ever on screen, picked by `view`
-    (`?view=days` for the other; anything else falls back to activities
-    rather than 404ing on a typo'd link).
+def garmin_list(request: Request, view: str = "", activity_type: str = "") -> Any:
+    """The sync button and the raw activity list.
+
+    The day-by-day view moved to Fitness & recovery (/fitness/days); an old
+    `?view=days` link lands there. Any other `view` is ignored.
 
     `activity_type` narrows the activities list to one Garmin activity type
     (`running`, `cycling`, ...); the options offered come from the *full*
     list, not the filtered one, so picking "running" does not make every
     other type disappear from the chip row too.
     """
+    if view == "days":
+        return RedirectResponse("/fitness/days", status_code=status.HTTP_303_SEE_OTHER)
     log, _etag = store.load()
     activities = sorted(log.garmin_activities, key=lambda a: a.date, reverse=True)
     activity_types = sorted({a.activity_type for a in activities if a.activity_type})
@@ -2974,11 +3055,9 @@ def garmin_list(request: Request, view: str = "activities", activity_type: str =
         request,
         "garmin.html",
         {
-            "view": view if view == "days" else "activities",
             "activities": activities,
             "activity_types": activity_types,
             "selected_type": activity_type,
-            "days": sorted(log.garmin_days, key=lambda d: d.date, reverse=True),
             "synced_at": _format_synced_at(log.garmin_synced_at),
             "age": log.age_on(_today()),
         },

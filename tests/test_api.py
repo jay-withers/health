@@ -25,6 +25,7 @@ from health.api.routes import (
     _hours_label,
     _hours_tick,
     _recovery,
+    _run_card,
     _steps_label,
     _steps_tick,
     _ticks,
@@ -260,20 +261,22 @@ def test_the_manifest_starts_at_the_home_page(client):
 
 
 def test_home_links_to_every_section(client, seeded):
+    """Insights split into the sections they read: no Insights tile, and
+    Running, Fitness & recovery and the weekly summary each get their own."""
     login(client)
-    page = client.get("/").text
-    for href in (
-        "/strength",
-        "/achievements",
-        "/goals",
-        "/conditions",
-        "/diet",
-        "/medications",
-        "/insights",
-        "/garmin",
-        "/chat",
-    ):
-        assert f'href="{href}"' in page
+    assert _tiles(client.get("/").text) == [
+        ("/strength", "Strength Training"),
+        ("/running", "Running"),
+        ("/fitness", "Fitness &amp; recovery"),
+        ("/insights/ai", "Weekly summary"),
+        ("/achievements", "Achievements"),
+        ("/goals", "Goals"),
+        ("/conditions", "Injuries &amp; Conditions"),
+        ("/diet", "Diet"),
+        ("/medications", "Medication"),
+        ("/garmin", "Garmin"),
+        ("/chat", "Chat"),
+    ]
 
 
 def test_logging_a_session_records_only_what_was_filled_in(client, seeded):
@@ -1215,7 +1218,7 @@ def test_strength_no_longer_shows_slots_sessions_or_recovery(client, seeded):
     assert "2026-09-15" not in page
     assert "<table" not in page
     assert "recovery-verdict" not in page
-    assert "recovery-verdict" in client.get("/insights/fitness").text
+    assert "recovery-verdict" in client.get("/fitness").text
 
 
 # A recent session's date cell: a link to that session.
@@ -3675,19 +3678,177 @@ def test_the_new_medication_form_renders(client, seeded):
 # --- Insights: an index, an AI summary, and a heart-rate-zone breakdown -----
 
 
-def test_insights_index_links_to_both_subsections(client, seeded):
+def test_the_insights_index_is_gone_and_redirects_home(client, seeded):
+    """Its tiles moved under Running, Fitness & recovery and Home; an old
+    bookmark lands on Home rather than a 404."""
     login(client)
-    page = client.get("/insights").text
-    assert 'href="/insights/ai"' in page
-    assert 'href="/insights/hr-zones"' in page
-    assert 'href="/insights/running"' in page
+    response = client.get("/insights", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+
+
+def _back(page: str) -> tuple[str, str]:
+    """A page's back link as (href, label)."""
+    found = re.search(
+        r'<a class="back" href="([^"]*)"><span class="arrow">&larr;</span> ([^<]*)</a>', page
+    )
+    assert found is not None
+    return found.group(1), found.group(2)
+
+
+def test_running_opens_its_insights_hr_zones_and_runs_as_tiles(client, seeded):
+    login(client)
+    page = client.get("/running").text
+    assert _tiles(page) == [
+        ("/insights/running", "Running insights"),
+        ("/insights/hr-zones", "HR zones"),
+        ("/running/runs", "Runs"),
+    ]
+    assert _back(page) == ("/", "Home")
+    assert "<title>Running · Health</title>" in page
+
+
+def test_fitness_opens_its_insights_and_days_as_tiles(client, seeded):
+    login(client)
+    page = client.get("/fitness").text
+    assert _tiles(page) == [
+        ("/insights/fitness", "Fitness insights"),
+        ("/fitness/days", "Days"),
+    ]
+    assert _back(page) == ("/", "Home")
+    assert "<title>Fitness &amp; recovery · Health</title>" in page
+
+
+@pytest.mark.parametrize(
+    ("path", "back"),
+    [
+        ("/insights/running", ("/running", "Running")),
+        ("/insights/hr-zones", ("/running", "Running")),
+        ("/running/runs", ("/running", "Running")),
+        ("/insights/fitness", ("/fitness", "Fitness &amp; recovery")),
+        ("/fitness/days", ("/fitness", "Fitness &amp; recovery")),
+        ("/insights/ai", ("/", "Home")),
+    ],
+)
+def test_each_moved_page_goes_back_to_its_new_parent(client, seeded, path, back):
+    login(client)
+    response = client.get(path)
+    assert response.status_code == 200
+    assert _back(response.text) == back
+
+
+def test_the_ai_insights_page_is_the_weekly_summary(client, seeded):
+    login(client)
+    page = client.get("/insights/ai").text
+    assert "<title>Weekly summary · Health</title>" in page
+    assert '<span class="sub">Weekly summary</span>' in page
+    assert "AI Insights" not in page
+    # Still generates on demand.
+    assert '<form method="post" action="/insights/ai"' in page
+
+
+def test_runs_lists_only_running_activities_newest_first(client, seeded):
+    store.update(
+        lambda current: current.with_garmin_sync(
+            activities=[
+                garmin_activity(
+                    id="r1", date="2026-09-10", distance_meters=5000, duration_seconds=1500
+                ),
+                garmin_activity(id="c1", date="2026-09-12", activity_type="cycling"),
+                garmin_activity(
+                    id="r2",
+                    date="2026-09-14",
+                    activity_type="treadmill_running",
+                    distance_meters=0,
+                    avg_hr=0,
+                ),
+            ],
+            days=[],
+            keep_since="2020-01-01",
+            synced_at="2026-09-15T07:30:00+00:00",
+        )
+    )
+    login(client)
+    page = client.get("/running/runs").text
+    assert "cycling" not in page
+    assert page.index("2026-09-14") < page.index("2026-09-10")
+    assert "5.0 km" in page
+    assert "25 min" in page
+    assert "5:00 /km" in page
+    assert "avg 140 bpm" in page
+    # A run without a distance has no pace to show, and no heart rate without one.
+    treadmill = page[page.index("2026-09-14") : page.index("2026-09-10")]
+    assert "/km" not in treadmill
+    assert "bpm" not in treadmill
+    assert "treadmill running" in treadmill
+    assert "Garmin last synced 15 Sep 2026, 07:30 UTC" in page
+
+
+@pytest.mark.parametrize("meters", [1, 50, 99])
+def test_a_run_with_a_gps_dropout_distance_shows_no_distance_or_pace(meters):
+    """Regression: 1-99 m showed "0.0 km" and a pace like "500:00 /km"."""
+    card = _run_card(garmin_activity(distance_meters=meters, duration_seconds=1800))
+    assert card["km"] == ""
+    assert card["pace"] == ""
+
+
+def test_a_run_of_100_m_or_more_shows_distance_and_pace():
+    card = _run_card(garmin_activity(distance_meters=100, duration_seconds=30))
+    assert card["km"] == "0.1"
+    assert card["pace"] == "5:00 /km"
+
+
+@pytest.mark.parametrize(
+    ("seconds", "minutes"), [(0, 0), (1, 1), (45, 1), (89, 1), (90, 2), (1500, 25), (3599, 60)]
+)
+def test_a_runs_minutes_round_to_the_nearest_and_never_to_zero(seconds, minutes):
+    """Regression: `// 60` floored, so 45 s read "0 min" and 3599 s "59 min"."""
+    assert _run_card(garmin_activity(duration_seconds=seconds))["minutes"] == minutes
+
+
+def test_runs_without_any_says_to_sync(client, seeded):
+    store.update(
+        lambda current: current.with_garmin_sync(
+            activities=[garmin_activity(id="c1", activity_type="cycling")],
+            days=[],
+            keep_since="2020-01-01",
+        )
+    )
+    login(client)
+    page = client.get("/running/runs").text
+    assert "No runs synced yet" in page
+    assert 'href="/garmin"' in page
+
+
+def test_days_lists_garmin_days_newest_first(client, seeded):
+    store.update(
+        lambda current: current.with_garmin_sync(
+            activities=[garmin_activity(id="c1", activity_type="cycling")],
+            days=[
+                garmin_day(date="2026-09-14", steps=9000),
+                garmin_day(date="2026-09-15", steps=7000),
+            ],
+            keep_since="2020-01-01",
+        )
+    )
+    login(client)
+    page = client.get("/fitness/days").text
+    assert page.index("7000 steps") < page.index("9000 steps")
+    assert "cycling" not in page
+    assert "Never synced yet" in page
+
+
+def test_days_without_any_says_to_sync(client, seeded):
+    login(client)
+    page = client.get("/fitness/days").text
+    assert "No daily summaries synced yet" in page
+    assert 'href="/garmin"' in page
 
 
 def test_strength_insights_live_under_strength_not_insights(client, seeded):
     """ "strength insights would be better suited/linked from within strength
     training": one home, its old URLs unchanged."""
     login(client)
-    assert "/insights/strength" not in client.get("/insights").text
     assert ("/insights/strength", "Strength insights") in _tiles(client.get("/strength").text)
     index = client.get("/insights/strength")
     assert index.status_code == 200
@@ -4345,9 +4506,20 @@ def test_garmin_page_lists_synced_activities_and_days(client, seeded):
     assert "9000 steps" not in activities_page  # days is a separate view
     assert "Last synced 15 Sep 2026, 07:30 UTC" in activities_page
 
-    days_page = client.get("/garmin?view=days").text
+    # Days moved to Fitness & recovery; Garmin keeps sync and the activity list.
+    assert 'href="/garmin?view=days"' not in activities_page
+    days_page = client.get("/fitness/days").text
     assert "9000 steps" in days_page
     assert "cycling" not in days_page
+
+
+def test_garmin_days_view_redirects_to_fitness_days(client, seeded):
+    login(client)
+    response = client.get("/garmin?view=days", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/fitness/days"
+    # Any other view is the activity list, as before.
+    assert client.get("/garmin?view=nonsense").status_code == 200
 
 
 def test_garmin_page_filters_activities_by_type(client, seeded):
@@ -4373,6 +4545,23 @@ def test_garmin_page_filters_activities_by_type(client, seeded):
 
     empty_page = client.get("/garmin?activity_type=swimming").text
     assert "No swimming activities synced yet." in empty_page
+
+
+def test_garmin_type_chips_encode_the_type_in_their_link(client, seeded):
+    """A type that isn't URL-safe still filters to itself, not a mangled query."""
+    store.update(
+        lambda current: current.with_garmin_sync(
+            activities=[garmin_activity(id="a1", activity_type="open water&swim")],
+            days=[],
+            keep_since="2020-01-01",
+        )
+    )
+    login(client)
+    page = client.get("/garmin").text
+    assert 'href="/garmin?activity_type=open%20water%26swim"' in page
+    filtered = client.get("/garmin?activity_type=open%20water%26swim").text
+    assert "No open water&amp;swim activities" not in filtered
+    assert '<div class="name">open water&amp;swim</div>' in filtered
 
 
 def test_garmin_page_when_empty(client, seeded):
@@ -4541,7 +4730,7 @@ def test_recovery_band_is_at_least_one_either_side():
     ]
 
 
-def test_recovery_card_shows_on_the_fitness_page(client, seeded):
+def test_recovery_card_tops_fitness_and_recovery(client, seeded):
     today = date.today()
     store.update(
         lambda current: current.with_garmin_sync(
@@ -4554,15 +4743,21 @@ def test_recovery_card_shows_on_the_fitness_page(client, seeded):
         )
     )
     login(client)
-    fitness = client.get("/insights/fitness").text
+    fitness = client.get("/fitness").text
     assert 'class="recovery-verdict take-it-easy">Take it easy<' in fitness
-    assert fitness.index("Recovery") < fitness.index("At a glance")
+    assert fitness.index("recovery-verdict") < fitness.index('class="tiles"')
     assert "normal 57-63" in fitness
+    # One place for it: the fitness insights page below no longer repeats it.
+    insights = client.get("/insights/fitness").text
+    assert "recovery-verdict" not in insights
+    assert "At a glance" in insights
 
 
 def test_recovery_card_is_hidden_without_last_night(client, seeded):
     login(client)
-    assert "recovery-verdict" not in client.get("/insights/fitness").text
+    page = client.get("/fitness").text
+    assert "recovery-verdict" not in page
+    assert _tiles(page)  # the tiles still show
 
 
 def test_fitness_insights_page_charts_max_hr_and_shows_it_beside_resting(client, seeded):
@@ -4586,7 +4781,7 @@ def test_fitness_insights_page_charts_max_hr_and_shows_it_beside_resting(client,
     assert "Max HR" in page
     assert "168 bpm · past 7 days" in page
     assert "bpm · max 168" in page
-    days = client.get("/garmin?view=days").text
+    days = client.get("/fitness/days").text
     assert "max HR 168" in days
 
 
@@ -5715,11 +5910,9 @@ def test_an_unknown_block_is_a_404(client, query):
     assert "<script>" not in response.text
 
 
-def test_strength_insights_left_the_insights_page_and_go_back_to_strength(client):
+def test_strength_insights_go_back_to_strength(client):
     store.save(_two_blocks())
     login(client)
-    insights = client.get("/insights").text
-    assert "/insights/strength" not in _hrefs(insights)
     page = client.get("/insights/strength").text
     back = re.search(r'<a class="back" href="([^"]*)"', page)
     assert back is not None and back.group(1) == "/strength"
@@ -6008,3 +6201,287 @@ def test_a_block_name_with_markup_is_escaped(client):
     login(client)
     assert "<i>x</i>" not in client.get("/blocks").text
     assert "<i>x</i>" not in client.get("/blocks/view?id=2026-06-01").text
+
+
+# --- tester: home insight tiles (Running, Fitness & recovery, Weekly summary)
+
+
+def _garmin_seeded() -> None:
+    """A log with a run, a treadmill run, a ride, a day and fitness: every
+    section the new pages read has something in it."""
+    today = date.today()
+    store.update(
+        lambda current: current.with_garmin_sync(
+            activities=[
+                garmin_activity(id="r1", date="2026-09-15", activity_type="running"),
+                garmin_activity(id="t1", date="2026-09-16", activity_type="treadmill_running"),
+                garmin_activity(id="c1", date="2026-09-17", activity_type="cycling"),
+            ],
+            days=[
+                *_baseline_days(today),
+                garmin_day(date=today.isoformat(), hrv_ms=45, resting_hr=58, sleep_score=80),
+            ],
+            keep_since="2020-01-01",
+            synced_at="2026-09-20T07:30:00+00:00",
+        )
+    )
+
+
+def _links(page: str) -> list[str]:
+    return re.findall(r'<a [^>]*href="(/[^"]*)"', page)
+
+
+def test_tester_home_leads_with_strength_running_fitness_then_weekly_summary(client, seeded):
+    login(client)
+    page = client.get("/").text
+    assert [label for _, label in _tiles(page)][:4] == [
+        "Strength Training",
+        "Running",
+        "Fitness &amp; recovery",
+        "Weekly summary",
+    ]
+    hrefs = [href for href, _ in _tiles(page)]
+    assert "/insights" not in hrefs
+    assert ">Insights<" not in page
+    # The rest are still there, Garmin included.
+    for kept in ("/achievements", "/goals", "/conditions", "/diet", "/medications"):
+        assert kept in hrefs
+    assert "/garmin" in hrefs
+    assert "/chat" in hrefs
+    assert len(hrefs) == len(set(hrefs))
+
+
+def test_tester_weekly_summary_is_one_tap_from_home_and_renders(client, seeded):
+    login(client)
+    href = dict((label, h) for h, label in _tiles(client.get("/").text))["Weekly summary"]
+    response = client.get(href)
+    assert response.status_code == 200
+    assert 'action="/insights/ai"' in response.text  # the generate-now button
+
+
+def test_tester_weekly_summary_generate_now_still_works(client, seeded, monkeypatch):
+    monkeypatch.setattr(
+        "health.insights.generate_insight", lambda log: insight(summary="Tester summary.")
+    )
+    login(client)
+    response = client.post("/insights/ai")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/insights/ai"
+    assert "Tester summary." in client.get("/insights/ai").text
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/running",
+        "/fitness",
+        "/running/runs",
+        "/fitness/days",
+        "/insights/ai",
+        "/insights/running",
+        "/insights/hr-zones",
+        "/insights/fitness",
+        "/insights",
+    ],
+)
+def test_tester_new_and_moved_pages_are_behind_the_gate(client, seeded, path):
+    response = client.get(path)
+    assert response.status_code == 303
+    assert urlparse(response.headers["location"]).path == "/login"
+
+
+def test_tester_running_tiles_open_insights_hr_zones_and_runs(client, seeded):
+    _garmin_seeded()
+    login(client)
+    tiles = _tiles(client.get("/running").text)
+    labels = [label for _, label in tiles]
+    assert len(tiles) == 3
+    assert any("Running" in label for label in labels)
+    assert any("HR" in label for label in labels)
+    assert any("Runs" in label for label in labels)
+    for href, _ in tiles:
+        assert client.get(href).status_code == 200, href
+
+
+def test_tester_runs_are_the_users_runs_not_every_activity(client, seeded):
+    _garmin_seeded()
+    login(client)
+    runs_href = next(h for h, label in _tiles(client.get("/running").text) if "Runs" in label)
+    page = client.get(runs_href).text
+    assert "15 Sep" in page or "2026-09-15" in page
+    assert "16 Sep" in page or "2026-09-16" in page  # treadmill counts as a run
+    assert "17 Sep" not in page and "2026-09-17" not in page  # the ride doesn't
+    assert "cycling" not in page.lower()
+
+
+def test_tester_runs_and_days_before_any_sync_still_render(client, seeded):
+    login(client)
+    for path in ("/running", "/fitness", "/running/runs", "/fitness/days"):
+        assert client.get(path).status_code == 200, path
+
+
+def test_tester_fitness_has_insights_recovery_and_days(client, seeded):
+    _garmin_seeded()
+    login(client)
+    page = client.get("/fitness").text
+    assert "recovery-verdict" in page
+    tiles = _tiles(page)
+    assert any("Fitness insights" in label for _, label in tiles)
+    assert any("Day" in label for _, label in tiles)
+    for href, _ in tiles:
+        assert client.get(href).status_code == 200, href
+    days = next(h for h, label in tiles if "Day" in label)
+    assert "steps" in client.get(days).text.lower()
+
+
+@pytest.mark.parametrize(
+    ("path", "parent"),
+    [
+        ("/running", "/"),
+        ("/fitness", "/"),
+        ("/insights/ai", "/"),
+        ("/insights/running", "/running"),
+        ("/insights/hr-zones", "/running"),
+        ("/running/runs", "/running"),
+        ("/insights/fitness", "/fitness"),
+        ("/fitness/days", "/fitness"),
+        ("/garmin", "/"),
+        ("/insights/strength", "/strength"),
+    ],
+)
+def test_tester_each_page_goes_back_to_its_parent(client, seeded, path, parent):
+    _garmin_seeded()
+    login(client)
+    assert _back(client.get(path).text)[0] == parent
+
+
+@pytest.mark.parametrize("old", ["/insights", "/insights/", "/insights?x=1"])
+def test_tester_the_old_insights_link_redirects_somewhere_that_renders(client, seeded, old):
+    login(client)
+    response = client.get(old)
+    assert response.status_code in (301, 302, 303, 307, 308), old
+    landed = client.get(response.headers["location"], follow_redirects=True)
+    assert landed.status_code == 200
+    assert urlparse(str(landed.url)).path != "/insights"
+
+
+def test_tester_garmin_keeps_sync_and_the_raw_activity_list(client, seeded):
+    _garmin_seeded()
+    login(client)
+    page = client.get("/garmin").text
+    assert 'action="/garmin/sync"' in page
+    assert "cycling" in page  # every activity, not only runs
+    assert "running" in page
+
+
+def test_tester_the_garmin_days_view_still_lands_on_a_day_by_day_page(client, seeded):
+    """An old bookmark of Garmin's day view must still show the days: it
+    redirects to Fitness & recovery's Days page."""
+    _garmin_seeded()
+    login(client)
+    response = client.get("/garmin?view=days", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/fitness/days"
+    landed = client.get("/garmin?view=days", follow_redirects=True)
+    assert landed.status_code == 200
+    assert "steps" in landed.text.lower()
+
+
+def test_tester_the_insight_email_link_lands_on_the_weekly_summary(client, seeded, monkeypatch):
+    import json
+
+    from health.mailer import send_insight
+
+    sent = []
+
+    class _Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    monkeypatch.setenv("PUBLIC_URL", "https://testserver")
+    monkeypatch.setenv("RESEND_API_KEY", "re_test")
+    monkeypatch.setenv("INSIGHT_EMAIL_TO", "me@example.com")
+    monkeypatch.setenv("INSIGHT_EMAIL_FROM", "Health <insights@example.com>")
+    settings_module.settings.cache_clear()
+
+    def _urlopen(request, timeout):
+        sent.append(request)
+        return _Response()
+
+    monkeypatch.setattr("urllib.request.urlopen", _urlopen)
+    store.update(lambda current: current.with_insight(insight(summary="Emailed week.")))
+    send_insight(insight(summary="Emailed week."))
+    link = json.loads(sent[0].data)["text"].rsplit("\n", 1)[-1]
+    login(client)
+    landed = client.get(urlparse(link).path, follow_redirects=True)
+    assert landed.status_code == 200
+    assert "Emailed week." in landed.text
+    assert urlparse(str(landed.url)).path == urlparse(link).path
+
+
+def test_tester_no_page_reachable_from_home_links_to_the_old_insights_index_or_a_dead_end(
+    client, seeded
+):
+    """Crawl every GET link from home, two levels deep: none is /insights,
+    and each one renders."""
+    _garmin_seeded()
+    login(client)
+    seen: set[str] = set()
+    frontier = ["/"]
+    for _depth in range(3):
+        nxt: list[str] = []
+        for path in frontier:
+            if path in seen:
+                continue
+            seen.add(path)
+            response = client.get(path, follow_redirects=True)
+            assert response.status_code == 200, path
+            for link in _links(response.text):
+                assert urlparse(link).path.rstrip("/") != "/insights", f"{path} -> {link}"
+                if link.startswith(("/icons", "/manifest", "/logout")):
+                    continue
+                nxt.append(link)
+        frontier = nxt
+
+
+def test_tester_a_run_without_distance_or_duration_still_lists(client, seeded):
+    """Garmin can record a run with no GPS distance, or a zero-length one:
+    the card shows what there is, and never divides by nothing."""
+    store.update(
+        lambda current: current.with_garmin_sync(
+            activities=[
+                garmin_activity(id="n1", date="2026-09-10", distance_meters=0, avg_hr=0),
+                garmin_activity(id="z1", date="2026-09-11", duration_seconds=0),
+                garmin_activity(id="s1", date="2026-09-12", distance_meters=5000),
+            ],
+            days=[],
+            keep_since="2020-01-01",
+        )
+    )
+    login(client)
+    page = client.get("/running/runs").text
+    for when in ("2026-09-10", "2026-09-11", "2026-09-12"):
+        assert when in page
+    assert page.index("2026-09-12") < page.index("2026-09-11") < page.index("2026-09-10")
+    assert "6:00 /km" in page  # 30 min over 5 km
+    assert "0 km" not in page.replace("5.0 km", "")
+
+
+def test_tester_days_are_newest_first_and_every_day_is_there(client, seeded):
+    store.update(
+        lambda current: current.with_garmin_sync(
+            activities=[],
+            days=[
+                garmin_day(date="2026-09-01", steps=1111),
+                garmin_day(date="2026-09-03", steps=3333),
+                garmin_day(date="2026-09-02", steps=2222),
+            ],
+            keep_since="2020-01-01",
+        )
+    )
+    login(client)
+    page = client.get("/fitness/days").text
+    assert page.index("3333 steps") < page.index("2222 steps") < page.index("1111 steps")
