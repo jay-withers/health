@@ -20,10 +20,9 @@ PAGES = [
     "/session/A",
     "/session/B",
     "/session/manual",
-    "/history/chest",
+    "/sessions",
     "/exercises",
     "/exercise?name=DB%20Step%20Ups",
-    "/history?slot=chest",
     "/block",
     "/block/edit",
     "/achievements",
@@ -133,15 +132,6 @@ def test_a_manual_exercise_takes_added_sets_and_the_form_clears_after(signed_in:
     expect(form.locator('input[name="name"]')).to_have_value("Half typed")
 
 
-def test_history_groups_each_exercise(signed_in: Page) -> None:
-    page = signed_in
-    page.goto("/history/chest")
-    sections = page.locator("section.exercise")
-    expect(sections.first).to_be_visible()
-    names = sections.locator("h2").all_inner_texts()
-    assert len(names) == len(set(names)), names
-
-
 def test_a_new_goal_is_listed_after_a_reload(signed_in: Page) -> None:
     page = signed_in
     title = f"Deadlift {uuid.uuid4().hex[:6]}"
@@ -184,11 +174,11 @@ def test_a_new_drink_is_listed_after_a_reload(signed_in: Page) -> None:
 def test_back_leaves_a_page_rather_than_stepping_through_its_chips(signed_in: Page) -> None:
     """Tapping between a page's chips (movements, slots, spans) swaps the page
     in place, so the phone's Back goes to where you came from, not through
-    every chip you tried. The history page's slots share the handler with
-    the strength insights' movements."""
+    every chip you tried. The strength insights' movements use the handler
+    the other chip rows share."""
     page = signed_in
-    page.goto("/strength")
-    page.goto("/history/chest")
+    page.goto("/insights/strength")
+    page.goto("/insights/strength/e1rm")
     chips = page.locator("[data-replace] a.chip")
     assert chips.count() >= 3
     for i in (1, 2):
@@ -199,8 +189,8 @@ def test_back_leaves_a_page_rather_than_stepping_through_its_chips(signed_in: Pa
         chips = page.locator("[data-replace] a.chip")
 
     page.go_back()
-    page.wait_for_url("**/strength")
-    assert urlparse(page.url).path == "/strength"
+    page.wait_for_url("**/insights/strength")
+    assert urlparse(page.url).path == "/insights/strength"
 
 
 # --- tester: reps/kg on every box, and history by exercise -------------------
@@ -302,7 +292,7 @@ def test_restored_extra_sets_are_labelled_too(signed_in: Page) -> None:
     _unit_inside(weight, "kg")
 
 
-def test_an_added_exercise_gets_its_own_history_section(signed_in: Page) -> None:
+def test_an_added_exercise_gets_its_own_history(signed_in: Page) -> None:
     page = signed_in
     name = f"Press {uuid.uuid4().hex[:6]}"
     page.goto("/session/manual")
@@ -314,10 +304,47 @@ def test_an_added_exercise_gets_its_own_history_section(signed_in: Page) -> None
     form.locator('[type="submit"]').click()
     page.wait_for_url("**/session/manual#add")
 
-    page.goto("/history/chest")
-    sections = page.locator("section.exercise")
-    names = sections.locator("h2").all_inner_texts()
-    assert names.count(name) == 1, names
-    # Not necessarily first: the journeys share one log, and another may
-    # have trained chest today too.
-    expect(sections.filter(has_text=name)).to_contain_text("8 \u00d7 30kg")
+    page.goto("/strength")
+    page.get_by_role("link", name="History by exercise").click()
+    page.wait_for_url("**/exercises")
+    page.get_by_role("link", name=name, exact=True).click()
+    page.wait_for_url("**/exercise?name=*")
+    expect(page.locator("section.exercise")).to_contain_text("8 \u00d7 30kg")
+
+
+def test_strength_tiles_open_their_pages_and_lead_back(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/strength")
+    tiles = page.locator(".tiles a.tile")
+    expect(tiles).to_have_text(["Recent sessions", "History by exercise"])
+    # Laid out side by side by the shared tile grid, not stacked as links.
+    first, second = tiles.nth(0).bounding_box(), tiles.nth(1).bounding_box()
+    assert first is not None and second is not None
+    assert first["y"] == second["y"] and first["x"] < second["x"]
+
+    for label, path, heading in (
+        ("Recent sessions", "/sessions", "Recent sessions"),
+        ("History by exercise", "/exercises", "Exercises"),
+    ):
+        page.get_by_role("link", name=label).click()
+        page.wait_for_url(f"**{path}")
+        expect(page.locator(".back")).to_have_attribute("href", "/strength")
+        assert heading in page.title()
+        page.locator(".back").click()
+        page.wait_for_url("**/strength")
+
+
+def test_recent_sessions_shows_a_logged_session(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/sessions")
+    rows = page.locator("table tr")
+    # The seeded log has sessions: a header and at least one row.
+    expect(rows.nth(1)).to_be_visible()
+
+
+def test_a_bookmarked_slot_history_opens_the_exercise_list(signed_in: Page) -> None:
+    page = signed_in
+    for old in ("/history/chest", "/history?slot=chest"):
+        page.goto(old)
+        assert urlparse(page.url).path == "/exercises", old
+        expect(page.get_by_role("table")).to_be_visible()

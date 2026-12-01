@@ -81,6 +81,10 @@ router = APIRouter()
 # anything can be logged any time, not just Tuesday or Thursday.
 LOOSE_DAYS: dict[str, str] = {"manual": "Manual"}
 
+# How many sessions the Recent sessions page lists, newest first. Each
+# exercise's whole history is on /exercise; this is "what did I do lately".
+RECENT_SESSIONS = 8
+
 
 class ConflictResponse(Exception):
     """Raised when a write lost its race twice. Handled in main.create_app."""
@@ -285,10 +289,23 @@ def strength_index(request: Request) -> Any:
             "week": block.week_of(today),
             "due": block.due(today),
             "next_day": _next_day(log, block),
-            "recent": sorted(log.sessions, key=lambda s: s.date, reverse=True)[:8],
-            "slots": log.slots,
             "loose_days": LOOSE_DAYS,
-            "recovery": _recovery(log, today),
+        },
+    )
+
+
+@router.get("/sessions", response_class=HTMLResponse, include_in_schema=False)
+def recent_sessions(request: Request) -> Any:
+    log, _etag = store.load()
+    block = log.current_block
+    if block is None:
+        return templates.TemplateResponse(request, "empty.html", {})
+    return templates.TemplateResponse(
+        request,
+        "sessions.html",
+        {
+            "block": block,
+            "recent": sorted(log.sessions, key=lambda s: s.date, reverse=True)[:RECENT_SESSIONS],
         },
     )
 
@@ -533,35 +550,13 @@ def _entry(exercise: Exercise, index: int, form: Any) -> Entry | None:
     return Entry(slot=exercise.slot, exercise=exercise.name, sets=tuple(sets))
 
 
-# A slot is free text (typed against an extra exercise), so links pass it as a
-# query parameter: in a path, `/` splits it and a browser resolves a slot of
-# `..` or `.` away before asking (quoting can't help: %2e is a dot too). The
-# path form stays for the slots that have always been linked that way.
-@router.get("/history", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/history/{slot}", response_class=HTMLResponse, include_in_schema=False)
-def history(request: Request, slot: str = "") -> Any:
-    if not slot.strip():
-        # No slot to show (a bare /history): the slots are listed on Strength.
-        return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
-    log, _etag = store.load()
-    # Newest first on screen; `Log.history` returns oldest first because
-    # that is the order a chart wants.
-    loaded = _by_exercise(
-        ((exercise, (day, top)) for day, exercise, top in reversed(log.history(slot)))
-    )
-    untracked = _by_exercise(
-        ((done.exercise, (day, done)) for day, done in reversed(log.untracked_history(slot)))
-    )
-    return templates.TemplateResponse(
-        request,
-        "history.html",
-        {
-            "slot": slot,
-            "slots": log.slots,
-            "exercises": tuple((name, rows, _best(rows)) for name, rows in loaded),
-            "untracked": untracked,
-        },
-    )
+# History by slot was removed for history by exercise. Its links, in either
+# form, may be bookmarked, so they land on the exercise list, not a 404:
+# `:path`, so an old path-form link to a slot with a `/` in it does too.
+@router.get("/history", include_in_schema=False)
+@router.get("/history/{_slot:path}", include_in_schema=False)
+def history() -> RedirectResponse:
+    return RedirectResponse("/exercises", status_code=status.HTTP_301_MOVED_PERMANENTLY)
 
 
 def _best(rows: tuple[tuple[str, SetLog], ...]) -> int:
@@ -601,13 +596,12 @@ def _exercise_key(name: str) -> str:
 def _every_exercise(log: Log) -> tuple[tuple[str, tuple[tuple[str, Entry], ...]], ...]:
     """Every exercise ever logged, as (name, (date, entry) newest first).
 
-    Across every slot, block and day, extras and the finisher included: the
-    slot pages answer "what has this slot been", this answers "what has this
-    movement done", whichever slot it was trained in. A nameless entry has
-    nothing to list or link, so it is left out.
+    Across every slot, block and day, extras and the finisher included: what
+    this movement has done, whichever slot it was trained in. A nameless
+    entry has nothing to list or link, so it is left out.
     """
-    # Oldest first then reversed, as `history` does, not a reverse sort: that
-    # keeps same-date sessions in log order, which `_best` counts back from.
+    # Oldest first then reversed, not a reverse sort: that keeps same-date
+    # sessions in log order, which `_best` counts back from.
     rows = [
         (entry.exercise, (session.date, entry))
         for session in sorted(log.sessions, key=lambda s: s.date)
@@ -660,7 +654,9 @@ def exercises(request: Request) -> Any:
     )
 
 
-# By query parameter, not path segment, for the reason `history` gives.
+# By query parameter, not path segment: a name is free text, and in a path `/`
+# splits it and a browser resolves a name of `..` or `.` away before asking
+# (quoting can't help: %2e is a dot too).
 @router.get("/exercise", response_class=HTMLResponse, include_in_schema=False)
 def exercise_history(request: Request, name: str = "") -> Any:
     log, _etag = store.load()
