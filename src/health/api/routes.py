@@ -562,10 +562,9 @@ def history() -> RedirectResponse:
 def _best(rows: tuple[tuple[str, SetLog], ...]) -> int:
     """Where, in newest-first `rows`, an exercise's best top set was first reached.
 
-    Each exercise's own: a slot-wide peak only ever marked the heaviest
-    movement. Reps break a weight tie, or a block at one weight marks every
-    row; the earliest of equal bests is the one that set it, so only that
-    row is marked.
+    Reps break a weight tie, or a block at one weight marks every row; the
+    earliest of equal bests is the one that set it, so only that row is
+    marked.
     """
     tops = [(top.weight, top.reps) for _day, top in rows]
     best = max(tops)

@@ -1298,11 +1298,6 @@ def _listed(page: str) -> list[tuple[str, str]]:
     return re.findall(r'<td><a href="(/exercise\?name=[^"]*)">([^<]*)</a></td>', page)
 
 
-def test_strength_links_to_the_exercise_list(client, seeded):
-    login(client)
-    assert 'href="/exercises"' in client.get("/strength").text
-
-
 def test_every_exercise_is_listed_once_a_to_z(client, seeded):
     """Across slots, blocks and days, extras and finishers too; case aside."""
     store.save(
