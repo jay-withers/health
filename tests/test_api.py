@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -1727,6 +1728,148 @@ def test_the_exercise_pages_change_nothing(client, seeded):
     client.get("/exercise?name=Dips")
     client.get("/exercise?name=nope")
     assert store.load_raw(store.BLOB_NAME) == before
+
+
+# --- exercise history, round 2: the URL scheme and the edges ------------------
+
+
+ODD_NAMES = ("..", ".", "a/b", "#", "?", "&", "a+b", "%", "%2e", "?name=x", "a b", "=")
+
+
+def test_every_odd_name_in_one_log_links_to_only_its_own_dates(client, seeded):
+    """The acceptance list's names side by side: no link may open another's page."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=tuple(
+                session(f"2026-09-{n + 1:02d}", "2026-09-01", "A", entry(name, "chest", (8, 10.0)))
+                for n, name in enumerate(ODD_NAMES)
+            ),
+        )
+    )
+    login(client)
+    listed = _listed(client.get("/exercises").text)
+    assert len(listed) == len(ODD_NAMES)
+    for href, _shown in listed:
+        assert urlparse(href).path == "/exercise", href
+        assert "#" not in href, href
+    by_name = {name: f"2026-09-{n + 1:02d}" for n, name in enumerate(ODD_NAMES)}
+    for href, shown in listed:
+        response = client.get(href)
+        assert response.status_code == 200, href
+        dates = _every_dated_row(response.text)
+        assert len(dates) == 1, (href, dates)
+        [name] = [n for n, d in by_name.items() if d == dates[0]]
+        assert f"<title>{_html_escape(name)} · Health</title>" in response.text, (href, shown)
+
+
+def _html_escape(text: str) -> str:
+    return html.escape(text, quote=True)
+
+
+def test_names_that_differ_only_by_accent_each_open_their_own(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("Ecarte", "chest", (8, 10.0))),
+                session("2026-09-03", "2026-09-01", "A", entry("Écarté", "chest", (8, 12.0))),
+            ),
+        )
+    )
+    login(client)
+    listed = _listed(client.get("/exercises").text)
+    assert sorted(name for _h, name in listed) == ["Ecarte", "Écarté"]
+    for href, name in listed:
+        expected = "2026-09-01" if name == "Ecarte" else "2026-09-03"
+        assert _every_dated_row(client.get(href).text) == [expected], name
+
+
+def test_an_exercise_with_and_without_sets_shows_every_date(client, seeded):
+    """Complete: a session logged as done, with no sets, still appears."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("Plank", "core", (1, 0.0))),
+                session(
+                    "2026-09-03",
+                    "2026-09-01",
+                    "A",
+                    Entry(slot="core", exercise="Plank", note="done", seconds=60),
+                ),
+            ),
+        )
+    )
+    login(client)
+    page = client.get("/exercise?name=Plank")
+    assert page.status_code == 200
+    assert sorted(_every_dated_row(page.text)) == ["2026-09-01", "2026-09-03"]
+    assert "1:00" in page.text
+
+
+def test_a_typed_name_in_the_url_is_escaped_on_the_404(client, seeded):
+    login(client)
+    response = client.get("/exercise", params={"name": "<script>alert(1)</script>"})
+    assert response.status_code == 404
+    assert "<script>alert(1)" not in response.text
+    assert "&lt;script&gt;" in response.text
+
+
+def test_the_old_slot_path_and_the_new_query_show_the_same_history(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("Cable Flyes", "chest", (12, 7.5))),
+                session("2026-09-03", "2026-09-01", "A", entry("Row", "back", (8, 40.0))),
+            ),
+        )
+    )
+    login(client)
+    old = client.get("/history/chest")
+    new = client.get("/history?slot=chest")
+    assert old.status_code == new.status_code == 200
+
+    def body(page: str) -> str:
+        # Up to the script: its CSP nonce differs per response.
+        return page[page.index('<div class="chips"') : page.index("<script")]
+
+    assert "Cable Flyes" in body(new.text)
+    assert body(old.text) == body(new.text)
+    assert _every_dated_row(new.text) == ["2026-09-01"]
+    # The current slot's chip is marked on, whichever form was used.
+    assert re.search(r'class="chip on"\s*href="/history\?slot=chest"', new.text)
+
+
+def test_an_old_slot_path_with_an_encoded_space_still_works(client, seeded):
+    login(client)
+    client.post(
+        "/session/manual/extra",
+        data={"date": "2026-09-15", "name": "Plank", "slot": "core work", "reps_0": "10"},
+    )
+    for path in ("/history/core%20work", "/history?slot=core%20work", "/history?slot=core+work"):
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert "Plank" in response.text, path
+
+
+def test_the_slot_history_by_query_needs_signing_in(client, seeded):
+    response = client.get("/history?slot=chest")
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("/login")
+
+
+def test_the_exercise_list_links_back_to_strength_and_the_history_to_the_list(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(session("2026-09-01", "2026-09-01", "A", entry("Row", "back", (8, 40.0))),),
+        )
+    )
+    login(client)
+    assert 'href="/strength"' in client.get("/exercises").text
+    assert 'href="/exercises"' in client.get("/exercise?name=Row").text
 
 
 # --- which day is next -------------------------------------------------------
