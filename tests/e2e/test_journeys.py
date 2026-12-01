@@ -12,6 +12,10 @@ from playwright.sync_api import Locator, Page, expect
 
 from .conftest import PASSCODE
 
+# `health seed` starts its block, and logs its first day A, three weeks
+# before the day it runs.
+SEEDED = (date.today() - timedelta(days=21)).isoformat()
+
 # Every screen reachable from the nav, with the seeded log behind it. A page
 # that renders but trips the CSP, or throws in its script, fails the
 # autouse console check.
@@ -22,14 +26,16 @@ PAGES = [
     "/session/B",
     "/session/manual",
     "/sessions",
-    # `health seed` logs day A three weeks before the day it runs.
-    f"/sessions/view?date={(date.today() - timedelta(days=21)).isoformat()}&day=A",
+    f"/sessions/view?date={SEEDED}&day=A",
     "/exercises",
     "/exercises?slot=chest",
     "/exercises?all=1",
     "/exercise?name=DB%20Step%20Ups",
     "/block",
     "/block/edit",
+    "/blocks",
+    # The seed has only the current block, which opens here though it isn't listed.
+    f"/blocks/view?id={SEEDED}",
     "/achievements",
     "/achievements/new",
     "/goals",
@@ -329,7 +335,7 @@ def test_strength_tiles_open_their_pages_and_lead_back(signed_in: Page) -> None:
     page = signed_in
     page.goto("/strength")
     tiles = page.locator(".tiles a.tile")
-    expect(tiles).to_have_text(["Recent sessions", "Exercise history"])
+    expect(tiles).to_have_text(["Recent sessions", "Exercise history", "Previous blocks"])
     # Laid out side by side by the shared tile grid, not stacked as links.
     first, second = tiles.nth(0).bounding_box(), tiles.nth(1).bounding_box()
     assert first is not None and second is not None
@@ -338,6 +344,7 @@ def test_strength_tiles_open_their_pages_and_lead_back(signed_in: Page) -> None:
     for label, path, heading in (
         ("Recent sessions", "/sessions", "Recent sessions"),
         ("Exercise history", "/exercises", "Exercise history"),
+        ("Previous blocks", "/blocks", "Previous blocks"),
     ):
         page.get_by_role("link", name=label).click()
         page.wait_for_url(f"**{path}")

@@ -309,20 +309,21 @@ def strength_index(request: Request) -> Any:
 @router.get("/sessions", response_class=HTMLResponse, include_in_schema=False)
 def recent_sessions(request: Request) -> Any:
     log, _etag = store.load()
-    block = log.current_block
-    if block is None and not log.sessions:
+    if log.current_block is None and not log.sessions:
         return templates.TemplateResponse(request, "empty.html", {})
     return templates.TemplateResponse(
         request,
         "sessions.html",
         {
-            # Without a current block, every day shows by its key.
-            "labels": {key: day.label for key, day in block.days.items()} if block else {},
             # Oldest first then reversed, not a reverse sort: that puts the
             # later-logged of two sessions on one date first, as
             # `_every_exercise` does, so the cut drops the older one.
             "recent": tuple(
-                (session, _in_slot_order(log, (e.slot for e in session.entries)))
+                (
+                    session,
+                    _day_label(log, session),
+                    _in_slot_order(log, (e.slot for e in session.entries)),
+                )
                 for session in tuple(reversed(sorted(log.sessions, key=lambda s: s.date)))[
                     :RECENT_SESSIONS
                 ]
@@ -331,20 +332,30 @@ def recent_sessions(request: Request) -> Any:
     )
 
 
+def _day_label(log: Log, session: Session) -> str:
+    """A session's day as its own block named it, else by its key.
+
+    Its own block, not the current one: day A is a different session in every
+    rotation, and the manual day is in none.
+    """
+    block = log.block(session.block)
+    day = block.days.get(session.day) if block else None
+    return (day.label if day else "") or session.day
+
+
 # By query, like an exercise: `/session/{day}` is the logging form, and a
 # session is a date and a day together.
 @router.get("/sessions/view", response_class=HTMLResponse, include_in_schema=False)
 def session_view(request: Request, when: str = Query("", alias="date"), day: str = "") -> Any:
     log, _etag = store.load()
     found = log.session_on(when, day)
-    block = log.current_block
     return templates.TemplateResponse(
         request,
         "session_view.html",
         {
             "session": found,
             "date": when,
-            "day_label": (block.days[day].label if block and day in block.days else "") or day,
+            "day_label": _day_label(log, found) if found else day,
             "entries": tuple((entry, entry.top_set) for entry in found.entries) if found else (),
         },
         # An old link, or a typed URL: the page says so, with the way back.
@@ -810,6 +821,66 @@ def exercise_history(
 
 
 # --- blocks ------------------------------------------------------------------
+
+
+@router.get("/blocks", response_class=HTMLResponse, include_in_schema=False)
+def previous_blocks(request: Request) -> Any:
+    log, _etag = store.load()
+    current = log.current_block
+    return templates.TemplateResponse(
+        request,
+        "blocks.html",
+        {
+            "blocks": tuple(
+                (block, _block_ended(log, block), len(log.within_block(block.id).sessions))
+                for block in sorted(log.blocks, key=lambda b: b.started, reverse=True)
+                if current is None or block.id != current.id
+            ),
+        },
+    )
+
+
+def _block_ended(log: Log, block: Block) -> str:
+    """The last day `block` ran: the day before the next one started.
+
+    Truer than `started + weeks`, since a block runs until it is rotated, late
+    or early. The planned end for a block nothing followed, and for a start
+    date that doesn't parse, nothing.
+    """
+    try:
+        started = date.fromisoformat(block.started)
+    except ValueError:
+        return ""
+    later = [b.started for b in log.blocks if b.started > block.started]
+    try:
+        return (date.fromisoformat(min(later)) - timedelta(days=1)).isoformat()
+    except ValueError:
+        # No later block (`min` of nothing), or its start doesn't parse.
+        return (started + timedelta(weeks=block.weeks, days=-1)).isoformat()
+
+
+# By query, like an exercise and a session. Any block opens, the current one
+# included, but only previous ones are listed: the current one has /block.
+@router.get("/blocks/view", response_class=HTMLResponse, include_in_schema=False)
+def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
+    log, _etag = store.load()
+    found = log.block(block_id)
+    sessions = (
+        tuple(reversed(sorted(log.within_block(found.id).sessions, key=lambda s: s.date)))
+        if found
+        else ()
+    )
+    return templates.TemplateResponse(
+        request,
+        "block_view.html",
+        {
+            "block": found,
+            "ended": _block_ended(log, found) if found else "",
+            "sessions": tuple((session, _day_label(log, session)) for session in sessions),
+        },
+        # An old link, or a typed URL: the page says so, with the way back.
+        status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
+    )
 
 
 @router.get("/block", response_class=HTMLResponse, include_in_schema=False)

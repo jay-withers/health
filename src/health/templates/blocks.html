@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Previous blocks · Health{% endblock %}
+{% block subtitle %}Previous blocks{% endblock %}
+{% block back %}<a class="back" href="/strength"><span class="arrow">&larr;</span> Strength Training</a>{% endblock %}
+{% block body %}
+
+{% if blocks %}
+<p class="last">Every block before this one, newest first. Each ran until the next began. Tap one for its exercises and sessions.</p>
+<table>
+  <tr><th>Block</th><th>Ran</th><th>Weeks</th><th>Sessions</th></tr>
+  {% for block, ended, count in blocks %}
+  <tr>
+    <td><a href="/blocks/view?id={{ block.id | urlencode }}">{{ block.name or block.id }}</a></td>
+    <td>{{ block.started }}{% if ended %} to {{ ended }}{% endif %}</td>
+    <td>{{ block.weeks }}</td>
+    <td>{{ count }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="last">No previous blocks yet. The current one shows here once the next begins.</p>
+{% endif %}
+{% endblock %}

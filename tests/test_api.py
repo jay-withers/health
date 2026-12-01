@@ -30,7 +30,7 @@ from health.api.routes import (
     _ticks,
     _trends,
 )
-from health.model import Block, Day, Entry, Log, SetLog
+from health.model import Block, Day, Entry, Exercise, Log, SetLog
 
 from .factories import (
     block,
@@ -1180,6 +1180,7 @@ def test_strength_opens_recent_sessions_and_exercise_history_as_tiles(client, se
     assert _tiles(page) == [
         ("/sessions", "Recent sessions"),
         ("/exercises", "Exercise history"),
+        ("/blocks", "Previous blocks"),
     ]
     # The two sit together in one grid, after the day buttons and before
     # the block's own links, which stay buttons.
@@ -1465,6 +1466,214 @@ def test_the_session_page_needs_signing_in_and_changes_nothing(client, seeded):
     client.get("/sessions/view?date=2026-09-15&day=A")
     client.get("/sessions")
     assert store.load_raw(store.BLOB_NAME) == before
+
+
+# --- previous blocks -----------------------------------------------------------
+#
+# "would also be good for a section/tile or previous blocks": a tile on
+# Strength, every block but the current one, and each block opens.
+
+
+def _three_blocks() -> Log:
+    first = Block(
+        id="2026-07-01",
+        name="Summer",
+        started="2026-07-01",
+        weeks=8,
+        days={
+            "A": Day(
+                label="Mon",
+                exercises=(
+                    exercise(slot="chest", name="Bench Press", rest_seconds=150, increment=2.5),
+                    Exercise(slot="finisher", name="Sled Push", sets=0, rep_low=0, rep_high=0),
+                ),
+            ),
+            "B": Day(
+                label="Thu", exercises=(exercise(slot="back", name="Row", rep_low=8, rep_high=8),)
+            ),
+        },
+    )
+    second = replace(
+        first,
+        id="2026-08-20",
+        name="Late summer",
+        started="2026-08-20",
+        weeks=6,
+        days={"A": Day(label="Tues", exercises=(exercise(slot="legs", name="Squat"),))},
+    )
+    current = replace(second, id="2026-10-01", name="Autumn", started="2026-10-01")
+    return Log(
+        # Stored out of order: the page sorts by start.
+        blocks=(second, current, first),
+        sessions=(
+            session("2026-07-02", "2026-07-01", "A", entry("Bench Press", "chest", (8, 60.0))),
+            session("2026-07-04", "2026-07-01", "B", entry("Row", "back", (8, 50.0))),
+            session("2026-07-09", "2026-07-01", "A", entry("Bench Press", "chest", (8, 62.5))),
+            session("2026-08-21", "2026-08-20", "A", entry("Squat", "legs", (5, 100.0))),
+            session("2026-10-02", "2026-10-01", "A", entry("Squat", "legs", (5, 105.0))),
+        ),
+    )
+
+
+def _block_rows(page: str) -> list[tuple[str, str, str, str, str]]:
+    return re.findall(
+        r'<td><a href="(/blocks/view\?id=[^"]*)">([^<]*)</a></td>\s*<td>([^<]*)</td>\s*'
+        r"<td>(\d+)</td>\s*<td>(\d+)</td>",
+        page,
+    )
+
+
+def test_previous_blocks_list_every_block_but_the_current_newest_first(client, seeded):
+    store.save(_three_blocks())
+    login(client)
+    response = client.get("/blocks")
+    assert response.status_code == 200
+    page = response.text
+    assert "<title>Previous blocks · Health</title>" in page
+    assert '<a class="back" href="/strength">' in page
+    # Each ran until the day before the next began, however long it planned.
+    assert _block_rows(page) == [
+        ("/blocks/view?id=2026-08-20", "Late summer", "2026-08-20 to 2026-09-30", "6", "1"),
+        ("/blocks/view?id=2026-07-01", "Summer", "2026-07-01 to 2026-08-19", "8", "3"),
+    ]
+    assert "Autumn" not in page
+
+
+def test_previous_blocks_with_only_the_current_one_says_so(client, seeded):
+    login(client)
+    page = client.get("/blocks").text
+    assert _block_rows(page) == []
+    assert "No previous blocks yet" in page
+
+
+def test_a_block_with_nothing_after_it_ends_when_it_planned(client, seeded):
+    """Two blocks with one start: neither follows the other."""
+    log = _three_blocks()
+    twin = replace(log.blocks[0], id="twin", name="Twin")
+    store.save(replace(log, blocks=(*log.blocks, twin)))
+    login(client)
+    rows = {name: ran for _h, name, ran, _w, _n in _block_rows(client.get("/blocks").text)}
+    assert rows["Twin"] == rows["Late summer"] == "2026-08-20 to 2026-09-30"
+    current_twin = replace(log.blocks[1], id="later", name="Later")
+    store.save(replace(log, blocks=(log.blocks[0], current_twin, log.blocks[1])))
+    rows = {name: ran for _h, name, ran, _w, _n in _block_rows(client.get("/blocks").text)}
+    # Same start as the current one: it planned 6 weeks from 2026-10-01.
+    assert "2026-10-01 to 2026-11-11" in rows.values()
+
+
+def test_a_block_with_a_start_that_doesnt_parse_shows_no_end(client, seeded):
+    log = _three_blocks()
+    # Sorts before the dates, so it isn't the current block.
+    odd = replace(log.blocks[0], id="odd", name="Odd", started="1st week")
+    store.save(replace(log, blocks=(*log.blocks, odd)))
+    login(client)
+    rows = {name: ran for _h, name, ran, _w, _n in _block_rows(client.get("/blocks").text)}
+    assert rows["Odd"] == "1st week"
+    assert client.get("/blocks/view?id=odd").status_code == 200
+
+
+def test_a_block_shows_its_days_exercises_and_sessions(client, seeded):
+    store.save(_three_blocks())
+    login(client)
+    response = client.get("/blocks/view?id=2026-07-01")
+    assert response.status_code == 200
+    page = response.text
+    assert "<title>Summer · Health</title>" in page
+    assert '<a class="back" href="/blocks">' in page
+    assert "2026-07-01 to 2026-08-19 · 8 weeks planned" in page
+    assert re.findall(r'<h2 class="slot">([^<]*)</h2>', page) == ["Mon", "Thu", "Sessions"]
+    cells = [
+        re.sub(r"<[^>]+>", "", row) for row in re.findall(r"<tr>\s*(<td>.*?)</tr>", page, re.S)
+    ]
+    cells = [re.sub(r"\s+", " ", row).strip() for row in cells]
+    assert cells == [
+        "Chest Bench Press 3 10\u201312 2:30 2.5kg",
+        "Finisher Sled Push",
+        "Back Row 3 8 60s 2.5kg",
+        "2026-07-09 Mon 1",
+        "2026-07-04 Thu 1",
+        "2026-07-02 Mon 1",
+    ]
+    assert 'href="/exercise?name=Bench%20Press"' in page
+    hrefs = [html.unescape(h) for h in re.findall(r'href="(/sessions/view\?[^"]*)"', page)]
+    assert hrefs[0] == "/sessions/view?date=2026-07-09&day=A"
+    detail = client.get(hrefs[0])
+    assert detail.status_code == 200
+    assert "8 \u00d7 62.5kg" in detail.text
+
+
+def test_the_current_block_opens_too_though_it_isnt_listed(client, seeded):
+    store.save(_three_blocks())
+    login(client)
+    page = client.get("/blocks/view?id=2026-10-01")
+    assert page.status_code == 200
+    assert "<title>Autumn · Health</title>" in page.text
+
+
+def test_a_block_with_no_sessions_says_so(client, seeded):
+    log = _three_blocks()
+    store.save(replace(log, sessions=log.sessions[:3]))
+    login(client)
+    page = client.get("/blocks/view?id=2026-08-20").text
+    assert "Nothing was logged in this block." in page
+
+
+@pytest.mark.parametrize("query", ["id=nope", "id=", "", "id=%3Cb%3E"])
+def test_an_unknown_block_is_a_404_with_the_way_back(client, seeded, query):
+    store.save(_three_blocks())
+    login(client)
+    response = client.get(f"/blocks/view?{query}")
+    assert response.status_code == 404
+    assert "No such block." in response.text
+    assert '<a class="back" href="/blocks">' in response.text
+
+
+def test_the_block_pages_need_signing_in_and_change_nothing(client, seeded):
+    store.save(_three_blocks())
+    for path in ("/blocks", "/blocks/view?id=2026-07-01"):
+        response = client.get(path)
+        assert response.status_code == 303
+        assert response.headers["location"].endswith("/login")
+    before = store.load_raw(store.BLOB_NAME)
+    login(client)
+    for path in ("/blocks", "/blocks/view?id=2026-07-01", "/blocks/view?id=nope"):
+        client.get(path)
+    assert store.load_raw(store.BLOB_NAME) == before
+    assert "<form" not in client.get("/blocks/view?id=2026-07-01").text
+
+
+def test_a_session_s_day_is_named_by_its_own_block(client, seeded):
+    """Regression: day A was named by the current block's label on every
+    session, so a summer Monday read as an autumn Tuesday."""
+    store.save(_three_blocks())
+    login(client)
+    rows = re.findall(SESSION_DATE + r"\s*<td>([^<]*)</td>", client.get("/sessions").text)
+    assert rows == [
+        ("2026-10-02", "Tues"),
+        ("2026-08-21", "Tues"),
+        ("2026-07-09", "Mon"),
+        ("2026-07-04", "Thu"),
+        ("2026-07-02", "Mon"),
+    ]
+    assert "2026-07-09 · Mon" in client.get("/sessions/view?date=2026-07-09&day=A").text
+    assert "2026-10-02 · Tues" in client.get("/sessions/view?date=2026-10-02&day=A").text
+
+
+def test_a_session_whose_block_is_gone_or_lacks_its_day_is_named_by_its_key(client, seeded):
+    log = _three_blocks()
+    store.save(
+        replace(
+            log,
+            sessions=(
+                session("2026-07-05", "gone", "A", entry("Row", "back", (8, 50.0))),
+                session("2026-08-22", "2026-08-20", "B", entry("Row", "back", (8, 50.0))),
+            ),
+        )
+    )
+    login(client)
+    rows = re.findall(SESSION_DATE + r"\s*<td>([^<]*)</td>", client.get("/sessions").text)
+    assert rows == [("2026-08-22", "B"), ("2026-07-05", "A")]
+    assert "2026-07-05 · A" in client.get("/sessions/view?date=2026-07-05&day=A").text
 
 
 @pytest.mark.parametrize(
@@ -4710,7 +4919,7 @@ def test_strength_tiles_are_built_like_the_home_page_s(client, seeded):
     login(client)
     home = client.get("/").text
     strength = client.get("/strength").text
-    assert _tile_markup(home) and len(_tile_markup(strength)) == 2
+    assert _tile_markup(home) and len(_tile_markup(strength)) == 3
     for tile in _tile_markup(strength):
         assert tile.startswith('<a class="tile" href="">')
         assert 'viewBox="0 0 24 24"' in tile
