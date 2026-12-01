@@ -556,7 +556,7 @@ def _entry(exercise: Exercise, index: int, form: Any) -> Entry | None:
 @router.get("/history", include_in_schema=False)
 @router.get("/history/{_slot:path}", include_in_schema=False)
 def history() -> RedirectResponse:
-    return RedirectResponse("/exercises", status_code=status.HTTP_301_MOVED_PERMANENTLY)
+    return RedirectResponse("/exercises", status_code=status.HTTP_303_SEE_OTHER)
 
 
 def _best(rows: tuple[tuple[str, SetLog], ...]) -> int:

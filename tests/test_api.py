@@ -1280,7 +1280,7 @@ def test_an_old_slot_history_link_goes_to_the_exercise_list(client, seeded, path
     of one lands on the exercise list rather than a 404."""
     login(client)
     response = client.get(path)
-    assert response.status_code == 301
+    assert response.status_code == 303
     assert response.headers["location"] == "/exercises"
 
 
@@ -4320,7 +4320,7 @@ def test_from_strength_each_tile_opens_and_history_reaches_an_exercise(client, s
 def test_odd_old_slot_history_links_still_land_on_the_list(client, seeded, path):
     login(client)
     response = client.get(path)
-    assert response.status_code == 301
+    assert response.status_code == 303
     assert response.headers["location"] == "/exercises"
     assert client.get(response.headers["location"]).status_code == 200
 
