@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ (block.name or block.id) if block else "Block" }} · Health{% endblock %}
 {% block subtitle %}{{ (block.name or block.id) if block else "Block" }}{% endblock %}
-{% block back %}<a class="back" href="/blocks"><span class="arrow">&larr;</span> Previous blocks</a>{% endblock %}
+{% block back %}<a class="back" href="{{ back[0] }}"><span class="arrow">&larr;</span> {{ back[1] }}</a>{% endblock %}
 {% block body %}
 
 {% if block %}

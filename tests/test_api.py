@@ -1624,6 +1624,10 @@ def test_the_current_block_opens_too_though_it_isnt_listed(client, seeded):
     page = client.get("/blocks/view?id=2026-10-01")
     assert page.status_code == 200
     assert "<title>Autumn · Health</title>" in page.text
+    # Not listed on /blocks, so back to its own page, as the edit form goes.
+    assert '<a class="back" href="/block"><span class="arrow">&larr;</span> Block</a>' in page.text
+    previous = client.get("/blocks/view?id=2026-08-20").text
+    assert '<a class="back" href="/blocks">' in previous
 
 
 @pytest.mark.parametrize("block_id", ["", "nope", "%3Cb%3E"])

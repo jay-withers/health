@@ -960,6 +960,10 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
         {
             "block": found,
             "ended": _block_ended(log, found) if found else "",
+            # The current block isn't listed on /blocks: back to its own page.
+            "back": ("/block", "Block")
+            if found and found == log.current_block
+            else ("/blocks", "Previous blocks"),
             # Prescribed and never logged has no history to open, so no link.
             "logged": {
                 exercise.name
