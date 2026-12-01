@@ -16,6 +16,8 @@
 
 {% if untracked %}
 <section class="exercise">
+  {# Only beside the top sets: on its own, the Time column says enough. #}
+  {% if rows %}<h2 class="slot">Without sets: done, or timed</h2>{% endif %}
   {% with rows = untracked %}{% include "_timed.html" %}{% endwith %}
 </section>
 {% endif %}

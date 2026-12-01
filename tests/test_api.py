@@ -1957,6 +1957,30 @@ def test_a_slot_history_without_a_slot_goes_back_to_strength(client, seeded, pat
     assert response.headers["location"] == "/strength"
 
 
+def test_the_set_less_table_is_labelled_only_beside_the_top_sets(client, seeded):
+    """Regression: with both, two unlabelled tables sat one under the other."""
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(
+                session("2026-09-01", "2026-09-01", "A", entry("Plank", "core", (1, 0.0))),
+                session(
+                    "2026-09-03",
+                    "2026-09-01",
+                    "A",
+                    Entry(slot="core", exercise="Plank", note="done", seconds=60),
+                    Entry(slot="finisher", exercise="Sled Push", note="done"),
+                ),
+            ),
+        )
+    )
+    login(client)
+    both = client.get("/exercise?name=Plank").text
+    label = "Without sets: done, or timed"
+    assert both.index("<th>Top set</th>") < both.index(label) < both.index("<th>Time</th>")
+    assert label not in client.get("/exercise?name=Sled%20Push").text
+
+
 # --- which day is next -------------------------------------------------------
 
 
