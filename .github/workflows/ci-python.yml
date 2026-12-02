@@ -33,7 +33,7 @@ jobs:
     # never reports, which blocks a pull request rather than passing it. The
     # browser tests (`playwright: true`) add about a minute, mostly the
     # Chromium and apt install.
-    uses: jay-withers/workflows/.github/workflows/python.yml@93f46ad9a923a96cdcf67c2a49f297aeadcff2aa # v1.42.0
+    uses: jay-withers/workflows/.github/workflows/python.yml@db4b8713dc9d20793f5f205e28b2968cf2801cae # v1.42.1
     with:
       # The package is at the repository root; there is one deliverable and no
       # apps/ nesting to point at.
