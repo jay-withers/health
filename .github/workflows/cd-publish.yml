@@ -57,7 +57,7 @@ jobs:
       id-token: write # provenance and SBOM attestations
       attestations: write
       security-events: write # Trivy findings to code scanning
-    uses: jay-withers/workflows/.github/workflows/docker.yml@93f46ad9a923a96cdcf67c2a49f297aeadcff2aa # v1.42.0
+    uses: jay-withers/workflows/.github/workflows/docker.yml@db4b8713dc9d20793f5f205e28b2968cf2801cae # v1.42.1
     with:
       images: |
         [{"name": "health", "context": "."}]
@@ -81,7 +81,7 @@ jobs:
       id-token: write
       contents: read
       issues: write # the deploy-failed issue
-    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@93f46ad9a923a96cdcf67c2a49f297aeadcff2aa # v1.42.0
+    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@db4b8713dc9d20793f5f205e28b2968cf2801cae # v1.42.1
     with:
       version: ${{ inputs.version }}
       # Load the home page (the login page) in Chromium during the smoke
