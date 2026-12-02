@@ -1,4 +1,5 @@
 name: cd-publish
+run-name: ${{ inputs.version }}
 
 # Publishes the image to GHCR for a given tag, then deploys it to dev. Invoked by cd-tag after a version
 # bump, or manually to (re)publish an existing tag.
@@ -80,7 +81,7 @@ jobs:
       id-token: write
       contents: read
       issues: write # the deploy-failed issue
-    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@a454075618f4acd82a353df25c3322bc335cc337 # v1.41.2
+    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@8f846c4bea66238cacaf92e667aad276e5b52a4d # pilot workflows#123
     with:
       version: ${{ inputs.version }}
       # Load the home page (the login page) in Chromium during the smoke
