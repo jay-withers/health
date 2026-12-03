@@ -230,3 +230,9 @@ def test_a_heavy_weight_keeps_its_grams():
     got = suggest(exercise(seed_weight=1002.125))
     assert got is not None
     assert got.weight_label == "1002.125"
+
+
+def test_a_stalled_bodyweight_exercise_is_not_told_to_stay_at_0kg():
+    got = suggest(exercise(), entry("Pull-ups", "back", (6, 0.0), (6, 0.0)))
+    assert got is not None and got.stalled
+    assert got.reason.endswith("stay at bodyweight")

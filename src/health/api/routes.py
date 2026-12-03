@@ -1066,7 +1066,7 @@ def _parsed_date(text: str) -> date | None:
 
 
 # By query, like an exercise and a session. Any block opens, the current one
-# included, but only previous ones are listed: the current one has /block.
+# included, but only previous ones are listed: the current one has /block/edit.
 @router.get("/blocks/view", response_class=HTMLResponse, include_in_schema=False)
 def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
     log, _etag = store.load()
@@ -1083,8 +1083,8 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
         {
             "block": found,
             "ended": _block_ended(log, found) if found else "",
-            # The current block isn't listed on /blocks: back to its own page.
-            "back": ("/block", "Block")
+            # The current block isn't listed on /blocks.
+            "back": ("/strength", "Strength Training")
             if found and found == log.current_block
             else ("/blocks", "Previous blocks"),
             # Prescribed and never logged has no history to open, so no link.
@@ -1109,6 +1109,12 @@ def block_form(request: Request) -> Any:
     block = log.current_block
     if block is None:
         return templates.TemplateResponse(request, "empty.html", {})
+    return _block_page(request, block)
+
+
+def _block_page(request: Request, block: Block, refused: str = "", form: Any = None) -> Any:
+    """The new block form, starting from `block`. `refused` is why a save was
+    turned down, and `form` what was posted, which is shown again."""
     return templates.TemplateResponse(
         request,
         "block.html",
@@ -1116,8 +1122,16 @@ def block_form(request: Request) -> Any:
             "block": block,
             "due": block.due(_today()),
             "today": _today().isoformat(),
+            "refused": refused,
+            "typed": dict(form) if form else {},
+            "form_url": "/block" if refused else "",
         },
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT if refused else status.HTTP_200_OK,
     )
+
+
+class BlockDateTaken(Exception):
+    """A new block dated as another is. Handled in `rotate`."""
 
 
 @router.post("/block", include_in_schema=False)
@@ -1175,8 +1189,21 @@ async def rotate(request: Request) -> Any:
         days[key] = Day(label=day.label, exercises=tuple(exercises))
 
     block = Block(id=started, name=name, started=started, weeks=previous.weeks, days=days)
+
+    def add(current: Log) -> Log:
+        # `with_block` would put it in place of the block with that id, the date
+        # it was first started on. And of two started on one date, the older
+        # would stay the current one.
+        if any(started in (other.id, other.started) for other in current.blocks):
+            raise BlockDateTaken
+        return current.with_block(block)
+
     try:
-        store.update(lambda current: current.with_block(block))
+        store.update(add)
+    except BlockDateTaken:
+        return _block_page(
+            request, previous, f"another block has the date {started}. Pick a different one.", form
+        )
     except store.ConflictError as exc:
         raise ConflictResponse(
             "the log was changed elsewhere; the new block was not saved"
@@ -1314,10 +1341,15 @@ def _item_form(
     if item is None:
         return RedirectResponse(f"/{section}", status_code=status.HTTP_303_SEE_OTHER)
     missing = typed is not None
+    if typed:
+        item = replace(item, **typed)
+    form_url = f"/{section}/{quote(item.id, safe='')}/edit" if item.id else f"/{section}/new"
+    if section == "diet" and not item.id:
+        form_url += f"?kind={item.kind}"
     return templates.TemplateResponse(
         request,
         ITEM_FORMS[section],
-        {"item": replace(item, **typed) if typed else item, "missing": missing},
+        {"item": item, "missing": missing, "form_url": form_url if missing else ""},
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT if missing else status.HTTP_200_OK,
     )
 
@@ -2438,34 +2470,38 @@ def _adherence(log: Any, block: Any, today: date) -> dict[str, Any]:
 def _stalled(log: Any, block: Any) -> list[dict[str, Any]]:
     """Movements in the current block whose last outing fell short of the range.
 
-    The same rule the session screen flags (`progression.suggest`'s
-    `stalled`), so the two never disagree about what "stalled" means.
+    The same rule as the session cards (`_session_page`): this block's sessions
+    only, against each day's own range, in the same words. Unlike a card, which
+    leaves out the session it is filling in, today's counts: it is the last
+    outing once logged.
     """
     if block is None:
         return []
-    out = []
+    history = log.within_block(block.id)
     # A movement on both of a block's days is one movement, with one last
-    # outing: listed once, or the count on the strength tile doubles.
-    seen: set[str] = set()
+    # outing: listed once, or the count on the strength tile doubles. Days with
+    # different ranges can each have their own reason.
+    stalled: dict[str, dict[str, Any]] = {}
     for day in block.days.values():
         for exercise in day.exercises:
-            if exercise.name in seen:
-                continue
-            seen.add(exercise.name)
-            previous = log.last_entry(exercise.name)
+            previous = history.last_entry(exercise.name)
             if previous is None:
                 continue
             suggestion = suggest(exercise, *previous)
-            if suggestion is not None and suggestion.stalled:
-                out.append(
-                    {
-                        "exercise": exercise.name,
-                        "slot": exercise.slot,
-                        "reason": suggestion.reason,
-                        "date": _short_date(previous[1]),
-                    }
-                )
-    return out
+            if suggestion is None or not suggestion.stalled:
+                continue
+            found = stalled.setdefault(
+                exercise.name,
+                {
+                    "exercise": exercise.name,
+                    "slot": exercise.slot,
+                    "reasons": [],
+                    "date": _short_date(previous[1]),
+                },
+            )
+            if suggestion.reason not in found["reasons"]:
+                found["reasons"].append(suggestion.reason)
+    return list(stalled.values())
 
 
 # How far back the strength page looks for personal records.

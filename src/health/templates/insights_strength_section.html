@@ -56,7 +56,9 @@
 <div class="card">
   <div class="slot">{{ s.slot }} · {{ s.date }}</div>
   <div>{{ s.exercise }}</div>
-  <div class="reason stalled">{{ s.reason }}</div>
+  {% for reason in s.reasons %}
+  <div class="reason stalled">{{ reason }}</div>
+  {% endfor %}
 </div>
 {% else %}
 <p class="last">Nothing stalled: every movement's last outing reached its range.</p>

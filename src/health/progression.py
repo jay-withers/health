@@ -85,12 +85,11 @@ def suggest(
         )
 
     if weakest < exercise.rep_low:
+        load = f"{weight:g}kg" if weight else "bodyweight"
         return Suggestion(
             weight=weight,
             reps=exercise.rep_low,
-            reason=(
-                f"dropped to {weakest} last time, below {exercise.rep_low} — stay at {weight:g}kg"
-            ),
+            reason=f"dropped to {weakest} last time, below {exercise.rep_low} — stay at {load}",
             last=last,
             last_date=last_date,
             stalled=True,

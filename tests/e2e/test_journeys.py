@@ -804,13 +804,26 @@ def test_text_fits_at_phone_width(signed_in: Page) -> None:
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
     page.goto("/insights/fitness")
-    # The arc leaves about two thirds of the dial's width at the text's height.
-    widths = page.locator(".gauge").evaluate_all("""gauges => gauges.map(gauge => {
-        const text = document.createRange();
-        text.selectNodeContents(gauge.querySelector('.gauge-val'));
-        return text.getBoundingClientRect().width / gauge.clientWidth;
+    # The longest values there are, whatever the seed's happen to be.
+    page.locator(".gauge-val").evaluate_all("""([steps, sleep]) => {
+        steps.textContent = '12,345';
+        sleep.innerHTML = sleep.innerHTML.replace(/\\d+/, '10').replace(/\\d+(?=\\D*$)/, '50');
+    }""")
+    assert page.locator(".gauge-val").nth(1).inner_text() == "10h 50m"
+    # How far the text's top corners, where the arc is nearest, are inside it.
+    gaps = page.locator(".gauge").evaluate_all("""gauges => gauges.map(gauge => {
+        const value = gauge.querySelector('.gauge-val');
+        const range = document.createRange();
+        range.selectNodeContents(value);
+        const text = range.getBoundingClientRect();
+        const dial = gauge.querySelector('svg').getBoundingClientRect();
+        const unit = dial.width / 100;
+        const digits = parseFloat(getComputedStyle(value).fontSize) * 0.73;
+        const top = (text.top + text.bottom - digits) / 2;
+        const up = dial.top + 52 * unit - top;
+        return (42 - 4.5) * unit - Math.hypot(text.width / 2, up);
     })""")
-    assert len(widths) == 3 and max(widths) < 0.67, widths
+    assert len(gaps) == 3 and min(gaps) >= 4, gaps
 
 
 @pytest.mark.parametrize(
@@ -825,3 +838,78 @@ def test_delete_stands_apart_from_save(signed_in: Page, path: str) -> None:
     delete = page.get_by_role("button", name="Delete").bounding_box()
     assert save is not None and delete is not None
     assert delete["y"] - (save["y"] + save["height"]) >= 24
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_no_page_scrolls_sideways_on_a_phone(signed_in: Page, path: str) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(path)
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+def test_a_pasted_link_does_not_make_the_page_scroll_sideways(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 390, "height": 844})
+    title = f"Race {uuid.uuid4().hex[:6]}"
+    page.goto("/goals/new")
+    page.fill('input[name="title"]', title)
+    page.fill(
+        'input[name="note"]', "https://example.com/activities/12345678901/overview-and-splits"
+    )
+    page.get_by_role("button", name="Add goal").click()
+    page.wait_for_url("**/goals")
+    expect(page.get_by_text(title)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+@pytest.mark.parametrize(
+    ("path", "box"),
+    [
+        ("/goals", "title"),
+        ("/achievements", "title"),
+        ("/conditions", "body_part"),
+        ("/diet", "name"),
+        ("/medications", "name"),
+    ],
+)
+def test_one_long_word_does_not_make_a_list_scroll_sideways(
+    signed_in: Page, path: str, box: str
+) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{path}/new")
+    word = uuid.uuid4().hex * 3
+    page.fill(f'input[name="{box}"]', word)
+    page.fill('input[name="note"]', word)
+    page.locator('form [type="submit"]').click()
+    page.wait_for_url(f"**{path}")
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+def test_a_refused_form_can_be_reloaded(signed_in: Page, console_errors: list[str]) -> None:
+    """Regression: the refusal was left at the address it was posted to, which
+    a reload opened as a 405 or as the list."""
+    page = signed_in
+    page.goto("/goals")
+    page.locator('a[href$="/edit"]').first.click()
+    edit = urlparse(page.url).path
+    forms = (
+        ("/goals/new", "title", " "),
+        (edit, "title", " "),
+        ("/diet/new?kind=drink", "name", " "),
+        ("/block", "started", SEEDED),
+    )
+    page.on("dialog", lambda dialog: dialog.accept())
+    for path, box, value in forms:
+        page.goto(path)
+        page.fill(f'input[name="{box}"]', value)
+        with page.expect_console_message(lambda message: "422" in message.text):
+            page.locator('form [type="submit"]').first.click()
+        expect(page.get_by_role("alert")).to_contain_text("Nothing was saved")
+        console_errors.clear()
+        landed = urlparse(page.url)
+        assert landed.path + (f"?{landed.query}" if landed.query else "") == path
+        response = page.reload()
+        assert response is not None and response.status == 200
+        expect(page.locator(f'input[name="{box}"]')).to_be_visible()
