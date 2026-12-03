@@ -109,7 +109,7 @@ def test_a_logged_set_is_there_after_a_reload(signed_in: Page) -> None:
     card.locator('input[name="reps_0_0"]').fill("9")
     card.locator('input[name="weight_0_0"]').fill("41.5")
     card.locator('[type="submit"]').click()
-    page.wait_for_url("**/session/A?saved=0*")
+    page.wait_for_url("**/session/A#e0")
 
     page.goto("/session/A")
     expect(page.locator('input[name="reps_0_0"]')).to_have_value("9")
@@ -461,3 +461,309 @@ def test_a_bookmarked_slot_history_opens_that_muscle(signed_in: Page) -> None:
         landed = urlparse(page.url)
         assert (landed.path, landed.query) == ("/exercises", "slot=chest"), old
         expect(page.get_by_role("table")).to_be_visible()
+
+
+# --- saving a card, and finishing with one unsaved ---------------------------
+
+
+def _save(page: Page, index: int, day: str = "A") -> None:
+    page.locator(f'form[action="/session/{day}/{index}"] [type="submit"]').click()
+    page.wait_for_url(f"**/session/{day}#e{index}")
+
+
+def _fill(page: Page, index: int, reps: str, weight: str) -> None:
+    page.locator(f'input[name="reps_{index}_0"]').fill(reps)
+    page.locator(f'input[name="weight_{index}_0"]').fill(weight)
+
+
+def test_a_blank_weight_is_an_error_on_the_card_and_survives_a_reload(
+    signed_in: Page, console_errors: list[str]
+) -> None:
+    page = signed_in
+    page.goto("/session/A")
+    _fill(page, 2, "9", "")
+    page.fill('input[name="note_2"]', "seat on 4")
+    # A 422, which Chromium logs as a failed resource load, like the login's 401.
+    with page.expect_console_message(lambda message: "422" in message.text):
+        page.locator('form[action="/session/A/2"] [type="submit"]').click()
+    console_errors.clear()
+
+    error = page.locator("#e2 .banner")
+    expect(error).to_contain_text("set 1 has reps but no weight")
+    expect(error).to_be_in_viewport()
+    expect(page.locator('input[name="weight_2_0"]')).to_be_focused()
+
+    # The page is at an address that can be reloaded, as a phone does to a
+    # discarded tab, and what was typed is still there.
+    assert urlparse(page.url).path == "/session/A"
+    page.reload()
+    expect(page.locator('input[name="reps_2_0"]')).to_have_value("9")
+    expect(page.locator('input[name="note_2"]')).to_have_value("seat on 4")
+    expect(page.locator("#e2 .banner")).to_have_count(0)
+
+    _fill(page, 2, "9", "24.25")
+    _save(page, 2)
+    expect(page.locator('input[name="weight_2_0"]')).to_have_value("24.25")
+
+
+def test_finish_leaves_when_everything_shown_is_saved(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/session/A")
+    _fill(page, 0, "9", "41.5")
+    _save(page, 0)
+    page.get_by_role("link", name="Finish").click()
+    page.wait_for_url("**/strength")
+
+
+def test_finish_warns_about_what_is_not_saved(signed_in: Page) -> None:
+    """Regression: Finish left without a word, and the typed sets were never
+    recorded."""
+    page = signed_in
+    page.goto("/session/B")
+    warning = page.locator("#unsaved")
+    expect(warning).to_be_hidden()
+    name = page.locator("#e0 .name").inner_text()
+    _fill(page, 0, "9", "40")
+    page.fill("#extra-name", "Dips")
+
+    page.get_by_role("link", name="Finish").click()
+    expect(warning).to_contain_text("2 exercises aren't saved")
+    expect(warning).to_contain_text(name)
+    expect(warning).to_contain_text("Dips")
+    expect(warning).to_contain_text("stays on this phone for today")
+    assert urlparse(page.url).path == "/session/B"
+
+    warning.get_by_role("link", name="Keep editing").click()
+    expect(page.locator("#e0")).to_be_in_viewport()
+    expect(page.locator('input[name="reps_0_0"]')).to_have_value("9")
+
+    page.get_by_role("link", name="Finish").click()
+    warning.get_by_role("link", name="Leave without saving").click()
+    page.wait_for_url("**/strength")
+
+
+def test_an_edit_to_a_saved_card_is_unsaved_until_it_is_saved(signed_in: Page) -> None:
+    """Saving another card reloads the page, which used to drop the edit."""
+    page = signed_in
+    page.goto("/session/A")
+    _fill(page, 0, "9", "41.5")
+    _save(page, 0)
+
+    _fill(page, 0, "8", "")
+    _fill(page, 1, "10", "20")
+    _save(page, 1)
+    expect(page.locator('input[name="reps_0_0"]')).to_have_value("8")
+    expect(page.locator('input[name="weight_0_0"]')).to_have_value("")
+    # Shown, so it must not sit under "saved".
+    expect(page.locator("#e0 .state")).to_have_text("\u00b7 changes not saved")
+    expect(page.locator("#e0")).not_to_have_class("card recorded")
+    expect(page.locator("#e1 .state")).to_have_text("\u00b7 saved")
+    page.get_by_role("link", name="Finish").click()
+    expect(page.locator("#unsaved")).to_contain_text("1 exercise isn't saved")
+
+    # Saved, it no longer counts, and neither does an edit put back as it was.
+    _fill(page, 0, "8", "41.5")
+    _save(page, 0)
+    _fill(page, 0, "7", "41.5")
+    _fill(page, 0, "8", "41.5")
+    page.get_by_role("link", name="Finish").click()
+    page.wait_for_url("**/strength")
+
+
+@pytest.mark.parametrize(
+    ("path", "box", "typed", "named"),
+    [
+        ("/session/B", 'input[name^="seconds_"]', "2:30", "Sandbag Lunges"),
+        ("/session/B", "#extra-name", "Dips", "Dips"),
+        ("/session/manual", "#add input[name=reps_0]", "9", "the one being added"),
+    ],
+)
+def test_finish_warns_about_the_finisher_and_an_exercise_being_added(
+    signed_in: Page, path: str, box: str, typed: str, named: str
+) -> None:
+    page = signed_in
+    page.goto(path)
+    page.locator(box).fill(typed)
+    page.get_by_role("link", name="Finish").click()
+    expect(page.locator("#unsaved")).to_contain_text(named)
+    assert urlparse(page.url).path == path
+
+
+def test_finish_says_nothing_about_boxes_emptied_again(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/session/manual")
+    page.locator("#extra-name").fill("Dips")
+    page.locator("#extra-name").fill("")
+    page.get_by_role("link", name="Finish").click()
+    page.wait_for_url("**/strength")
+
+
+def test_finish_still_warns_after_leaving_and_coming_back(signed_in: Page) -> None:
+    """Leaving anyway records nothing, and the typed exercise is still unsaved."""
+    page = signed_in
+    name = f"Dips {uuid.uuid4().hex[:6]}"
+    page.goto("/session/manual")
+    page.locator("#extra-name").fill(name)
+    page.locator("#extra-slot").fill("chest")
+    page.locator("#add input[name=reps_0]").fill("9")
+    page.get_by_role("link", name="Finish").click()
+    page.get_by_role("link", name="Leave without saving").click()
+    page.wait_for_url("**/strength")
+
+    page.goto("/session/manual")
+    expect(page.locator(".card", has_text=name).filter(has_text="9\u00d7")).to_have_count(0)
+    expect(page.locator("#extra-name")).to_have_value(name)
+    page.get_by_role("link", name="Finish").click()
+    expect(page.locator("#unsaved")).to_contain_text(name)
+
+
+def test_a_number_typed_another_way_is_not_a_change(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/session/A")
+    _fill(page, 3, "12", "5")
+    _save(page, 3)
+    page.fill('input[name="weight_3_0"]', "5.0")
+    expect(page.locator("#e3 .state")).to_have_text("\u00b7 saved")
+    page.fill('input[name="weight_3_0"]', "5.25")
+    expect(page.locator("#e3 .state")).to_have_text("\u00b7 changes not saved")
+
+
+def test_the_title_warns_and_leaving_goes_where_it_was_headed(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 375, "height": 700})
+    page.goto("/session/manual")
+    page.fill("#extra-name", "Dips")
+    leave = page.get_by_role("link", name="Leave without saving")
+    page.get_by_role("link", name="Health", exact=True).click()
+    expect(page.locator("#unsaved")).to_be_in_viewport(ratio=1)
+    # Under the header, not inside its heading.
+    expect(page.locator("header #unsaved")).to_have_count(0)
+    leave.click()
+    page.wait_for_url(lambda url: urlparse(url).path == "/")
+
+    # And the next link tapped, not the last one.
+    page.goto("/session/manual")
+    page.get_by_role("link", name="Health", exact=True).click()
+    page.get_by_role("link", name="Finish").click()
+    leave.click()
+    page.wait_for_url("**/strength")
+
+
+def test_the_link_back_to_strength_warns_too(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 375, "height": 700})
+    page.goto("/session/manual")
+    back = page.get_by_role("link", name="Strength Training")
+    page.fill("#extra-name", "Dips")
+    back.click()
+    expect(page.locator("#unsaved")).to_contain_text("Dips")
+    expect(page.locator("#unsaved")).to_be_in_viewport(ratio=1)
+    assert urlparse(page.url).path == "/session/manual"
+
+    page.fill("#extra-name", "")
+    back.click()
+    page.wait_for_url("**/strength")
+
+
+def test_back_after_a_save_shows_the_saved_card(signed_in: Page) -> None:
+    """Regression: the page from before the save came back, and Finish warned
+    about an exercise already recorded."""
+    page = signed_in
+    page.goto("/session/A")
+    _fill(page, 4, "11", "17.5")
+    _save(page, 4)
+    page.go_back()
+    expect(page.locator("#e4 .state")).to_have_text("\u00b7 saved")
+    expect(page.locator('input[name="reps_4_0"]')).to_have_value("11")
+    page.get_by_role("link", name="Finish").click()
+    page.wait_for_url("**/strength")
+
+
+def test_a_page_kept_whole_by_the_browser_reloads_when_shown_again(signed_in: Page) -> None:
+    """A phone's back/forward cache, which headless Chromium doesn't use."""
+    page = signed_in
+    page.goto("/session/A")
+    with page.expect_navigation():
+        page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+
+
+def test_add_an_exercise_says_what_is_missing_and_keeps_every_set(
+    signed_in: Page, console_errors: list[str]
+) -> None:
+    page = signed_in
+    name = f"Dips {uuid.uuid4().hex[:6]}"
+    page.goto("/session/manual")
+    form = page.locator("form#add")
+    expect(form).to_contain_text("Leave kg blank for bodyweight")
+    page.fill("#extra-name", name)
+    form.locator('input[name="reps_0"]').fill("10")
+    form.locator("#add-set").click()
+    form.locator('input[name="reps_1"]').fill("8")
+    with page.expect_console_message(lambda message: "422" in message.text):
+        form.locator('[type="submit"]').click()
+    console_errors.clear()
+    expect(form.locator(".banner")).to_contain_text("it needs a slot")
+    expect(form.locator(".banner")).to_be_in_viewport()
+
+    # A reload keeps it all, and it can be completed from there.
+    page.reload()
+    expect(form.locator(".set")).to_have_count(2)
+    expect(form.locator('input[name="reps_1"]')).to_have_value("8")
+    page.fill("#extra-slot", "chest")
+    form.locator('[type="submit"]').click()
+    expect(page.locator(".card", has_text=name)).to_contain_text("10\u00d70kg, 8\u00d70kg")
+    expect(page.locator("#extra-name")).to_have_value("")
+
+
+def test_add_set_goes_at_the_last_row(signed_in: Page) -> None:
+    """Regression: a button's own display won over `hidden`."""
+    page = signed_in
+    page.goto("/session/manual")
+    add = page.locator("#add-set")
+    rows = int(page.locator("#extra-sets").get_attribute("data-max") or 0)
+    for _ in range(rows - 1):
+        add.click()
+    expect(page.locator("#extra-sets .set")).to_have_count(rows)
+    expect(add).to_be_hidden()
+
+
+def test_a_card_says_saved_again_once_its_boxes_match_again(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/session/B")
+    _fill(page, 3, "9", "24.25")
+    page.locator("#e3 [type=submit]").click()
+    state = page.locator("#e3 .state")
+    expect(state).to_have_text("· saved")
+    page.locator("input[name=reps_3_0]").fill("10")
+    expect(state).to_have_text("· changes not saved")
+    page.locator("input[name=reps_3_0]").fill("9")
+    expect(state).to_have_text("· saved")
+
+
+def test_back_after_adding_an_exercise_gives_no_false_warning(signed_in: Page) -> None:
+    page = signed_in
+    name = f"Dips {uuid.uuid4().hex[:6]}"
+    page.goto("/session/manual")
+    page.locator("#extra-name").fill(name)
+    page.locator("#extra-slot").fill("chest")
+    page.locator("#add input[name=reps_0]").fill("9")
+    page.locator("#add [type=submit]").click()
+    page.wait_for_url("**/session/manual#add")
+    page.go_back()
+    expect(page.locator("#extra-name")).to_have_value("")
+    page.get_by_role("link", name="Finish").click()
+    page.wait_for_url("**/strength")
+
+
+def test_back_after_one_save_still_warns_about_another_card(signed_in: Page) -> None:
+    """The other side of the false warning: what really is unsaved still counts."""
+    page = signed_in
+    page.goto("/session/B")
+    _fill(page, 4, "9", "24.25")
+    page.locator("#note_5").fill("typed, not saved")
+    page.locator("#e4 [type=submit]").click()
+    page.wait_for_url("**/session/B#e4")
+    page.go_back()
+    expect(page.locator("#note_5")).to_have_value("typed, not saved")
+    page.get_by_role("link", name="Finish").click()
+    expect(page.locator("#unsaved")).to_contain_text("1 exercise isn't saved")

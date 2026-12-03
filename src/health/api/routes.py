@@ -3,6 +3,8 @@
 Server-rendered Jinja2. `POST` handlers redirect rather than render, so a reload
 after logging a session does not offer to submit it twice — which on an
 append-only log would mean a duplicate session rather than a harmless no-op.
+The exception is a session save that is refused: it renders the page again with
+what was typed (`_session_page`), and submitting that twice records nothing.
 """
 
 from __future__ import annotations
@@ -108,6 +110,15 @@ class InvalidInput(Exception):
     """A posted value that would record something wrong. Handled in
     main.create_app as a 422 with the message, so whoever typed it sees it was
     not recorded rather than a session that silently grew a bad set."""
+
+
+class CardRefused(Exception):
+    """A form on the session page that can't be saved as filled in. The page
+    shows the message on it; `fields` are the boxes to fix, first one first."""
+
+    def __init__(self, message: str, *fields: str) -> None:
+        super().__init__(message)
+        self.fields = fields
 
 
 # What a set may hold before it is refused as a typo. Not judgements of what is
@@ -431,7 +442,23 @@ def session_form(request: Request, day: str) -> Any:
     if block is None or (day not in block.days and day not in LOOSE_DAYS):
         return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
 
-    today = _today().isoformat()
+    return _session_page(request, log, block, day, _today().isoformat())
+
+
+def _session_page(
+    request: Request,
+    log: Log,
+    block: Block,
+    day: str,
+    today: str,
+    refused: tuple[int | None, CardRefused, Any] | None = None,
+) -> Any:
+    """The session form, as of `today`.
+
+    `refused` is a save that was turned down: the card's index (None for "Add
+    an exercise"), why, and the posted form, which is shown again in place of
+    what is saved.
+    """
     # Suggestions come from everything *except* today's own session. With it
     # included, saving an exercise would immediately re-suggest against the set
     # just typed in, and the card would chase itself up the rep range.
@@ -441,7 +468,7 @@ def session_form(request: Request, day: str) -> Any:
     started = log.session_on(today, day)
 
     prescribed = block.days[day].exercises if day in block.days else ()
-    cards = []
+    cards: list[dict[str, Any]] = []
     for index, exercise in enumerate(prescribed):
         previous = history.last_entry(exercise.name)
         last_entry, last_date = previous if previous else (None, "")
@@ -457,8 +484,24 @@ def session_form(request: Request, day: str) -> Any:
                 # re-saving it is an edit rather than a fresh guess.
                 "recorded": _recorded(started, exercise.name),
                 "note": log.exercise_notes.get(exercise.name, ""),
+                "refused": None,
+                "typed": {},
             }
         )
+    add: dict[str, Any] = {"refused": None, "typed": {}}
+    if refused is not None:
+        at, reason, form = refused
+        typed = {name: str(value) for name, value in form.items()}
+        (add if at is None else cards[at]).update(refused=reason, typed=typed)
+    # As many set rows as were posted, and one to start with.
+    add["rows"] = 1 + max(
+        (
+            n
+            for n in range(MAX_EXTRA_SETS)
+            if add["typed"].get(f"reps_{n}") or add["typed"].get(f"weight_{n}")
+        ),
+        default=0,
+    )
 
     # Anything logged today that is not one of the prescribed cards above —
     # every entry, for a loose day; an improvised extra, for a block day.
@@ -474,6 +517,7 @@ def session_form(request: Request, day: str) -> Any:
             "label": block.days[day].label if day in block.days else LOOSE_DAYS[day],
             "week": block.week_of(_today()),
             "cards": cards,
+            "add": add,
             "extras": extras,
             "today": today,
             "done": sum(1 for c in cards if c["recorded"]),
@@ -484,6 +528,10 @@ def session_form(request: Request, day: str) -> Any:
             "known_exercises": _known_exercise_names(log),
             "max_extra_sets": MAX_EXTRA_SETS,
         },
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT if refused else status.HTTP_200_OK,
+        # Or Back after a save shows the page from before it, from the browser's
+        # cache, with the saved exercise as unsaved.
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -511,29 +559,42 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
     form = await request.form()
     name = str(form.get("name") or "").strip()
     slot = str(form.get("slot") or "").strip()
-    if not name or not slot:
-        # Nothing worth recording without knowing what it was or where it
-        # counts toward — same "silently do nothing" choice as an empty
-        # prescribed card. Back at the form, where the draft is restored.
-        return RedirectResponse(f"/session/{day}#add", status_code=status.HTTP_303_SEE_OTHER)
-
     when = _session_date(form.get("date"))
     if form.get(f"reps_{MAX_EXTRA_SETS}") is not None:
         # Refused rather than cut short: the redirect after a save clears the
         # draft, so a dropped set would be gone from the phone as well.
         raise InvalidInput(f"At most {MAX_EXTRA_SETS} sets at once. Nothing was saved.")
     sets = []
+    no_reps = []
     for position in range(MAX_EXTRA_SETS):
         reps = _int(form.get(f"reps_{position}"))
-        if reps is None:
+        if not reps:
+            if _float(form.get(f"weight_{position}")) is not None:
+                no_reps.append(position)
             continue
         # Unlike a prescribed exercise, weight is optional here: a manually
         # added set is as likely to be pull-ups or a plank as a loaded lift,
         # and a blank weight is bodyweight, not a set that was not performed.
         sets.append(_set(reps, _float(form.get(f"weight_{position}")) or 0.0))
 
-    if not sets:
-        return RedirectResponse(f"/session/{day}#add", status_code=status.HTTP_303_SEE_OTHER)
+    missing = {
+        field: label
+        for field, label, given in (
+            ("name", "an exercise", name),
+            ("slot", "a slot", slot),
+            ("reps_0", "reps", sets or no_reps),
+        )
+        if not given
+    }
+    refusal = None
+    if missing:
+        refusal = CardRefused(f"it needs {_listed(missing.values())}.", *missing)
+    elif no_reps:
+        refusal = CardRefused(
+            f"{_sets_have(no_reps)} a weight but no reps.", *(f"reps_{n}" for n in no_reps)
+        )
+    if refusal:
+        return _session_page(request, log, block, day, when, (None, refusal, form))
 
     entry = Entry(
         slot=slot, exercise=name, sets=tuple(sets), note=str(form.get("note") or "").strip()
@@ -579,7 +640,6 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
     exercise = exercises[index]
     form = await request.form()
     when = _session_date(form.get("date"))
-    entry = _entry(exercise, index, form)
     # The card always posts its note box, prefilled with the current note, so
     # whatever arrives is the new note — including blank, which clears it.
     # Absent only from an older page still open on the phone; leave it alone.
@@ -588,10 +648,28 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
         exercise.name, ""
     )
 
-    if entry is None and not note_changed:
-        # Nothing filled in. Recording it would put a zero-rep entry into the
-        # history and drag every later suggestion down.
-        return _back(day, index, "empty")
+    try:
+        recorded = _recorded(log.session_on(when, day), exercise.name)
+        entry = _entry(exercise, index, form, recorded)
+        if entry is None and (recorded or not note_changed):
+            # Nothing filled in. Recording it would put a zero-rep entry into
+            # the history and drag every later suggestion down. A new note can
+            # be saved on its own, but not while emptying what is recorded.
+            first = f"reps_{index}_0" if exercise.tracked else f"seconds_{index}"
+            if recorded and exercise.tracked:
+                reason = "an exercise's last set can't be removed here."
+            elif recorded:
+                reason = "a recorded exercise can't be removed here."
+            elif exercise.tracked:
+                reason = "no set has any reps."
+            else:
+                reason = "enter a time or tick Done."
+            raise CardRefused(reason, first)
+    except CardRefused as exc:
+        # The page itself rather than a redirect to it, so what was typed comes
+        # back without the script's draft, and never in a URL. On the date it
+        # was for: a page opened before midnight must not move to the next day.
+        return _session_page(request, log, block, day, when, (index, exc, form))
 
     def apply(current: Log) -> Log:
         if entry is not None:
@@ -634,31 +712,70 @@ def _recorded(session: Session | None, name: str) -> Entry | None:
     return next((e for e in session.entries if e.exercise == name), None)
 
 
-def _entry(exercise: Exercise, index: int, form: Any) -> Entry | None:
+def _listed(items: Iterable[str]) -> str:
+    """`a`, `a and b`, `a, b and c`."""
+    *others, last = items
+    return f"{', '.join(others)} and {last}" if others else last
+
+
+def _sets_have(positions: list[int]) -> str:
+    """`set 2 has`, `sets 1 and 3 have`."""
+    numbers = _listed(str(position + 1) for position in positions)
+    return f"sets {numbers} have" if len(positions) > 1 else f"set {numbers} has"
+
+
+def _entry(exercise: Exercise, index: int, form: Any, recorded: Entry | None) -> Entry | None:
     """One exercise's posted fields, or None when nothing was filled in.
 
     A set with no reps is a set that was not performed — the card always renders
     the full prescription, and stopping at two sets of three is ordinary. Only
-    what was filled in is recorded.
+    what was filled in is recorded. A half-filled set, reps without a weight or
+    the reverse, is refused rather than dropped, or guessed at.
+
+    Clearing only the reps is how a set already `recorded` is removed, so its own
+    weight left behind is not half a set.
 
     The finisher is the exception to the shape rather than to the rule: it is
     timed rather than loaded, so a time on its own counts as having done it and
     the tick box is not also required.
     """
     if not exercise.tracked:
-        seconds = _seconds(form.get(f"seconds_{index}"))
+        typed = form.get(f"seconds_{index}")
+        seconds = _seconds(typed)
+        if not seconds and str(typed or "").strip():
+            raise CardRefused("enter the time as 1:30, or 90 for seconds.", f"seconds_{index}")
         if form.get(f"done_{index}") or seconds:
             return Entry(slot=exercise.slot, exercise=exercise.name, note="done", seconds=seconds)
         return None
 
     sets: list[SetLog] = []
+    no_reps: list[int] = []
+    no_weight: list[int] = []
+    was = recorded.sets if recorded else ()
     for position in range(exercise.sets):
         reps = _int(form.get(f"reps_{index}_{position}"))
         weight = _float(form.get(f"weight_{index}_{position}"))
-        if reps is None or weight is None:
-            continue
-        sets.append(_set(reps, weight))
+        if not reps:
+            # Compared as the box shows it.
+            kept = f"{was[position].weight:g}" if position < len(was) else None
+            if weight is not None and f"{weight:g}" != kept:
+                no_reps.append(position)
+        elif weight is not None:
+            sets.append(_set(reps, weight))
+        else:
+            no_weight.append(position)
 
+    problems = []
+    if no_reps:
+        problems.append(f"{_sets_have(no_reps)} a weight but no reps")
+    if no_weight:
+        problems.append(f"{_sets_have(no_weight)} reps but no weight. Enter 0 for bodyweight")
+    if problems:
+        raise CardRefused(
+            "; ".join(problems) + ".",
+            *(f"reps_{index}_{position}" for position in no_reps),
+            *(f"weight_{index}_{position}" for position in no_weight),
+        )
     if not sets:
         return None
     return Entry(slot=exercise.slot, exercise=exercise.name, sets=tuple(sets))
@@ -3143,9 +3260,8 @@ def _seconds(value: Any) -> int:
 
     Accepts what a phone keyboard makes easy mid-session: `90`, `1:30`, `2m`,
     `1m30`. A bare number is seconds, because the sheet's Rest column already
-    trained the habit of writing seconds. Anything unparseable is treated as
-    untimed rather than rejected — the finisher is optional, and losing the
-    whole session to a typo in a field nobody had to fill in would be absurd.
+    trained the habit of writing seconds. Anything unparseable is 0 as well, and
+    `_entry` refuses that when something was typed.
     """
     raw = str(value or "").strip().lower()
     if not raw:
