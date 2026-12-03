@@ -8,6 +8,17 @@
    thing in HTML, so this is a list of forms rather than one form of sections -
    which is also what lets a save be a plain submit with no JavaScript. #}
 
+{# A box's name and value: what is saved, or, on a card whose save was refused,
+   what was typed. That card's boxes then carry the saved value too, which is
+   how the script tells an unsaved edit. #}
+{% macro box(card, name, saved) -%}
+name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
+{%- if card.refused %} data-saved="{{ saved }}"
+{%- if name in card.refused.fields %} aria-invalid="true" aria-describedby="refused"{% endif %}
+{%- if name == card.refused.fields[0] %} autofocus{% endif %}
+{%- endif %}
+{%- endmacro %}
+
 {% if cards %}
 <div class="last" id="progress">{{ done }} of {{ cards | length }} recorded today</div>
 {% endif %}
@@ -16,12 +27,15 @@
 {% set e = card.exercise %}
 {% set rec = card.recorded %}
 <form method="post" action="/session/{{ day }}/{{ card.index }}"
-      class="card {% if rec %}recorded{% endif %}" id="e{{ card.index }}"
+      class="card {% if rec and not card.refused %}recorded{% endif %}" id="e{{ card.index }}"
       data-logged="{{ 1 if rec else 0 }}">
   <input type="hidden" name="date" value="{{ today }}">
 
   <div class="slot">{{ e.slot }}{% if rec %} · saved{% endif %}</div>
   <div class="name">{{ e.name }}</div>
+  {% if card.refused %}
+  <div class="banner" id="refused" role="alert">Nothing was saved: {{ card.refused }}</div>
+  {% endif %}
 
   {% if card.suggestion %}
     {% if e.rep_range_label %}
@@ -42,19 +56,17 @@
       <div class="set">
         <span>{{ position + 1 }}</span>
         <label class="field">
-          <input type="number" name="reps_{{ card.index }}_{{ position }}"
-                 value="{{ logged.reps if logged else '' }}"
+          <input type="number" {{ box(card, 'reps_%d_%d' % (card.index, position), logged.reps if logged else '') }}
                  placeholder="{{ before.reps if before else '' }}"
                  aria-label="Set {{ position + 1 }} reps"
                  inputmode="numeric" min="0" max="100">
           <span class="unit" aria-hidden="true">reps</span>
         </label>
         <label class="field">
-          <input type="number" name="weight_{{ card.index }}_{{ position }}"
-                 value="{{ '%g' % logged.weight if logged else '' }}"
+          <input type="number" {{ box(card, 'weight_%d_%d' % (card.index, position), '%g' % logged.weight if logged else '') }}
                  placeholder="{{ '%g' % before.weight if before else '' }}"
                  aria-label="Set {{ position + 1 }} weight in kg"
-                 inputmode="decimal" step="0.5" min="0" max="500">
+                 inputmode="decimal" step="0.25" min="0" max="500">
           <span class="unit" aria-hidden="true">kg</span>
         </label>
       </div>
@@ -63,8 +75,8 @@
     {# Prefilled with the current note, so saving the card re-posts it as-is,
        and editing or clearing it replaces it - it lasts until overwritten. #}
     <label class="slot" for="note_{{ card.index }}" style="display:block;margin-top:10px">Note for next time</label>
-    <input type="text" id="note_{{ card.index }}" name="note_{{ card.index }}"
-           value="{{ card.note }}" placeholder="seat height, grip, how it felt" autocomplete="off">
+    <input type="text" id="note_{{ card.index }}"
+           {{ box(card, 'note_%d' % card.index, card.note) }} placeholder="seat height, grip, how it felt" autocomplete="off">
 
     <div class="actions">
       <button type="submit" class="small">{% if rec %}Update{% else %}Save{% endif %}</button>
@@ -74,21 +86,22 @@
     <div class="sets">
       <div class="set">
         <span>time</span>
-        <input type="text" name="seconds_{{ card.index }}" aria-label="Time"
-               value="{{ rec.time_label if rec and rec.seconds else '' }}"
+        <input type="text" {{ box(card, 'seconds_%d' % card.index, rec.time_label if rec and rec.seconds else '') }}
+               aria-label="Time"
                placeholder="{{ card.last.time_label if card.last and card.last.time_label else '' }}"
                inputmode="numeric" autocomplete="off">
       </div>
     </div>
     <label class="last">
       <input type="checkbox" name="done_{{ card.index }}" value="1"
-             {% if rec %}checked{% endif %}> Done
+             {# Refused means it was not ticked. #}
+             {% if card.refused %}data-saved="{{ 1 if rec else '' }}"{% elif rec %}checked{% endif %}> Done
     </label>
     {# Prefilled with the current note, so saving the card re-posts it as-is,
        and editing or clearing it replaces it - it lasts until overwritten. #}
     <label class="slot" for="note_{{ card.index }}" style="display:block;margin-top:10px">Note for next time</label>
-    <input type="text" id="note_{{ card.index }}" name="note_{{ card.index }}"
-           value="{{ card.note }}" placeholder="seat height, grip, how it felt" autocomplete="off">
+    <input type="text" id="note_{{ card.index }}"
+           {{ box(card, 'note_%d' % card.index, card.note) }} placeholder="seat height, grip, how it felt" autocomplete="off">
     <div class="actions">
       <button type="submit" class="small">{% if rec %}Update{% else %}Save{% endif %}</button>
     </div>
@@ -141,7 +154,7 @@
         </label>
         <label class="field">
           <input type="number" name="weight_0" aria-label="Set 1 weight in kg"
-                 inputmode="decimal" step="0.5" min="0" max="500">
+                 inputmode="decimal" step="0.25" min="0" max="500">
           <span class="unit" aria-hidden="true">kg</span>
         </label>
       </div>
@@ -154,7 +167,15 @@
   <button type="submit" class="small">Add exercise</button>
 </form>
 
-<a class="btn ghost small" href="/strength" style="margin-top:20px">Finish</a>
+{# Filled in and shown by the script when Finish would leave something behind. #}
+<div class="banner" id="unsaved" role="alert" style="margin-top:20px" hidden>
+  <div id="unsaved-text"></div>
+  <div class="actions">
+    <a class="btn small" id="unsaved-back">Go back</a>
+    <a class="btn ghost small" href="/strength">Leave without saving</a>
+  </div>
+</div>
+<a class="btn ghost small" id="finish" href="/strength" style="margin-top:20px">Finish</a>
 
 <script nonce="{{ request.state.csp_nonce }}">
 // Keep what has been typed on the phone until the session is actually saved.
@@ -199,17 +220,61 @@
     });
   }
 
-  // `?added=1` has done its job once the draft is dropped. Left in the
-  // address, a reload would drop the draft of the next exercise too.
+  // Which form the server just saved: its draft has landed. `saved` and
+  // `added` have done their job once that is dropped. Left in the address, a
+  // reload would drop what is typed next too. A refused save is served from
+  // the address it was posted to, which a reload could not open.
   var query = new URLSearchParams(window.location.search);
-  if (query.has('added') && window.history.replaceState) {
+  var saved = query.has('added') ? 'add' : 'e' + query.get('saved');
+  var refused = document.getElementById('refused');
+  if (window.history.replaceState && (refused || query.has('added') || query.has('saved'))) {
     query.delete('added');
+    query.delete('saved');
     var rest = query.toString();
-    window.history.replaceState(
-      null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+    window.history.replaceState(null, '',
+      {{ ('/session/' ~ day) | tojson }} + (rest ? '?' + rest : '') + window.location.hash);
   }
 
-  document.querySelectorAll('form[action^="/session/"]').forEach(setUp);
+  // What a box holds, and what the server has for it. They differ only when
+  // something typed is not saved.
+  function current(input) {
+    return input.type === 'checkbox' ? (input.checked ? '1' : '') : input.value;
+  }
+  function stored(input) {
+    if (input.dataset.saved !== undefined) { return input.dataset.saved; }
+    return input.type === 'checkbox' ? (input.defaultChecked ? '1' : '') : input.defaultValue;
+  }
+  function unsaved(form) {
+    var fields = {};
+    form.querySelectorAll('input').forEach(function (input) {
+      if (input.name === 'date' || !input.name) { return; }
+      if (current(input) !== stored(input)) { fields[input.name] = current(input); }
+    });
+    return fields;
+  }
+
+  var forms = Array.from(document.querySelectorAll('form[action^="/session/"]'));
+  forms.forEach(setUp);
+  if (refused) { refused.scrollIntoView({ block: 'center' }); }
+
+  // Finish only leaves: each card is saved by its own button. So it says what
+  // would be left behind first.
+  document.getElementById('finish').addEventListener('click', function (event) {
+    var left = forms.filter(function (form) { return Object.keys(unsaved(form)).length; });
+    var warning = document.getElementById('unsaved');
+    warning.hidden = !left.length;
+    if (!left.length) { return; }
+    event.preventDefault();
+    var names = left.map(function (form) {
+      var name = form.querySelector('.name');
+      return name ? name.textContent : form.elements.name.value.trim() || 'the one being added';
+    });
+    document.getElementById('unsaved-text').textContent =
+      (left.length === 1 ? "1 exercise isn't saved: " : left.length + " exercises aren't saved: ")
+      + names.join(', ') + '.';
+    document.getElementById('unsaved-back').href = '#' + left[0].id;
+    warning.scrollIntoView({ block: 'nearest' });
+  });
 
   function setUp(form) {
   var key = 'gymlog:draft:' + form.getAttribute('action');
@@ -231,21 +296,18 @@
 
   // The server says today's session for this day is already recorded, so the
   // draft has landed. Asked of the server rather than cleared on submit: a save
-  // that lost its race leaves the draft intact to try again.
-  if (form.dataset.logged === '1') { drop(); }
+  // that lost its race leaves the draft intact to try again. An edit to a card
+  // already recorded lands only when that card is saved again, not when the
+  // page reloads because another one was.
+  var logged = form.dataset.logged === '1';
+  var edited = (read() || {}).edit;
+  if (form.id === saved || (logged && !edited)) { drop(); }
 
   function save() {
-    var fields = {};
-    form.querySelectorAll('input').forEach(function (input) {
-      if (input.name === 'date' || !input.name) { return; }
-      if (input.type === 'checkbox') {
-        if (input.checked) { fields[input.name] = '1'; }
-      } else if (input.value !== '') {
-        fields[input.name] = input.value;
-      }
-    });
-    if (Object.keys(fields).length) { write({ date: dateField.value, fields: fields }); }
-    else { drop(); }
+    var fields = unsaved(form);
+    if (Object.keys(fields).length) {
+      write({ date: dateField.value, fields: fields, edit: logged && form.id !== 'add' });
+    } else { drop(); }
   }
 
   function restore() {
@@ -268,13 +330,14 @@
     Object.keys(draft.fields || {}).forEach(function (name) {
       var input = form.querySelector('[name="' + name.replace(/"/g, '\\"') + '"]');
       if (!input) { return; }
-      if (input.type === 'checkbox') { input.checked = true; } else { input.value = draft.fields[name]; }
+      if (input.type === 'checkbox') { input.checked = draft.fields[name] === '1'; } else { input.value = draft.fields[name]; }
       count += 1;
     });
     if (count && banner) { banner.hidden = false; }
   }
 
-  restore();
+  // A refused card comes back with what was typed already in it.
+  if (refused && form.contains(refused)) { save(); } else { restore(); }
   form.addEventListener('input', save);
   form.addEventListener('change', save);
   }
