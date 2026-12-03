@@ -419,6 +419,49 @@ def test_a_set_with_no_reps_needs_no_weight(client, seeded, reps):
     assert len(store.load()[0].sessions[0].entries[0].sets) == 1
 
 
+def test_a_set_with_a_weight_but_no_reps_is_refused(client, seeded):
+    """Regression: the set was dropped and the card said "saved"."""
+    login(client)
+    before = store.load_raw(store.BLOB_NAME)
+    response = client.post(
+        "/session/A/0",
+        data={"reps_0_0": "12", "weight_0_0": "7.5", "reps_0_1": "", "weight_0_1": "7.5"},
+    )
+    assert response.status_code == 422
+    assert store.load_raw(store.BLOB_NAME) == before
+    card = _card(response.text, "Cable Flyes")
+    assert "Nothing was saved: set 2 has a weight but no reps." in card
+    assert "autofocus" in _box(card, "reps_0_1")
+
+
+def test_both_kinds_of_half_filled_set_are_named_together(client, seeded):
+    login(client)
+    response = client.post("/session/A/0", data={"reps_0_0": "12", "weight_0_1": "7.5"})
+    assert (
+        "set 2 has a weight but no reps; set 1 has reps but no weight. Enter 0 for bodyweight."
+        in _card(response.text, "Cable Flyes")
+    )
+
+
+@pytest.mark.parametrize(("weight", "removed"), [("8", True), ("9", False)])
+def test_clearing_only_the_reps_of_a_recorded_set_removes_it(client, seeded, weight, removed):
+    login(client)
+    when = date.today().isoformat()
+    sets = {"reps_0_0": "12", "weight_0_0": "7.5", "reps_0_1": "11", "weight_0_1": "8"}
+    client.post("/session/A/0", data={"date": when, **sets})
+    response = client.post(
+        "/session/A/0", data={"date": when, **sets, "reps_0_1": "", "weight_0_1": weight}
+    )
+    assert response.status_code == (303 if removed else 422)
+    assert len(store.load()[0].sessions[0].entries[0].sets) == (1 if removed else 2)
+
+
+def test_the_session_page_is_never_served_stale(client, seeded):
+    """Regression: Back after a save showed the page from before it."""
+    login(client)
+    assert client.get("/session/A").headers["cache-control"] == "no-store"
+
+
 def test_a_weight_of_zero_is_bodyweight(client, seeded):
     login(client)
     response = client.post("/session/A/0", data={"reps_0_0": "12", "weight_0_0": "0"})
@@ -1228,10 +1271,33 @@ def test_a_manual_exercise_with_sets_past_the_ceiling_is_refused_not_cut_short(c
     assert store.load()[0].sessions == ()
 
 
-def test_a_manual_exercise_not_recorded_goes_back_to_the_form(client, seeded):
+@pytest.mark.parametrize(
+    ("posted", "missing", "first"),
+    [
+        ({}, "it needs an exercise, a slot and reps.", "name"),
+        ({"name": "Plank", "reps_0": "10"}, "it needs a slot.", "slot"),
+        ({"name": "Plank", "slot": "core", "note": "x"}, "it needs reps.", "reps_0"),
+        (
+            {"name": "Dips", "slot": "chest", "reps_0": "9", "weight_1": "20"},
+            "set 2 has a weight but no reps.",
+            "reps_1",
+        ),
+    ],
+)
+def test_a_manual_exercise_not_recorded_says_what_is_missing(
+    client, seeded, posted, missing, first
+):
+    """Regression: the page reloaded without a word."""
     login(client)
-    response = client.post("/session/manual/extra", data={"name": "Plank", "slot": "core"})
-    assert response.headers["location"] == "/session/manual#add"
+    before = store.load_raw(store.BLOB_NAME)
+    response = client.post("/session/manual/extra", data=posted)
+    assert response.status_code == 422
+    assert store.load_raw(store.BLOB_NAME) == before
+    form = response.text[response.text.index('action="/session/manual/extra"') :]
+    assert f"Nothing was saved: {missing}" in form
+    assert "autofocus" in _box(form, first)
+    for name, value in posted.items():
+        assert _box(form, name)["value"] == value
 
 
 def test_the_add_exercise_form_starts_with_one_set_and_can_add_more(client, seeded):
@@ -6607,3 +6673,179 @@ def test_tester_days_are_newest_first_and_every_day_is_there(client, seeded):
     login(client)
     page = client.get("/fitness/days").text
     assert page.index("3333 steps") < page.index("2222 steps") < page.index("1111 steps")
+
+
+# --- logging a session: half-filled sets and 0.25 kg steps (black-box) ---------
+
+
+def _typed_value(page: str, name: str) -> str:
+    """What the number box called `name` holds."""
+    tag = re.search(rf'<input[^>]*\bname="{name}"[^>]*>', page)
+    assert tag, f"no box called {name}"
+    value = re.search(r'\bvalue="([^"]*)"', tag[0])
+    return html.unescape(value[1]) if value else ""
+
+
+def _two_lifts() -> None:
+    store.save(
+        Log(
+            blocks=(
+                block(
+                    "2026-09-01",
+                    exercise(slot="chest", name="Cable Flyes"),
+                    exercise(slot="back", name="Lat Pulldown"),
+                ),
+            )
+        )
+    )
+
+
+@pytest.mark.parametrize("weight", ["", "   ", None], ids=["blank", "spaces", "absent"])
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_any_set_with_reps_and_no_weight_saves_nothing_at_all(client, weight, position):
+    _two_lifts()
+    login(client)
+    before = store.load_raw(store.BLOB_NAME)
+    form = {"date": date.today().isoformat(), "note_0": "seat on 4"}
+    for n in range(3):
+        form |= {f"reps_0_{n}": str(12 - n), f"weight_0_{n}": "24.25"}
+    if weight is None:
+        del form[f"weight_0_{position}"]
+    else:
+        form[f"weight_0_{position}"] = weight
+
+    response = client.post("/session/A/0", data=form)
+
+    assert store.load_raw(store.BLOB_NAME) == before
+    page = response.text
+    for n in range(3):
+        assert _typed_value(page, f"reps_0_{n}") == str(12 - n)
+        assert _typed_value(page, f"weight_0_{n}").strip() == ("" if n == position else "24.25")
+    assert _typed_value(page, "note_0") == "seat on 4"
+
+
+def test_the_missing_weight_error_is_on_its_own_card_only(client):
+    _two_lifts()
+    login(client)
+    clean = client.get("/session/A").text
+    page = client.post(
+        "/session/A/1", data={"date": date.today().isoformat(), "reps_1_0": "8"}
+    ).text
+    assert "no weight" in _card(page, "Lat Pulldown")
+    assert "no weight" not in _card(page, "Cable Flyes")
+    assert "no weight" not in clean
+    assert "· saved" not in _card(page, "Lat Pulldown")
+
+
+def test_a_half_filled_update_leaves_what_was_already_saved_alone(client):
+    _two_lifts()
+    login(client)
+    when = date.today().isoformat()
+    client.post("/session/A/0", data={"date": when, "reps_0_0": "12", "weight_0_0": "20"})
+    before = store.load_raw(store.BLOB_NAME)
+    page = client.post(
+        "/session/A/0",
+        data={
+            "date": when,
+            "reps_0_0": "11",
+            "weight_0_0": "24.25",
+            "reps_0_1": "10",
+            "weight_0_1": "",
+        },
+    ).text
+    assert store.load_raw(store.BLOB_NAME) == before
+    # What was typed, not what was saved before it.
+    assert _typed_value(page, "reps_0_0") == "11"
+    assert _typed_value(page, "weight_0_0") == "24.25"
+    assert _typed_value(page, "reps_0_1") == "10"
+
+
+def test_typed_text_comes_back_escaped_after_a_refused_save(client):
+    _two_lifts()
+    login(client)
+    typed = '"><script>alert(1)</script> siège é'
+    page = client.post("/session/A/0", data={"reps_0_0": "8", "note_0": typed}).text
+    assert "<script>alert(1)" not in page
+    assert _typed_value(page, "note_0") == typed
+
+
+def test_a_refused_save_still_needs_signing_in(client):
+    _two_lifts()
+    response = client.post("/session/A/0", data={"reps_0_0": "8"})
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+def test_zero_is_a_weight_and_a_set_without_reps_was_not_performed(client):
+    _two_lifts()
+    login(client)
+    response = client.post(
+        "/session/A/0",
+        data={
+            "date": date.today().isoformat(),
+            "reps_0_0": "12",
+            "weight_0_0": "0",
+            "reps_0_1": "",
+            "weight_0_1": "",
+            "reps_0_2": "0",
+            "weight_0_2": "",
+        },
+    )
+    assert response.status_code == 303
+    assert store.load()[0].sessions[0].entries[0].sets == (SetLog(reps=12, weight=0.0),)
+
+
+@pytest.mark.parametrize("typed", ["24.25", "0.25", "102.75", "499.75"])
+def test_a_quarter_kilo_weight_is_kept_exactly_everywhere(client, typed):
+    _two_lifts()
+    login(client)
+    when = date.today().isoformat()
+    client.post("/session/A/0", data={"date": when, "reps_0_0": "9", "weight_0_0": typed})
+    client.post(
+        "/session/A/extra",
+        data={"date": when, "name": "Face Pulls", "slot": "back", "reps_0": "9", "weight_0": typed},
+    )
+    entries = store.load()[0].sessions[0].entries
+    assert [e.sets[0].weight for e in entries] == [float(typed)] * 2
+
+    page = client.get("/session/A").text
+    assert _typed_value(page, "weight_0_0") == typed
+    assert f"9&times;{typed}kg" in page
+    detail = client.get(f"/sessions/view?date={when}&day=A").text
+    assert detail.count(f"{typed}kg") >= 2
+    assert f"{typed}kg" in client.get("/exercise?name=Cable%20Flyes").text
+
+
+def test_every_weight_box_takes_quarter_kilo_steps(client):
+    _two_lifts()
+    login(client)
+    for path in ("/session/A", "/session/manual"):
+        boxes = re.findall(r'<input[^>]*name="weight_[^>]*>', client.get(path).text)
+        assert boxes
+        assert all('step="0.25"' in box for box in boxes)
+
+
+def test_add_an_exercise_still_takes_a_blank_weight_as_bodyweight(client):
+    _two_lifts()
+    login(client)
+    response = client.post(
+        "/session/A/extra",
+        data={"name": "Dips", "slot": "chest", "reps_0": "10", "weight_0": "", "reps_1": "8"},
+    )
+    assert response.status_code == 303
+    assert store.load()[0].sessions[0].entries[0].sets == (SetLog(10, 0.0), SetLog(8, 0.0))
+
+
+def test_a_refused_update_does_not_call_the_card_saved(client):
+    """The card said "saved" while a set was dropped. The same card re-saved
+    half-filled must not say it beside the refusal."""
+    _two_lifts()
+    login(client)
+    when = date.today().isoformat()
+    client.post("/session/A/0", data={"date": when, "reps_0_0": "12", "weight_0_0": "20"})
+    page = client.post("/session/A/0", data={"date": when, "reps_0_0": "12"}).text
+    card = _card(page, "Cable Flyes")
+    # "Your changes", because what was saved before is still there.
+    assert "Your changes weren't saved: set 1 has reps but no weight" in html.unescape(card)
+    assert "· saved" not in card
+    assert "· changes not saved" in card

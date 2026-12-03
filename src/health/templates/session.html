@@ -19,6 +19,9 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {%- endif %}
 {%- endmacro %}
 
+{# No form restores its boxes itself (`autocomplete="off"`): what they hold is
+   what the server sent plus the script's draft. #}
+
 {% if cards %}
 <div class="last" id="progress">{{ done }} of {{ cards | length }} recorded today</div>
 {% endif %}
@@ -28,13 +31,14 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {% set rec = card.recorded %}
 <form method="post" action="/session/{{ day }}/{{ card.index }}"
       class="card {% if rec and not card.refused %}recorded{% endif %}" id="e{{ card.index }}"
-      data-logged="{{ 1 if rec else 0 }}">
+      data-logged="{{ 1 if rec else 0 }}" autocomplete="off">
   <input type="hidden" name="date" value="{{ today }}">
 
-  <div class="slot">{{ e.slot }}{% if rec %} · saved{% endif %}</div>
+  <div class="slot">{{ e.slot }}{% if rec %} <span class="state">· {{ 'changes not saved' if card.refused else 'saved' }}</span>{% endif %}</div>
   <div class="name">{{ e.name }}</div>
   {% if card.refused %}
-  <div class="banner" id="refused" role="alert">Nothing was saved: {{ card.refused }}</div>
+  <div class="banner" id="refused" role="alert">
+    {%- if rec %}Your changes weren't saved{% else %}Nothing was saved{% endif %}: {{ card.refused }}</div>
   {% endif %}
 
   {% if card.suggestion %}
@@ -130,48 +134,56 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
    form logged, so the script drops its draft and the boxes start empty for
    the next exercise. #}
 <form method="post" action="/session/{{ day }}/extra" id="add"
-      data-logged="{{ 1 if request.query_params.get('added') else 0 }}">
+      data-logged="{{ 1 if request.query_params.get('added') else 0 }}" autocomplete="off">
   <input type="hidden" name="date" value="{{ today }}">
   <div class="card">
+    {% if add.refused %}
+    <div class="banner" id="refused" role="alert">Nothing was saved: {{ add.refused }}</div>
+    {% endif %}
     <label class="slot" for="extra-name">Exercise</label>
-    <input type="text" id="extra-name" name="name" list="known-exercises" autocomplete="off">
+    <input type="text" id="extra-name" {{ box(add, 'name', '') }} list="known-exercises" autocomplete="off">
     <datalist id="known-exercises">
       {% for name in known_exercises %}<option value="{{ name }}">{% endfor %}
     </datalist>
     <label class="slot" for="extra-slot" style="display:block;margin-top:10px">Slot</label>
-    <input type="text" id="extra-slot" name="slot" list="known-slots" autocomplete="off">
+    <input type="text" id="extra-slot" {{ box(add, 'slot', '') }} list="known-slots" autocomplete="off">
     <datalist id="known-slots">
       {% for s in slots %}<option value="{{ s }}">{% endfor %}
     </datalist>
     {# One set to start with; "Add set" copies the row, up to max_extra_sets. #}
     <div class="sets" id="extra-sets" style="margin-top:10px" data-max="{{ max_extra_sets }}">
+      {% for position in range(add.rows) %}
       <div class="set">
-        <span>1</span>
+        <span>{{ position + 1 }}</span>
         <label class="field">
-          <input type="number" name="reps_0" aria-label="Set 1 reps"
+          <input type="number" {{ box(add, 'reps_%d' % position, '') }} aria-label="Set {{ position + 1 }} reps"
                  inputmode="numeric" min="0" max="100">
           <span class="unit" aria-hidden="true">reps</span>
         </label>
         <label class="field">
-          <input type="number" name="weight_0" aria-label="Set 1 weight in kg"
+          <input type="number" {{ box(add, 'weight_%d' % position, '') }} aria-label="Set {{ position + 1 }} weight in kg"
+                 aria-describedby="bodyweight"
                  inputmode="decimal" step="0.25" min="0" max="500">
           <span class="unit" aria-hidden="true">kg</span>
         </label>
       </div>
+      {% endfor %}
     </div>
+    <div class="last" id="bodyweight" style="margin:6px 0 0;text-align:right">Leave kg blank for bodyweight</div>
     {# Hidden until the script that adds rows has run, so it is never a dead button. #}
     <button type="button" class="btn ghost small" id="add-set" style="margin-top:8px" hidden>Add set</button>
     <label class="slot" for="extra-note" style="display:block;margin-top:10px">Note (optional)</label>
-    <input type="text" id="extra-note" name="note" autocomplete="off">
+    <input type="text" id="extra-note" {{ box(add, 'note', '') }} autocomplete="off">
   </div>
   <button type="submit" class="small">Add exercise</button>
 </form>
 
-{# Filled in and shown by the script when Finish would leave something behind. #}
-<div class="banner" id="unsaved" role="alert" style="margin-top:20px" hidden>
+{# Filled in and shown by the script, beside whichever link was tapped, when
+   leaving would leave something unsaved. #}
+<div class="banner" id="unsaved" role="alert" style="margin-top:12px" hidden>
   <div id="unsaved-text"></div>
   <div class="actions">
-    <a class="btn small" id="unsaved-back">Go back</a>
+    <a class="btn small" id="unsaved-back">Keep editing</a>
     <a class="btn ghost small" href="/strength">Leave without saving</a>
   </div>
 </div>
@@ -207,33 +219,43 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
       input.setAttribute('aria-label',
         input.getAttribute('aria-label').replace(/\d+/, String(position + 1)));
       input.value = '';
+      // The first row's error, if it has one, is not this row's.
+      if (input.hasAttribute('aria-invalid')) {
+        ['aria-invalid', 'aria-describedby', 'autofocus'].forEach(function (name) {
+          input.removeAttribute(name);
+        });
+      }
     });
     sets.appendChild(row);
     if (position + 1 >= Number(sets.dataset.max)) { addSetButton.hidden = true; }
     return row;
   }
   if (sets && addSetButton) {
-    addSetButton.hidden = false;
+    addSetButton.hidden = sets.querySelectorAll('.set').length >= Number(sets.dataset.max);
     addSetButton.addEventListener('click', function () {
       var row = addSet();
       if (row) { row.querySelector('input').focus(); }
     });
   }
 
-  // Which form the server just saved: its draft has landed. `saved` and
-  // `added` have done their job once that is dropped. Left in the address, a
-  // reload would drop what is typed next too. A refused save is served from
-  // the address it was posted to, which a reload could not open.
+  // Which form the server just saved: its draft has landed. (`noted` saved the
+  // note alone, so the card goes back to its recorded sets.) These have done
+  // their job once that is dropped. Left in the address, a reload would drop
+  // what is typed next too. A refused save is served from the address it was
+  // posted to, which a reload could not open.
   var query = new URLSearchParams(window.location.search);
-  var saved = query.has('added') ? 'add' : 'e' + query.get('saved');
+  var saved = query.has('added') ? 'add' : 'e' + (query.get('saved') || query.get('noted'));
   var refused = document.getElementById('refused');
-  if (window.history.replaceState && (refused || query.has('added') || query.has('saved'))) {
-    query.delete('added');
-    query.delete('saved');
-    var rest = query.toString();
+  if (window.history.replaceState && (refused || query.toString())) {
     window.history.replaceState(null, '',
-      {{ ('/session/' ~ day) | tojson }} + (rest ? '?' + rest : '') + window.location.hash);
+      {{ ('/session/' ~ day) | tojson }} + window.location.hash);
   }
+
+  // A page the browser kept whole and shows again on Back may be from before a
+  // save. What was typed and not saved is in the draft.
+  window.addEventListener('pageshow', function (event) {
+    if (event.persisted) { window.location.reload(); }
+  });
 
   // What a box holds, and what the server has for it. They differ only when
   // something typed is not saved.
@@ -257,9 +279,15 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   forms.forEach(setUp);
   if (refused) { refused.scrollIntoView({ block: 'center' }); }
 
-  // Finish only leaves: each card is saved by its own button. So it says what
-  // would be left behind first.
-  document.getElementById('finish').addEventListener('click', function (event) {
+  // Finish and the link at the top only leave: each card is saved by its own
+  // button. So they say what isn't saved first.
+  document.querySelectorAll('.back, #finish').forEach(function (link) {
+    link.addEventListener('click', warn);
+  });
+  document.getElementById('unsaved-back').addEventListener('click', function () {
+    document.getElementById('unsaved').hidden = true;
+  });
+  function warn(event) {
     var left = forms.filter(function (form) { return Object.keys(unsaved(form)).length; });
     var warning = document.getElementById('unsaved');
     warning.hidden = !left.length;
@@ -271,10 +299,11 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
     });
     document.getElementById('unsaved-text').textContent =
       (left.length === 1 ? "1 exercise isn't saved: " : left.length + " exercises aren't saved: ")
-      + names.join(', ') + '.';
+      + names.join(', ') + '. What you typed stays on this phone for today.';
     document.getElementById('unsaved-back').href = '#' + left[0].id;
+    event.currentTarget.insertAdjacentElement('afterend', warning);
     warning.scrollIntoView({ block: 'nearest' });
-  });
+  }
 
   function setUp(form) {
   var key = 'gymlog:draft:' + form.getAttribute('action');
@@ -301,6 +330,15 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   var logged = form.dataset.logged === '1';
   var edited = (read() || {}).edit;
   if (form.id === saved || (logged && !edited)) { drop(); }
+
+  // "Saved" only while the boxes hold what is recorded.
+  function label() {
+    var state = form.querySelector('.state');
+    if (!state) { return; }
+    var same = !Object.keys(unsaved(form)).length;
+    state.textContent = same ? '· saved' : '· changes not saved';
+    form.classList.toggle('recorded', same);
+  }
 
   function save() {
     var fields = unsaved(form);
@@ -335,8 +373,10 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 
   // A refused card comes back with what was typed already in it.
   if (refused && form.contains(refused)) { save(); } else { restore(); }
-  form.addEventListener('input', save);
-  form.addEventListener('change', save);
+  label();
+  ['input', 'change'].forEach(function (type) {
+    form.addEventListener(type, function () { save(); label(); });
+  });
   }
 })();
 </script>

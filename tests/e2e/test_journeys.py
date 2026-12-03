@@ -530,9 +530,10 @@ def test_finish_warns_about_what_is_not_saved(signed_in: Page) -> None:
     expect(warning).to_contain_text("2 exercises aren't saved")
     expect(warning).to_contain_text(name)
     expect(warning).to_contain_text("Dips")
+    expect(warning).to_contain_text("stays on this phone for today")
     assert urlparse(page.url).path == "/session/B"
 
-    warning.get_by_role("link", name="Go back").click()
+    warning.get_by_role("link", name="Keep editing").click()
     expect(page.locator("#e0")).to_be_in_viewport()
     expect(page.locator('input[name="reps_0_0"]')).to_have_value("9")
 
@@ -553,6 +554,10 @@ def test_an_edit_to_a_saved_card_is_unsaved_until_it_is_saved(signed_in: Page) -
     _save(page, 1)
     expect(page.locator('input[name="reps_0_0"]')).to_have_value("8")
     expect(page.locator('input[name="weight_0_0"]')).to_have_value("")
+    # Shown, so it must not sit under "saved".
+    expect(page.locator("#e0 .state")).to_have_text("\u00b7 changes not saved")
+    expect(page.locator("#e0")).not_to_have_class("card recorded")
+    expect(page.locator("#e1 .state")).to_have_text("\u00b7 saved")
     page.get_by_role("link", name="Finish").click()
     expect(page.locator("#unsaved")).to_contain_text("1 exercise isn't saved")
 
@@ -563,3 +568,143 @@ def test_an_edit_to_a_saved_card_is_unsaved_until_it_is_saved(signed_in: Page) -
     _fill(page, 0, "8", "41.5")
     page.get_by_role("link", name="Finish").click()
     page.wait_for_url("**/strength")
+
+
+@pytest.mark.parametrize(
+    ("path", "box", "typed", "named"),
+    [
+        ("/session/B", 'input[name^="seconds_"]', "2:30", "Sandbag Lunges"),
+        ("/session/B", "#extra-name", "Dips", "Dips"),
+        ("/session/manual", "#add input[name=reps_0]", "9", "the one being added"),
+    ],
+)
+def test_finish_warns_about_the_finisher_and_an_exercise_being_added(
+    signed_in: Page, path: str, box: str, typed: str, named: str
+) -> None:
+    page = signed_in
+    page.goto(path)
+    page.locator(box).fill(typed)
+    page.get_by_role("link", name="Finish").click()
+    expect(page.locator("#unsaved")).to_contain_text(named)
+    assert urlparse(page.url).path == path
+
+
+def test_finish_says_nothing_about_boxes_emptied_again(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/session/manual")
+    page.locator("#extra-name").fill("Dips")
+    page.locator("#extra-name").fill("")
+    page.get_by_role("link", name="Finish").click()
+    page.wait_for_url("**/strength")
+
+
+def test_finish_still_warns_after_leaving_and_coming_back(signed_in: Page) -> None:
+    """Leaving anyway records nothing, and the typed exercise is still unsaved."""
+    page = signed_in
+    name = f"Dips {uuid.uuid4().hex[:6]}"
+    page.goto("/session/manual")
+    page.locator("#extra-name").fill(name)
+    page.locator("#extra-slot").fill("chest")
+    page.locator("#add input[name=reps_0]").fill("9")
+    page.get_by_role("link", name="Finish").click()
+    page.get_by_role("link", name="Leave without saving").click()
+    page.wait_for_url("**/strength")
+
+    page.goto("/session/manual")
+    expect(page.locator(".card", has_text=name).filter(has_text="9\u00d7")).to_have_count(0)
+    expect(page.locator("#extra-name")).to_have_value(name)
+    page.get_by_role("link", name="Finish").click()
+    expect(page.locator("#unsaved")).to_contain_text(name)
+
+
+def test_saving_only_a_note_shows_the_recorded_sets_again(signed_in: Page) -> None:
+    """Regression: the emptied boxes came back over the sets still recorded."""
+    page = signed_in
+    page.goto("/session/A")
+    _fill(page, 3, "12", "5")
+    _save(page, 3)
+    page.goto("/session/A")
+    _fill(page, 3, "", "")
+    page.fill("#note_3", f"pulley {uuid.uuid4().hex[:6]}")
+    _save(page, 3)
+    expect(page.locator('input[name="reps_3_0"]')).to_have_value("12")
+    expect(page.locator('input[name="weight_3_0"]')).to_have_value("5")
+    expect(page.locator("#e3 .state")).to_have_text("\u00b7 saved")
+
+
+def test_the_link_back_to_strength_warns_too(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 375, "height": 700})
+    page.goto("/session/manual")
+    back = page.get_by_role("link", name="Strength Training")
+    page.fill("#extra-name", "Dips")
+    back.click()
+    expect(page.locator("#unsaved")).to_contain_text("Dips")
+    expect(page.locator("#unsaved")).to_be_in_viewport(ratio=1)
+    assert urlparse(page.url).path == "/session/manual"
+
+    page.fill("#extra-name", "")
+    back.click()
+    page.wait_for_url("**/strength")
+
+
+def test_back_after_a_save_shows_the_saved_card(signed_in: Page) -> None:
+    """Regression: the page from before the save came back, and Finish warned
+    about an exercise already recorded."""
+    page = signed_in
+    page.goto("/session/A")
+    _fill(page, 4, "11", "17.5")
+    _save(page, 4)
+    page.go_back()
+    expect(page.locator("#e4 .state")).to_have_text("\u00b7 saved")
+    expect(page.locator('input[name="reps_4_0"]')).to_have_value("11")
+    page.get_by_role("link", name="Finish").click()
+    page.wait_for_url("**/strength")
+
+
+def test_a_page_kept_whole_by_the_browser_reloads_when_shown_again(signed_in: Page) -> None:
+    """A phone's back/forward cache, which headless Chromium doesn't use."""
+    page = signed_in
+    page.goto("/session/A")
+    with page.expect_navigation():
+        page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+
+
+def test_add_an_exercise_says_what_is_missing_and_keeps_every_set(
+    signed_in: Page, console_errors: list[str]
+) -> None:
+    page = signed_in
+    name = f"Dips {uuid.uuid4().hex[:6]}"
+    page.goto("/session/manual")
+    form = page.locator("form#add")
+    expect(form).to_contain_text("Leave kg blank for bodyweight")
+    page.fill("#extra-name", name)
+    form.locator('input[name="reps_0"]').fill("10")
+    form.locator("#add-set").click()
+    form.locator('input[name="reps_1"]').fill("8")
+    with page.expect_console_message(lambda message: "422" in message.text):
+        form.locator('[type="submit"]').click()
+    console_errors.clear()
+    expect(form.locator(".banner")).to_contain_text("it needs a slot")
+    expect(form.locator(".banner")).to_be_in_viewport()
+
+    # A reload keeps it all, and it can be completed from there.
+    page.reload()
+    expect(form.locator(".set")).to_have_count(2)
+    expect(form.locator('input[name="reps_1"]')).to_have_value("8")
+    page.fill("#extra-slot", "chest")
+    form.locator('[type="submit"]').click()
+    expect(page.locator(".card", has_text=name)).to_contain_text("10\u00d70kg, 8\u00d70kg")
+    expect(page.locator("#extra-name")).to_have_value("")
+
+
+def test_add_set_goes_at_the_last_row(signed_in: Page) -> None:
+    """Regression: a button's own display won over `hidden`."""
+    page = signed_in
+    page.goto("/session/manual")
+    add = page.locator("#add-set")
+    rows = int(page.locator("#extra-sets").get_attribute("data-max") or 0)
+    for _ in range(rows - 1):
+        add.click()
+    expect(page.locator("#extra-sets .set")).to_have_count(rows)
+    expect(add).to_be_hidden()

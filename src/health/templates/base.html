@@ -19,6 +19,8 @@
     --radius: 12px;
   }
   * { box-sizing: border-box; }
+  /* Or a class that sets `display`, as every button's does, wins over it. */
+  [hidden] { display: none !important; }
   body {
     margin: 0; background: var(--bg); color: var(--text);
     font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
