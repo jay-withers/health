@@ -106,11 +106,19 @@ unit (`reps`, `kg`) inside it on the right, so a block's first session,
 which has no placeholders, still says which is which. The placeholders, when
 there are any, are the bare numbers done on that set last time in this block.
 
+A set needs both numbers: reps with no weight, or a weight with no reps, is
+refused with an error on the card. Nothing from that save is recorded, and what
+was typed stays in the boxes. `0` is a weight, for bodyweight. To remove a
+recorded set, clear its reps and save; an exercise's last set can't be removed
+this way. A finisher's time is refused if it can't be read. A card says **saved** only while its boxes
+match the log, and leaving by **Finish** or a link in the header warns about
+anything not saved yet.
+
 Every session page ends with **Add an exercise**, for anything the block
 doesn't prescribe, and `/session/manual` is a day that is nothing but that
 form, for training on any day. It starts with one set; **Add set** adds
 another row, up to `MAX_EXTRA_SETS` (20). Weight is optional, since a blank is
-bodyweight. After a save the form comes back empty for the next exercise.
+bodyweight. Anything else missing is named on the form. After a save the form comes back empty for the next exercise.
 Until then, what is typed is kept on the phone as a draft, like the cards.
 
 ## Beyond the lift log
