@@ -61,7 +61,7 @@
   {% endfor %}
 </div>
 {% else %}
-<p class="last">Nothing stalled: every movement's last outing reached its range.</p>
+<p class="last">{% if logged_this_block %}Nothing stalled: every movement's last outing reached its range.{% else %}Nothing logged this block yet.{% endif %}</p>
 {% endfor %}
 
 {% elif section == "records" %}

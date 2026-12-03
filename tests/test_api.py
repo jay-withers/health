@@ -679,6 +679,38 @@ def test_a_new_block_cannot_replace_one_from_the_same_date(client, seeded, moved
     assert [b.id for b in store.load()[0].blocks] == ["2026-09-01", "2026-09-02"]
 
 
+def test_a_new_block_sent_twice_is_saved_once(client, seeded):
+    """Regression: the second was told nothing was saved, when the first was."""
+    login(client)
+    typed = {"started": "2026-10-01", "name": "Winter", "rep_low_A_0": "5", "rep_high_A_0": "8"}
+    for _ in range(2):
+        assert client.post("/block", data=typed).status_code == 303
+    assert [b.id for b in store.load()[0].blocks] == ["2026-09-01", "2026-10-01"]
+
+
+def test_a_new_block_must_start_after_the_others(client, seeded):
+    """Regression: an earlier one was saved and never became the current one."""
+    login(client)
+    response = client.post("/block", data={"started": "2026-08-31", "name": "Winter"})
+    assert response.status_code == 422
+    assert "has to start after Test block, which started on 2026-09-01" in response.text
+    assert len(store.load()[0].blocks) == 1
+
+
+def test_a_refused_date_no_block_seems_to_have_is_explained(client, seeded):
+    login(client)
+    client.post("/block/edit", data={"started": "2026-08-30"})
+    page = client.post("/block", data={"started": "2026-09-01"}).text
+    assert "Test block first had the date 2026-09-01" in page
+
+
+def test_stalled_says_when_nothing_is_logged_this_block(client, seeded):
+    login(client)
+    page = client.get("/insights/strength/stalled").text
+    assert "Nothing logged this block yet" in page
+    assert "reached its range" not in page
+
+
 def test_a_new_block_cannot_share_a_moved_start_date(client, seeded):
     """Two blocks started on one date leave the older one current."""
     login(client)
@@ -5397,7 +5429,7 @@ def test_strength_insights_page_before_any_session_shows_adherence_only(client, 
     assert "nothing loaded yet" in page and "nothing stalled" in page
     assert "No new bests in the last 30 days" in client.get("/insights/strength/records").text
     assert "No loaded sets this block yet" in client.get("/insights/strength/e1rm").text
-    assert "Nothing stalled" in client.get("/insights/strength/stalled").text
+    assert "Nothing logged this block" in client.get("/insights/strength/stalled").text
 
 
 def test_strength_insights_page_is_empty_before_any_block(client):

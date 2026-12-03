@@ -4,7 +4,7 @@ Server-rendered Jinja2. `POST` handlers redirect rather than render, so a reload
 after logging a session does not offer to submit it twice — which on an
 append-only log would mean a duplicate session rather than a harmless no-op.
 The exception is a save that is refused: it renders the page again with what was
-typed (`_session_page`, `_item_form`), and submitting that twice records nothing.
+typed (`_session_page`, `_block_page`, `_item_form`), and submitting that twice records nothing.
 """
 
 from __future__ import annotations
@@ -1130,8 +1130,8 @@ def _block_page(request: Request, block: Block, refused: str = "", form: Any = N
     )
 
 
-class BlockDateTaken(Exception):
-    """A new block dated as another is. Handled in `rotate`."""
+class BlockDateRefused(Exception):
+    """A date a new block can't start on, and why. Handled in `rotate`."""
 
 
 @router.post("/block", include_in_schema=False)
@@ -1191,19 +1191,30 @@ async def rotate(request: Request) -> Any:
     block = Block(id=started, name=name, started=started, weeks=previous.weeks, days=days)
 
     def add(current: Log) -> Log:
-        # `with_block` would put it in place of the block with that id, the date
-        # it was first started on. And of two started on one date, the older
-        # would stay the current one.
-        if any(started in (other.id, other.started) for other in current.blocks):
-            raise BlockDateTaken
+        same_id = current.block(block.id)
+        if same_id == block:
+            # Already written: a retried write, or the form sent twice.
+            return current
+        latest = current.current_block
+        if latest is not None and started <= latest.started:
+            # It would never become the current one.
+            raise BlockDateRefused(
+                f"a new block has to start after {latest.name or 'the current one'}, "
+                f"which started on {latest.started}."
+            )
+        if same_id is not None:
+            # `with_block` would put it in that one's place. Its start date has
+            # been edited since, but its id is still the first one.
+            raise BlockDateRefused(
+                f"{same_id.name or 'another block'} first had the date {started}, "
+                "so a new one can't. Pick a different date."
+            )
         return current.with_block(block)
 
     try:
         store.update(add)
-    except BlockDateTaken:
-        return _block_page(
-            request, previous, f"another block has the date {started}. Pick a different one.", form
-        )
+    except BlockDateRefused as exc:
+        return _block_page(request, previous, str(exc), form)
     except store.ConflictError as exc:
         raise ConflictResponse(
             "the log was changed elsewhere; the new block was not saved"
@@ -1229,10 +1240,10 @@ async def edit_block(request: Request) -> Any:
     The id is the original start date and stays put even when `started` moves,
     because every session logged against this block references it by that id.
 
-    Like the rotation form, nothing here has an error path: a blank or
-    nonsensical field keeps the block's current value, per field. A start date
-    on or before another block's would make this block stop being the current
-    one, so that is kept as it was too.
+    Nothing here has an error path: a blank or nonsensical field keeps the
+    block's current value, per field. A start date on or before another block's
+    would make this block stop being the current one, so that is kept as it was
+    too, where the new block form refuses it.
 
     History is untouched. Sessions carry their own exercise names, so renaming
     a movement here relabels the prescription, not what was lifted — though its
@@ -2296,6 +2307,7 @@ def _strength_context(log: Any, today: date) -> dict[str, Any]:
         "e1rm": _e1rm_by_exercise(log, block),
         "volume_chart": _volume_chart(log, today),
         "stalled": _stalled(log, block),
+        "logged_this_block": bool(block and log.within_block(block.id).sessions),
         "prs": _recent_prs(log, today),
     }
 
@@ -3312,8 +3324,8 @@ def _chosen_range(form: Any, key: str, index: int, exercise: Exercise) -> tuple[
     A blank, a zero or a word falls back per field rather than for the pair, so
     raising only the top of 8-10 to 8-12 does not need both boxes retyped. A
     range entered backwards is read as a transposition rather than rejected:
-    there is no error path on this form, and refusing the whole rotation over
-    `12-10` would be worse than reading it the only way it can be meant.
+    refusing the whole rotation over `12-10` would be worse than reading it the
+    only way it can be meant.
     """
 
     def typed(field: str, fallback: int) -> int:
