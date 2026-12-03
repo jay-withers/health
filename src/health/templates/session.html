@@ -98,8 +98,8 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
     </div>
     <label class="last">
       <input type="checkbox" name="done_{{ card.index }}" value="1"
-             {# Refused means it was not ticked. #}
-             {% if card.refused %}data-saved="{{ 1 if rec else '' }}"{% elif rec %}checked{% endif %}> Done
+             {% if card.refused %}data-saved="{{ 1 if rec else '' }}"{% endif %}
+             {% if (card.typed.get('done_%d' % card.index) if card.refused else rec) %}checked{% endif %}> Done
     </label>
     {# Prefilled with the current note, so saving the card re-posts it as-is,
        and editing or clearing it replaces it - it lasts until overwritten. #}
@@ -184,7 +184,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   <div id="unsaved-text"></div>
   <div class="actions">
     <a class="btn small" id="unsaved-back">Keep editing</a>
-    <a class="btn ghost small" href="/strength">Leave without saving</a>
+    <a class="btn ghost small" id="unsaved-leave" href="/strength">Leave without saving</a>
   </div>
 </div>
 <a class="btn ghost small" id="finish" href="/strength" style="margin-top:20px">Finish</a>
@@ -239,8 +239,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   }
 
   // Which form the server just saved: its draft has landed. (`noted` saved the
-  // note alone, so the card goes back to its recorded sets.) These have done
-  // their job once that is dropped. Left in the address, a reload would drop
+  // note alone.) These have done their job once that is dropped. Left in the address, a reload would drop
   // what is typed next too. A refused save is served from the address it was
   // posted to, which a reload could not open.
   var query = new URLSearchParams(window.location.search);
@@ -270,7 +269,10 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
     var fields = {};
     form.querySelectorAll('input').forEach(function (input) {
       if (input.name === 'date' || !input.name) { return; }
-      if (current(input) !== stored(input)) { fields[input.name] = current(input); }
+      var now = current(input), was = stored(input);
+      // 40.0 is 40, but an empty box is not 0.
+      var same = input.type === 'number' && now && was ? Number(now) === Number(was) : now === was;
+      if (!same) { fields[input.name] = now; }
     });
     return fields;
   }
@@ -279,9 +281,9 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   forms.forEach(setUp);
   if (refused) { refused.scrollIntoView({ block: 'center' }); }
 
-  // Finish and the link at the top only leave: each card is saved by its own
+  // Finish and the links at the top only leave: each card is saved by its own
   // button. So they say what isn't saved first.
-  document.querySelectorAll('.back, #finish').forEach(function (link) {
+  document.querySelectorAll('header a, .back, #finish').forEach(function (link) {
     link.addEventListener('click', warn);
   });
   document.getElementById('unsaved-back').addEventListener('click', function () {
@@ -301,7 +303,9 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
       (left.length === 1 ? "1 exercise isn't saved: " : left.length + " exercises aren't saved: ")
       + names.join(', ') + '. What you typed stays on this phone for today.';
     document.getElementById('unsaved-back').href = '#' + left[0].id;
-    event.currentTarget.insertAdjacentElement('afterend', warning);
+    var link = event.currentTarget;
+    document.getElementById('unsaved-leave').href = link.href;
+    (link.closest('header') || link).insertAdjacentElement('afterend', warning);
     warning.scrollIntoView({ block: 'nearest' });
   }
 

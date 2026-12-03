@@ -419,13 +419,14 @@ def test_a_set_with_no_reps_needs_no_weight(client, seeded, reps):
     assert len(store.load()[0].sessions[0].entries[0].sets) == 1
 
 
-def test_a_set_with_a_weight_but_no_reps_is_refused(client, seeded):
+@pytest.mark.parametrize("reps", ["", "0"])
+def test_a_set_with_a_weight_but_no_reps_is_refused(client, seeded, reps):
     """Regression: the set was dropped and the card said "saved"."""
     login(client)
     before = store.load_raw(store.BLOB_NAME)
     response = client.post(
         "/session/A/0",
-        data={"reps_0_0": "12", "weight_0_0": "7.5", "reps_0_1": "", "weight_0_1": "7.5"},
+        data={"reps_0_0": "12", "weight_0_0": "7.5", "reps_0_1": reps, "weight_0_1": "7.5"},
     )
     assert response.status_code == 422
     assert store.load_raw(store.BLOB_NAME) == before
@@ -799,6 +800,33 @@ def test_a_ticked_finisher_with_no_time_is_still_recorded(client, seeded):
     assert finisher.time_label == ""
 
 
+@pytest.mark.parametrize("also", [{}, {"done_1": "1"}, {"note_1": "heavier sled"}])
+def test_a_finisher_time_that_cant_be_read_is_refused(client, seeded, also):
+    """Regression: it was treated as blank, so saving it with a note lost it."""
+    login(client)
+    before = store.load_raw(store.BLOB_NAME)
+    response = client.post("/session/A/1", data={"seconds_1": "2 min", **also})
+    assert response.status_code == 422
+    assert store.load_raw(store.BLOB_NAME) == before
+    card = _card(response.text, "Sled Push")
+    assert "Nothing was saved: enter the time as 1:30, or 90 for seconds." in card
+    assert _box(card, "seconds_1")["value"] == "2 min"
+    assert "autofocus" in _box(card, "seconds_1")
+    # Refused for the time, so a tick beside it is still there.
+    assert ("checked" in _box(card, "done_1")) == ("done_1" in also)
+
+
+def test_unticking_a_recorded_finisher_is_refused_even_with_a_new_note(client, seeded):
+    login(client)
+    when = date.today().isoformat()
+    client.post("/session/A/1", data={"date": when, "done_1": "1"})
+    response = client.post("/session/A/1", data={"date": when, "note_1": "heavier sled"})
+    assert response.status_code == 422
+    card = html.unescape(_card(response.text, "Sled Push"))
+    assert "Your changes weren't saved: a recorded exercise can't be removed here." in card
+    assert store.load()[0].exercise_notes == {}
+
+
 def test_an_unticked_untimed_finisher_is_not_recorded(client, seeded):
     """Neither field filled in is the same as not having done it."""
     login(client)
@@ -821,7 +849,7 @@ def test_an_unticked_untimed_finisher_is_not_recorded(client, seeded):
         ("1m30", 90),
         ("0:45", 45),
         ("", 0),
-        # Unparseable is untimed, not a refused session.
+        # Unparseable is 0, which `_entry` refuses when something was typed.
         ("ages", 0),
         # Half-parseable too: `1:` reaches the int() and must not 500 there.
         ("1:ish", 0),
@@ -1281,6 +1309,11 @@ def test_a_manual_exercise_with_sets_past_the_ceiling_is_refused_not_cut_short(c
             {"name": "Dips", "slot": "chest", "reps_0": "9", "weight_1": "20"},
             "set 2 has a weight but no reps.",
             "reps_1",
+        ),
+        (
+            {"name": "Dips", "slot": "chest", "reps_0": "0", "weight_0": "20"},
+            "set 1 has a weight but no reps.",
+            "reps_0",
         ),
     ],
 )
@@ -6849,3 +6882,108 @@ def test_a_refused_update_does_not_call_the_card_saved(client):
     assert "Your changes weren't saved: set 1 has reps but no weight" in html.unescape(card)
     assert "· saved" not in card
     assert "· changes not saved" in card
+
+
+# --- logging a session, round 2: removing a set, notes, adding (black-box) -----
+
+
+def _log_sets(client: TestClient, *sets: tuple[str, str], when: str | None = None) -> None:
+    form = {"date": when or date.today().isoformat()}
+    for n, (reps, weight) in enumerate(sets):
+        form |= {f"reps_0_{n}": reps, f"weight_0_{n}": weight}
+    assert client.post("/session/A/0", data=form).status_code == 303
+
+
+@pytest.mark.parametrize("gone", [0, 1, 2])
+def test_clearing_only_the_reps_removes_just_that_set(client, gone):
+    _two_lifts()
+    login(client)
+    sets = [("12", "0"), ("11", "24.25"), ("10", "102.75")]
+    _log_sets(client, *sets)
+    left = [s for n, s in enumerate(sets) if n != gone]
+    sets[gone] = ("", sets[gone][1])
+    _log_sets(client, *sets)
+
+    entry = store.load()[0].sessions[0].entries[0]
+    assert entry.sets == tuple(SetLog(int(reps), float(weight)) for reps, weight in left)
+
+
+@pytest.mark.parametrize("weight", ["22.5", "0"])
+def test_clearing_the_reps_and_changing_the_weight_is_refused(client, weight):
+    _two_lifts()
+    login(client)
+    _log_sets(client, ("12", "20"), ("11", "20"))
+    before = store.load_raw(store.BLOB_NAME)
+    response = client.post(
+        "/session/A/0",
+        data={"reps_0_0": "12", "weight_0_0": "20", "reps_0_1": "", "weight_0_1": weight},
+    )
+    assert response.status_code == 422
+    assert store.load_raw(store.BLOB_NAME) == before
+    assert _typed_value(response.text, "weight_0_1") == weight
+
+
+def test_an_earlier_sessions_weight_is_not_a_set_being_removed_today(client):
+    """Only a set recorded today can be removed by clearing its reps."""
+    _two_lifts()
+    login(client)
+    _log_sets(client, ("12", "20"), when=(date.today() - timedelta(days=7)).isoformat())
+    before = store.load_raw(store.BLOB_NAME)
+    response = client.post("/session/A/0", data={"reps_0_0": "", "weight_0_0": "20"})
+    assert response.status_code == 422
+    assert store.load_raw(store.BLOB_NAME) == before
+
+
+def test_emptying_a_recorded_card_is_refused_even_with_a_new_note(client):
+    """The note was saved, the sets came back, and the card said "saved"."""
+    _two_lifts()
+    login(client)
+    _log_sets(client, ("12", "20"), ("11", "24.25"))
+    before = store.load_raw(store.BLOB_NAME)
+    response = client.post(
+        "/session/A/0", data={"reps_0_0": "", "weight_0_0": "", "note_0": "seat on 4"}
+    )
+    assert response.status_code == 422
+    assert store.load_raw(store.BLOB_NAME) == before
+    card = html.unescape(_card(response.text, "Cable Flyes"))
+    assert "Your changes weren't saved: an exercise's last set can't be removed here." in card
+    assert _typed_value(card, "note_0") == "seat on 4"
+
+
+@pytest.mark.parametrize("path", ["/session/A/extra", "/session/manual/extra"])
+@pytest.mark.parametrize(
+    ("blank", "says"),
+    [("name", "an exercise"), ("slot", "a slot"), ("reps_0", "a weight but no reps")],
+)
+def test_add_an_exercise_names_what_is_missing_and_keeps_the_rest(client, path, blank, says):
+    _two_lifts()
+    login(client)
+    before = store.load_raw(store.BLOB_NAME)
+    typed = {
+        "name": 'Dips "wide" <b>é',
+        "slot": "chest",
+        "reps_0": "9",
+        "weight_0": "24.25",
+        "note": "slow",
+    }
+    typed[blank] = ""
+    response = client.post(path, data=typed)
+    assert store.load_raw(store.BLOB_NAME) == before
+    assert says in response.text
+    assert "<b>é" not in response.text
+    form = response.text[response.text.index('id="add"') :]
+    assert {field: _typed_value(form, field) for field in typed} == typed
+
+
+def test_clearing_the_only_sets_reps_is_never_dropped_behind_a_saved_note(client):
+    """Removed or refused, either will do: not "saved" with the set still there."""
+    _two_lifts()
+    login(client)
+    _log_sets(client, ("12", "20"))
+    response = client.post(
+        "/session/A/0", data={"reps_0_0": "", "weight_0_0": "20", "note_0": "seat on 4"}
+    )
+    still_there = any(
+        s.reps for day in store.load()[0].sessions for e in day.entries for s in e.sets
+    )
+    assert response.status_code == 422 or not still_there

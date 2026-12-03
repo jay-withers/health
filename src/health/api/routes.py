@@ -3,6 +3,8 @@
 Server-rendered Jinja2. `POST` handlers redirect rather than render, so a reload
 after logging a session does not offer to submit it twice — which on an
 append-only log would mean a duplicate session rather than a harmless no-op.
+The exception is a session save that is refused: it renders the page again with
+what was typed (`_session_page`), and submitting that twice records nothing.
 """
 
 from __future__ import annotations
@@ -566,7 +568,7 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
     no_reps = []
     for position in range(MAX_EXTRA_SETS):
         reps = _int(form.get(f"reps_{position}"))
-        if reps is None:
+        if not reps:
             if _float(form.get(f"weight_{position}")) is not None:
                 no_reps.append(position)
             continue
@@ -649,14 +651,20 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
     try:
         recorded = _recorded(log.session_on(when, day), exercise.name)
         entry = _entry(exercise, index, form, recorded)
-        if entry is None and not note_changed:
+        if entry is None and (recorded or not note_changed):
             # Nothing filled in. Recording it would put a zero-rep entry into
-            # the history and drag every later suggestion down.
-            raise (
-                CardRefused("no set has any reps.", f"reps_{index}_0")
-                if exercise.tracked
-                else CardRefused("enter a time or tick Done.", f"seconds_{index}")
-            )
+            # the history and drag every later suggestion down. A new note can
+            # be saved on its own, but not while emptying what is recorded.
+            first = f"reps_{index}_0" if exercise.tracked else f"seconds_{index}"
+            if recorded and exercise.tracked:
+                reason = "an exercise's last set can't be removed here."
+            elif recorded:
+                reason = "a recorded exercise can't be removed here."
+            elif exercise.tracked:
+                reason = "no set has any reps."
+            else:
+                reason = "enter a time or tick Done."
+            raise CardRefused(reason, first)
     except CardRefused as exc:
         # The page itself rather than a redirect to it, so what was typed comes
         # back without the script's draft, and never in a URL. On the date it
@@ -732,7 +740,10 @@ def _entry(exercise: Exercise, index: int, form: Any, recorded: Entry | None) ->
     the tick box is not also required.
     """
     if not exercise.tracked:
-        seconds = _seconds(form.get(f"seconds_{index}"))
+        typed = form.get(f"seconds_{index}")
+        seconds = _seconds(typed)
+        if not seconds and str(typed or "").strip():
+            raise CardRefused("enter the time as 1:30, or 90 for seconds.", f"seconds_{index}")
         if form.get(f"done_{index}") or seconds:
             return Entry(slot=exercise.slot, exercise=exercise.name, note="done", seconds=seconds)
         return None
@@ -744,14 +755,14 @@ def _entry(exercise: Exercise, index: int, form: Any, recorded: Entry | None) ->
     for position in range(exercise.sets):
         reps = _int(form.get(f"reps_{index}_{position}"))
         weight = _float(form.get(f"weight_{index}_{position}"))
-        if reps is None:
+        if not reps:
             # Compared as the box shows it.
             kept = f"{was[position].weight:g}" if position < len(was) else None
             if weight is not None and f"{weight:g}" != kept:
                 no_reps.append(position)
         elif weight is not None:
             sets.append(_set(reps, weight))
-        elif reps:
+        else:
             no_weight.append(position)
 
     problems = []
@@ -3249,9 +3260,8 @@ def _seconds(value: Any) -> int:
 
     Accepts what a phone keyboard makes easy mid-session: `90`, `1:30`, `2m`,
     `1m30`. A bare number is seconds, because the sheet's Rest column already
-    trained the habit of writing seconds. Anything unparseable is treated as
-    untimed rather than rejected — the finisher is optional, and losing the
-    whole session to a typo in a field nobody had to fill in would be absurd.
+    trained the habit of writing seconds. Anything unparseable is 0 as well, and
+    `_entry` refuses that when something was typed.
     """
     raw = str(value or "").strip().lower()
     if not raw:

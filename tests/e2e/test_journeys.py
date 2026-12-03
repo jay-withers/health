@@ -617,19 +617,36 @@ def test_finish_still_warns_after_leaving_and_coming_back(signed_in: Page) -> No
     expect(page.locator("#unsaved")).to_contain_text(name)
 
 
-def test_saving_only_a_note_shows_the_recorded_sets_again(signed_in: Page) -> None:
-    """Regression: the emptied boxes came back over the sets still recorded."""
+def test_a_number_typed_another_way_is_not_a_change(signed_in: Page) -> None:
     page = signed_in
     page.goto("/session/A")
     _fill(page, 3, "12", "5")
     _save(page, 3)
-    page.goto("/session/A")
-    _fill(page, 3, "", "")
-    page.fill("#note_3", f"pulley {uuid.uuid4().hex[:6]}")
-    _save(page, 3)
-    expect(page.locator('input[name="reps_3_0"]')).to_have_value("12")
-    expect(page.locator('input[name="weight_3_0"]')).to_have_value("5")
+    page.fill('input[name="weight_3_0"]', "5.0")
     expect(page.locator("#e3 .state")).to_have_text("\u00b7 saved")
+    page.fill('input[name="weight_3_0"]', "5.25")
+    expect(page.locator("#e3 .state")).to_have_text("\u00b7 changes not saved")
+
+
+def test_the_title_warns_and_leaving_goes_where_it_was_headed(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 375, "height": 700})
+    page.goto("/session/manual")
+    page.fill("#extra-name", "Dips")
+    leave = page.get_by_role("link", name="Leave without saving")
+    page.get_by_role("link", name="Health", exact=True).click()
+    expect(page.locator("#unsaved")).to_be_in_viewport(ratio=1)
+    # Under the header, not inside its heading.
+    expect(page.locator("header #unsaved")).to_have_count(0)
+    leave.click()
+    page.wait_for_url(lambda url: urlparse(url).path == "/")
+
+    # And the next link tapped, not the last one.
+    page.goto("/session/manual")
+    page.get_by_role("link", name="Health", exact=True).click()
+    page.get_by_role("link", name="Finish").click()
+    leave.click()
+    page.wait_for_url("**/strength")
 
 
 def test_the_link_back_to_strength_warns_too(signed_in: Page) -> None:
@@ -708,3 +725,45 @@ def test_add_set_goes_at_the_last_row(signed_in: Page) -> None:
         add.click()
     expect(page.locator("#extra-sets .set")).to_have_count(rows)
     expect(add).to_be_hidden()
+
+
+def test_a_card_says_saved_again_once_its_boxes_match_again(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/session/B")
+    _fill(page, 3, "9", "24.25")
+    page.locator("#e3 [type=submit]").click()
+    state = page.locator("#e3 .state")
+    expect(state).to_have_text("· saved")
+    page.locator("input[name=reps_3_0]").fill("10")
+    expect(state).to_have_text("· changes not saved")
+    page.locator("input[name=reps_3_0]").fill("9")
+    expect(state).to_have_text("· saved")
+
+
+def test_back_after_adding_an_exercise_gives_no_false_warning(signed_in: Page) -> None:
+    page = signed_in
+    name = f"Dips {uuid.uuid4().hex[:6]}"
+    page.goto("/session/manual")
+    page.locator("#extra-name").fill(name)
+    page.locator("#extra-slot").fill("chest")
+    page.locator("#add input[name=reps_0]").fill("9")
+    page.locator("#add [type=submit]").click()
+    page.wait_for_url("**/session/manual#add")
+    page.go_back()
+    expect(page.locator("#extra-name")).to_have_value("")
+    page.get_by_role("link", name="Finish").click()
+    page.wait_for_url("**/strength")
+
+
+def test_back_after_one_save_still_warns_about_another_card(signed_in: Page) -> None:
+    """The other side of the false warning: what really is unsaved still counts."""
+    page = signed_in
+    page.goto("/session/B")
+    _fill(page, 4, "9", "24.25")
+    page.locator("#note_5").fill("typed, not saved")
+    page.locator("#e4 [type=submit]").click()
+    page.wait_for_url("**/session/B#e4")
+    page.go_back()
+    expect(page.locator("#note_5")).to_have_value("typed, not saved")
+    page.get_by_role("link", name="Finish").click()
+    expect(page.locator("#unsaved")).to_contain_text("1 exercise isn't saved")
