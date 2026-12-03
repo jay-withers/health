@@ -27,7 +27,7 @@
 {% if stopped %}
 <h2 class="slot" style="margin-top:24px">Stopped</h2>
 {% for i in stopped %}
-<div class="card" style="opacity:.72">
+<div class="card past">
   <div class="slot">{% if i.since %}{{ i.since }} {% endif %}&ndash; {{ i.stopped }}</div>
   <div class="name">{{ i.name }}</div>
   <p class="last">{{ i.days_label }}{% if i.amount %} &middot; {{ i.amount }}{% endif %}</p>
@@ -43,7 +43,7 @@
 <h2 class="slot" style="margin-top:24px">Your earlier description</h2>
 <p class="last">Saved before the diet was a list. Add what it lists above, then delete it.</p>
 {% for d in legacy %}
-<div class="card" style="opacity:.72">
+<div class="card past">
   <div class="slot">from {{ d.since }}</div>
   <p class="diet">{{ d.description }}</p>
   {% if d.calories or d.protein_g %}

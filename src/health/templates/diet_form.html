@@ -1,23 +1,21 @@
 {% extends "base.html" %}
-{% set noun = "Food" if kind == "food" else "Drink" %}
-{% block title %}{% if item %}Edit{% else %}Add{% endif %} {{ noun }} · Health{% endblock %}
-{% block subtitle %}{% if item %}Edit{% else %}Add{% endif %} {{ noun }}{% endblock %}
+{% set noun = "Food" if item.kind == "food" else "Drink" %}
+{% block title %}{% if item.id %}Edit{% else %}Add{% endif %} {{ noun }} · Health{% endblock %}
+{% block subtitle %}{% if item.id %}Edit{% else %}Add{% endif %} {{ noun }}{% endblock %}
 {% block back %}<a class="back" href="/diet"><span class="arrow">&larr;</span> Diet</a>{% endblock %}
 {% block body %}
+{% from "_required.html" import required %}
 
-<form method="post" action="{% if item %}/diet/{{ item.id }}{% else %}/diet{% endif %}">
+<form method="post" action="{% if item.id %}/diet/{{ item.id }}{% else %}/diet{% endif %}">
   <div class="card">
-    <label class="slot" for="name">What</label>
-    <input type="text" id="name" name="name" autocomplete="off"
-           placeholder="{{ 'e.g. porridge with whey' if kind == 'food' else 'e.g. coffee, beer' }}"
-           value="{{ item.name if item else '' }}">
+    {{ required("name", "What", item.name, "e.g. porridge with whey" if item.kind == "food" else "e.g. coffee, beer", missing) }}
     <label class="slot" for="kind" style="display:block;margin-top:10px">Food or drink</label>
     <select id="kind" name="kind">
-      <option value="food"{% if kind == "food" %} selected{% endif %}>Food</option>
-      <option value="drink"{% if kind == "drink" %} selected{% endif %}>Drink</option>
+      <option value="food"{% if item.kind == "food" %} selected{% endif %}>Food</option>
+      <option value="drink"{% if item.kind == "drink" %} selected{% endif %}>Drink</option>
     </select>
     <label class="slot" for="days_per_week" style="display:block;margin-top:10px">How many days a week</label>
-    {% set days = item.days_per_week if item else 7 %}
+    {% set days = item.days_per_week %}
     <select id="days_per_week" name="days_per_week">
       <option value="7"{% if days == 7 %} selected{% endif %}>Every day</option>
       {% for n in range(6, 0, -1) %}
@@ -27,29 +25,29 @@
     </select>
     <label class="slot" for="amount" style="display:block;margin-top:10px">How much (optional)</label>
     <input type="text" id="amount" name="amount" autocomplete="off"
-           placeholder="{{ 'e.g. one bowl' if kind == 'food' else 'e.g. 2 cups, 1 pint' }}"
-           value="{{ item.amount if item else '' }}">
+           placeholder="{{ 'e.g. one bowl' if item.kind == 'food' else 'e.g. 2 cups, 1 pint' }}"
+           value="{{ item.amount }}">
     <label class="slot" for="note" style="display:block;margin-top:10px">Note (optional)</label>
-    <input type="text" id="note" name="note" autocomplete="off" value="{{ item.note if item else '' }}">
+    <input type="text" id="note" name="note" autocomplete="off" value="{{ item.note }}">
     <label class="slot" for="since" style="display:block;margin-top:10px">Since (optional)</label>
-    <input type="date" id="since" name="since" value="{{ today }}">
-    {% if item and item.stopped %}<p class="last">Stopped {{ item.stopped }}.</p>
-    {% elif item %}<p class="last">Change how often or how much and this moves to today, when the new way started. Pick a different date to set it yourself.</p>{% endif %}
+    <input type="date" id="since" name="since" value="{{ item.since }}">
+    {% if item.stopped %}<p class="last">Stopped {{ item.stopped }}.</p>
+    {% elif item.id %}<p class="last">Change how often or how much and this moves to today, when the new way started. Pick a different date to set it yourself.</p>{% endif %}
   </div>
-  <button type="submit">{% if item %}Save{% else %}Add{% endif %}</button>
+  <button type="submit">{% if item.id %}Save{% else %}Add{% endif %}</button>
 </form>
 
-{% if item and item.stopped %}
-<form method="post" action="/diet/{{ item.id }}/resume">
+{% if item.stopped %}
+<form method="post" action="/diet/{{ item.id }}/resume" class="apart">
   <button type="submit" class="btn ghost small">Still having this</button>
 </form>
-{% elif item %}
-<form method="post" action="/diet/{{ item.id }}/stop">
+{% elif item.id %}
+<form method="post" action="/diet/{{ item.id }}/stop" class="apart">
   <button type="submit" class="btn ghost small">Stopped having this</button>
 </form>
 {% endif %}
-{% if item %}
-<form method="post" action="/diet/{{ item.id }}/delete" data-confirm="Delete this from your diet?">
+{% if item.id %}
+<form method="post" action="/diet/{{ item.id }}/delete" class="apart" data-confirm="Delete this from your diet?">
   <button type="submit" class="btn ghost small">Delete</button>
 </form>
 {% endif %}

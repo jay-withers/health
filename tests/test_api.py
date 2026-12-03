@@ -638,9 +638,85 @@ def test_the_edit_form_offers_every_field_of_the_current_block(client, seeded):
     assert "sets_A_1" not in page
 
 
-def test_the_strength_page_links_to_the_edit_form(client, seeded):
+def test_the_strength_page_links_to_the_edit_form_which_leads_back(client, seeded):
+    """Regression: Back and Cancel went to the form for starting a new block."""
     login(client)
     assert 'href="/block/edit"' in client.get("/strength").text
+    page = client.get("/block/edit").text
+    assert 'class="back" href="/strength"' in page
+    assert 'href="/strength">Cancel' in page
+    assert 'href="/block"' not in page
+
+
+def test_starting_a_new_block_asks_first(client, seeded):
+    login(client)
+    page = client.get("/block").text
+    assert "<title>New block" in page
+    assert re.search(r'action="/block"\s+data-confirm="[^"]*Test block', page)
+    # Every exercise's name box says which one it is, as on the edit form.
+    assert _box(page, "name_A_0")["aria-label"] == "chest exercise"
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_new_block_cannot_replace_one_from_the_same_date(client, seeded, moved):
+    """Regression: a block's id is the date it was started on, so a second one
+    that day silently took the first one's place, and its sessions. Moving the
+    first one's start date leaves its id, and so the clash, where it was."""
+    login(client)
+    if moved:
+        client.post("/block/edit", data={"started": "2026-08-30"})
+    before = store.load()[0]
+    typed = {"started": "2026-09-01", "name": "Winter", "name_A_0": "Dips", "rep_low_A_0": "5"}
+    response = client.post("/block", data=typed)
+    assert response.status_code == 422
+    assert "Nothing was saved" in response.text
+    for name, value in typed.items():
+        assert _box(response.text, name)["value"] == value
+    assert _box(response.text, "started")["aria-invalid"] == "true"
+    assert store.load()[0] == before
+
+    assert client.post("/block", data={**typed, "started": "2026-09-02"}).status_code == 303
+    assert [b.id for b in store.load()[0].blocks] == ["2026-09-01", "2026-09-02"]
+
+
+def test_a_new_block_sent_twice_is_saved_once(client, seeded):
+    """Regression: the second was told nothing was saved, when the first was."""
+    login(client)
+    typed = {"started": "2026-10-01", "name": "Winter", "rep_low_A_0": "5", "rep_high_A_0": "8"}
+    for _ in range(2):
+        assert client.post("/block", data=typed).status_code == 303
+    assert [b.id for b in store.load()[0].blocks] == ["2026-09-01", "2026-10-01"]
+
+
+def test_a_new_block_must_start_after_the_others(client, seeded):
+    """Regression: an earlier one was saved and never became the current one."""
+    login(client)
+    response = client.post("/block", data={"started": "2026-08-31", "name": "Winter"})
+    assert response.status_code == 422
+    assert "has to start after Test block, which started on 2026-09-01" in response.text
+    assert len(store.load()[0].blocks) == 1
+
+
+def test_a_refused_date_no_block_seems_to_have_is_explained(client, seeded):
+    login(client)
+    client.post("/block/edit", data={"started": "2026-08-30"})
+    page = client.post("/block", data={"started": "2026-09-01"}).text
+    assert "Test block first had the date 2026-09-01" in page
+
+
+def test_stalled_says_when_nothing_is_logged_this_block(client, seeded):
+    login(client)
+    page = client.get("/insights/strength/stalled").text
+    assert "Nothing logged this block yet" in page
+    assert "reached its range" not in page
+
+
+def test_a_new_block_cannot_share_a_moved_start_date(client, seeded):
+    """Two blocks started on one date leave the older one current."""
+    login(client)
+    client.post("/block/edit", data={"started": "2026-09-05"})
+    assert client.post("/block", data={"started": "2026-09-05"}).status_code == 422
+    assert len(store.load()[0].blocks) == 1
 
 
 def test_editing_a_block_changes_it_in_place(client, seeded):
@@ -970,7 +1046,12 @@ def test_falling_short_still_shows_on_the_stripped_card(client, seeded):
             "weight_0_2": "7.5",
         },
     )
-    assert 'class="target stalled"' in _card(client.get("/session/A").text, "Cable Flyes")
+    card = _card(client.get("/session/A").text, "Cable Flyes")
+    assert 'class="target stalled"' in card
+    # In words, the same ones as Strength insights: a colour alone says nothing.
+    reason = re.search(r'class="reason stalled">([^<]*)<', card)
+    assert reason and "dropped to 6 last time, below 10" in reason[1]
+    assert reason[1] in client.get("/insights/strength/stalled").text
 
 
 # --- the draft held on the phone ---------------------------------------------
@@ -1395,25 +1476,24 @@ def test_extra_exercise_on_an_unknown_day_goes_back_to_strength(client, seeded):
 
 def _tiles(page: str) -> list[tuple[str, str]]:
     """A page's tiles as (href, label), in page order."""
-    return re.findall(r'<a class="tile" href="([^"]*)">.*?<span>([^<]*)</span>', page, re.S)
+    return re.findall(r'<a class="tile[^"]*" href="([^"]*)">.*?<span>([^<]*)</span>', page, re.S)
 
 
-def test_strength_opens_recent_sessions_and_exercise_history_as_tiles(client, seeded):
+def test_everything_on_strength_is_a_tile_training_days_first(client, seeded):
     login(client)
     page = client.get("/strength").text
     assert _tiles(page) == [
+        ("/session/A", "Tues · next"),
+        ("/session/manual", "Manual"),
         ("/sessions", "Recent sessions"),
         ("/exercises", "Exercise history"),
         ("/insights/strength", "Strength insights"),
         ("/blocks", "Previous blocks"),
+        ("/block/edit", "Edit block"),
+        ("/block", "New block"),
     ]
-    # The two sit together in one grid, after the day buttons and before
-    # the block's own links, which stay buttons.
-    tiles = page[page.index('<div class="tiles"') :]
-    assert tiles.index('href="/exercises"') < tiles.index("</div>")
-    assert page.index('href="/session/A"') < page.index('<div class="tiles"')
-    assert page.index('<div class="tiles"') < page.index('href="/block/edit"')
-    assert 'class="btn ghost small" href="/block"' in page
+    # Nothing is left as a small button.
+    assert 'class="btn' not in page
 
 
 def test_strength_no_longer_shows_slots_sessions_or_recovery(client, seeded):
@@ -1848,8 +1928,8 @@ def test_the_current_block_opens_too_though_it_isnt_listed(client, seeded):
     page = client.get("/blocks/view?id=2026-10-01")
     assert page.status_code == 200
     assert "<title>Autumn · Health</title>" in page.text
-    # Not listed on /blocks, so back to its own page, as the edit form goes.
-    assert '<a class="back" href="/block"><span class="arrow">&larr;</span> Block</a>' in page.text
+    # Not listed on /blocks, so back to Strength Training, as the edit form goes.
+    assert '<a class="back" href="/strength">' in page.text
     previous = client.get("/blocks/view?id=2026-08-20").text
     assert '<a class="back" href="/blocks">' in previous
 
@@ -3077,8 +3157,9 @@ def test_the_next_day_alternates(client, seeded):
     )
     login(client)
     page = client.get("/strength").text
-    assert "Thur · next" in page
-    assert "Tues · next" not in page
+    # First as well as named, so the session to do is the first thing there.
+    assert _tiles(page)[:2] == [("/session/B", "Thur · next"), ("/session/A", "Tues")]
+    assert re.findall(r'class="tile next" href="([^"]*)"', page) == ["/session/B"]
 
 
 def test_the_first_session_of_a_block_starts_at_the_first_day(client, seeded):
@@ -3757,6 +3838,62 @@ def test_a_diet_or_medication_write_that_loses_its_race_is_reported(
     login(client)
     monkeypatch.setattr(store, "update", conflict)
     assert client.post(path, data=data).status_code == 409
+
+
+# --- a form sent without what it needs ------------------------------------------
+
+# Where each form posts, the box it can't do without, and something else typed.
+NEEDS = [
+    ("achievements", "title", {"date": "2026-09-14", "note": "kept this"}),
+    ("goals", "title", {"target_date": "2027-01-01", "note": "kept this"}),
+    ("conditions", "body_part", {"started": "2026-09-14", "note": "kept this"}),
+    ("diet", "name", {"kind": "drink", "days_per_week": "3", "note": "kept this"}),
+    ("medications", "name", {"dose": "5 g", "started": "2026-09-14", "note": "kept this"}),
+]
+
+
+def _refused_form(response, box: str, typed: dict[str, str]) -> None:
+    assert response.status_code == 422
+    assert "Nothing was saved" in response.text
+    attributes = _box(response.text, box)
+    assert "required" in attributes
+    assert attributes["aria-invalid"] == "true"
+    assert f'id="{attributes["aria-describedby"]}"' in response.text
+    for name, value in typed.items():
+        if name in ("kind", "days_per_week"):
+            assert f'<option value="{value}" selected>' in response.text
+        else:
+            assert _box(response.text, name)["value"] == value
+
+
+@pytest.mark.parametrize("path, box, typed", NEEDS)
+def test_adding_without_what_is_needed_says_so_and_keeps_the_rest(client, seeded, path, box, typed):
+    """Regression: it went back to the list as if it had worked."""
+    login(client)
+    assert "required" in _box(client.get(f"/{path}/new").text, box)
+    before = store.load()[0]
+    response = client.post(f"/{path}", data={box: "  ", **typed})
+    _refused_form(response, box, typed)
+    assert f'action="/{path}"' in response.text
+    assert store.load()[0] == before
+
+
+@pytest.mark.parametrize("path, box, typed", NEEDS)
+def test_editing_away_what_is_needed_says_so_and_keeps_the_rest(client, seeded, path, box, typed):
+    login(client)
+    client.post(f"/{path}", data={box: "Before"})
+    before = store.load()[0]
+    edit = re.search(rf"/{path}/(\w+)/edit", client.get(f"/{path}").text)
+    assert edit
+    response = client.post(f"/{path}/{edit[1]}", data={box: "", **typed})
+    _refused_form(response, box, typed)
+    # Still the edit form: sending it again must not add a second one.
+    assert f'action="/{path}/{edit[1]}"' in response.text
+    assert store.load()[0] == before
+
+    # Deleted elsewhere meanwhile: nothing to edit, so back to the list.
+    gone = client.post(f"/{path}/gone", data={box: ""})
+    assert (gone.status_code, gone.headers["location"]) == (303, f"/{path}")
 
 
 # --- medication ----------------------------------------------------------------
@@ -5201,7 +5338,7 @@ def test_stalled_uses_the_session_screens_rule():
     log = _strength_log(date(2026, 10, 23))
     stalled = _stalled(log, log.current_block)
     assert [s["exercise"] for s in stalled] == ["Cable Flyes"]
-    assert "below 10" in stalled[0]["reason"]
+    assert len(stalled[0]["reasons"]) == 1 and "below 10" in stalled[0]["reasons"][0]
 
 
 def test_a_movement_on_both_days_stalls_once():
@@ -5292,7 +5429,7 @@ def test_strength_insights_page_before_any_session_shows_adherence_only(client, 
     assert "nothing loaded yet" in page and "nothing stalled" in page
     assert "No new bests in the last 30 days" in client.get("/insights/strength/records").text
     assert "No loaded sets this block yet" in client.get("/insights/strength/e1rm").text
-    assert "Nothing stalled" in client.get("/insights/strength/stalled").text
+    assert "Nothing logged this block" in client.get("/insights/strength/stalled").text
 
 
 def test_strength_insights_page_is_empty_before_any_block(client):
@@ -5631,7 +5768,8 @@ def test_strength_tiles_are_built_like_the_home_page_s(client, seeded):
     login(client)
     home = client.get("/").text
     strength = client.get("/strength").text
-    assert _tile_markup(home) and len(_tile_markup(strength)) == 4
+    # Seven, beside the one for the next session, which is styled to stand out.
+    assert _tile_markup(home) and len(_tile_markup(strength)) == 7
     for tile in _tile_markup(strength):
         assert tile.startswith('<a class="tile" href="">')
         assert 'viewBox="0 0 24 24"' in tile
@@ -5641,7 +5779,7 @@ def test_strength_tiles_are_built_like_the_home_page_s(client, seeded):
     assert 'class="chip' not in strength
 
 
-def test_strength_keeps_its_banner_day_buttons_loose_day_and_block_links(client, seeded):
+def test_strength_keeps_its_banner_days_loose_day_and_block_links(client, seeded):
     """Nothing but the slot history, recovery and the inline table went."""
     store.update(
         lambda current: current.with_session(
@@ -6987,3 +7125,61 @@ def test_clearing_the_only_sets_reps_is_never_dropped_behind_a_saved_note(client
         s.reps for day in store.load()[0].sessions for e in day.entries for s in e.sets
     )
     assert response.status_code == 422 or not still_there
+
+
+# --- a stalled lift: the session card and Strength insights agree ----------------
+
+
+def _stalled_words(page: str) -> list[str]:
+    return [html.unescape(r) for r in re.findall(r'class="reason stalled">([^<]*)<', page)]
+
+
+def _short_flyes(when: str, block_id: str, reps: int):
+    return session(when, block_id, "A", entry("Cable Flyes", "chest", (reps, 20), (reps, 20)))
+
+
+def test_a_stall_in_the_last_block_reads_the_same_on_both_pages(client):
+    """Starting a new block must not leave insights calling a lift stalled when
+    its session card says nothing of it."""
+    store.save(
+        Log(
+            blocks=(
+                block("2026-07-01", exercise(slot="chest", name="Cable Flyes")),
+                block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),
+            ),
+            sessions=(_short_flyes("2026-07-08", "2026-07-01", 6),),
+        )
+    )
+    login(client)
+    card = _stalled_words(client.get("/session/A").text)
+    assert card == _stalled_words(client.get("/insights/strength/stalled").text)
+
+
+def test_a_lift_on_both_days_with_two_ranges_reads_the_same_on_both_pages(client):
+    """9 reps reaches day A's 8-10 and falls short of day B's 10-12."""
+    flyes = exercise(slot="chest", name="Cable Flyes")
+    days = {
+        "A": Day("Tues", (replace(flyes, rep_low=8, rep_high=10, rep_targets=()),)),
+        "B": Day("Thur", (replace(flyes, rep_low=10, rep_high=12, rep_targets=()),)),
+    }
+    two_ranges = replace(block("2026-09-01", flyes), days=days)
+    store.save(Log(blocks=(two_ranges,), sessions=(_short_flyes("2026-09-08", "2026-09-01", 9),)))
+    login(client)
+    card = _stalled_words(client.get("/session/B").text)
+    assert len(card) == 1
+    assert card == _stalled_words(client.get("/insights/strength/stalled").text)
+
+
+def test_a_lift_short_of_both_days_ranges_is_one_stall_with_both_reasons(client):
+    flyes = exercise(slot="chest", name="Cable Flyes")
+    days = {
+        "A": Day("Tues", (replace(flyes, rep_low=8, rep_high=10, rep_targets=()),)),
+        "B": Day("Thur", (replace(flyes, rep_low=10, rep_high=12, rep_targets=()),)),
+    }
+    two_ranges = replace(block("2026-09-01", flyes), days=days)
+    store.save(Log(blocks=(two_ranges,), sessions=(_short_flyes("2026-09-08", "2026-09-01", 6),)))
+    login(client)
+    cards = [_stalled_words(client.get(f"/session/{day}").text)[0] for day in "AB"]
+    page = client.get("/insights/strength/stalled").text
+    assert _stalled_words(page) == cards
+    assert page.count("<div>Cable Flyes</div>") == 1

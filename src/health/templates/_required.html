@@ -1,0 +1,10 @@
+{# The box a form can't do without. `missing`: it was sent blank, so nothing was
+   saved, and the page says so around what else was typed. #}
+{% macro required(name, label, value, placeholder, missing) %}
+{% if missing %}
+<div class="banner" id="missing" role="alert">Nothing was saved: “{{ label }}” is blank.</div>
+{% endif %}
+<label class="slot" for="{{ name }}">{{ label }}</label>
+<input type="text" id="{{ name }}" name="{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}"
+       autocomplete="off" required{% if missing %} aria-invalid="true" aria-describedby="missing" autofocus{% endif %}>
+{% endmacro %}

@@ -49,6 +49,8 @@ def base_url(browser_type: BrowserType, tmp_path_factory: pytest.TempPathFactory
         "AZURE_CLIENT_ID": "",
         "APPLICATIONINSIGHTS_CONNECTION_STRING": "",
         "CSP_FORM_ACTION": "",
+        # Shown beside the app's name, so the header is as wide as when deployed.
+        "IMAGE_TAG": "v0.100.0",
     }
     health = testing.console_script("health")
     seeded = subprocess.run(

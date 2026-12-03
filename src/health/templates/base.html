@@ -14,6 +14,9 @@
   /* Dark by default rather than by preference: this is read under gym lighting,
      one-handed, and a white screen at 6am is its own argument. */
   :root {
+    /* Or the browser draws its own parts (a date box's calendar, a tick box,
+       a scrollbar) for a white page. */
+    color-scheme: dark;
     --bg: #101014; --card: #1a1a20; --line: #2c2c35;
     --text: #f2f2f5; --dim: #9a9aa8; --accent: #7dd3a0; --warn: #e8b84b;
     --radius: 12px;
@@ -26,11 +29,14 @@
     font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     padding: 0 16px calc(24px + env(safe-area-inset-bottom));
     max-width: 640px; margin-inline: auto;
+    /* A pasted link or other long word breaks rather than widening the page. */
+    overflow-wrap: break-word;
   }
   a { color: var(--accent); }
   header { padding: 20px 0 12px; display: flex; align-items: baseline; gap: 12px; }
-  h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
-  .sub { color: var(--dim); font-size: 14px; }
+  /* A long subtitle wraps; the name and the version beside it never do. */
+  h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; white-space: nowrap; }
+  .sub { color: var(--dim); font-size: 14px; min-width: 0; }
   /* The release tag beside the name: there to check, not to read. */
   h1 .version { color: var(--dim); font-size: 12px; font-weight: normal; margin-left: 6px; }
   .card {
@@ -42,10 +48,13 @@
   .reason { color: var(--accent); font-size: 14px; margin-bottom: 10px; }
   .reason.stalled { color: var(--warn); }
   .last { color: var(--dim); font-size: 13px; margin-bottom: 10px; }
-  /* A saved exercise recedes rather than disappears: it is still editable, but
-     the eye should land on the next one that is not done. */
-  .card.recorded { border-color: var(--accent); opacity: .72; }
-  .card.recorded:focus-within { opacity: 1; }
+  /* A saved exercise, or a goal achieved, a condition resolved or something
+     stopped, recedes rather than disappears: it is still editable, but the eye
+     should land on what is not done. Flat rather than faded, which took the
+     text under a readable contrast. */
+  .card.recorded, .card.past { background: transparent; }
+  .card.recorded { border-color: var(--accent); }
+  .card.past { border-style: dashed; }
   .target { color: var(--text); font-size: 13px; margin-bottom: 8px; }
   /* The one thing the stripped-back card still has to be able to shout: the
      last session fell short of the range, so the weight is deliberately not
@@ -120,6 +129,8 @@
   .btn.small, button.small {
     display: inline-block; width: auto; padding: 8px 14px; font-size: 14px; margin-top: 0;
   }
+  /* Delete and the like, under a form's Save: a thumb's width away from it. */
+  .apart { margin-top: 28px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   /* Home and the sub-menus (Strength, Insights): a section is a destination
      to recognise at a glance, not a line to read, so a square icon tile
@@ -139,9 +150,14 @@
   }
   .tile:hover { border-color: var(--accent); }
   .tile:active { transform: scale(.97); }
+  /* The one to open next: the whole row, in the colour of a main button. */
+  .tile.next { grid-column: 1 / -1; background: var(--accent); border-color: var(--accent); color: #06130c; }
+  .tile.next svg { color: inherit; }
   .tile svg { width: 28px; height: 28px; color: var(--accent); flex-shrink: 0; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   th, td { text-align: left; padding: 9px 6px; border-bottom: 1px solid var(--line); }
+  /* Dates on one line, where there is room for them. */
+  @media (min-width: 360px) { .dated td:first-child { white-space: nowrap; } }
   th { color: var(--dim); font-weight: 500; font-size: 12px; text-transform: uppercase; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
   .chip {
@@ -184,6 +200,11 @@
 {% block back %}{% endblock %}
 {% block body %}{% endblock %}
 <script nonce="{{ request.state.csp_nonce }}">
+{% if form_url %}
+// A refused save is served from the address it was posted to, which a reload
+// could not open. This is the form's own.
+if (window.history.replaceState) { window.history.replaceState(null, '', {{ form_url | tojson }}); }
+{% endif %}
 // `data-confirm="Delete this goal?"` asks before a destructive form submits.
 // A listener rather than an inline `onsubmit`, because the CSP (api/headers.py)
 // blocks inline event handlers. Registered first so the listener below sees

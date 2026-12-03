@@ -68,6 +68,9 @@ the model is shaped the way it is.
 
 The other tiles on `/strength`:
 
+- **The training days** (`/session/<day>`), the next one first and highlighted,
+  then **Manual**. On a session's card, a stalled exercise says why, in the same
+  words as Strength insights.
 - **Recent sessions** (`/sessions`): the last eight sessions, newest first,
   with their day, muscles trained, exercises and sets. Each date opens
   `/sessions/view?date=<date>&day=<day>`: every exercise in the order logged,
@@ -79,6 +82,8 @@ The other tiles on `/strength`:
   first, with its dates (to the day before the next block started), length
   and sessions logged. Each opens `/blocks/view?id=<id>`: its days and
   prescribed exercises, then its sessions.
+- **Edit block** (`/block/edit`) and **New block** (`/block`), which asks before
+  replacing the current block and has to start after it.
 
 A session's day is labelled by the block it was logged in, so renaming a day
 in a later block doesn't relabel old sessions. The old per-slot history pages

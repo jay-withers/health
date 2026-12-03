@@ -1,24 +1,23 @@
 {% extends "base.html" %}
-{% block title %}{% if condition %}Edit{% else %}Add{% endif %} Condition · Health{% endblock %}
-{% block subtitle %}{% if condition %}Edit{% else %}Add{% endif %} Condition{% endblock %}
+{% block title %}{% if item.id %}Edit{% else %}Add{% endif %} Condition · Health{% endblock %}
+{% block subtitle %}{% if item.id %}Edit{% else %}Add{% endif %} Condition{% endblock %}
 {% block back %}<a class="back" href="/conditions"><span class="arrow">&larr;</span> Injuries &amp; Conditions</a>{% endblock %}
 {% block body %}
+{% from "_required.html" import required %}
 
-<form method="post" action="{% if condition %}/conditions/{{ condition.id }}{% else %}/conditions{% endif %}">
+<form method="post" action="{% if item.id %}/conditions/{{ item.id }}{% else %}/conditions{% endif %}">
   <div class="card">
-    <label class="slot" for="body_part">Body part</label>
-    <input type="text" id="body_part" name="body_part" placeholder="e.g. lower back" autocomplete="off"
-           value="{{ condition.body_part if condition else '' }}">
+    {{ required("body_part", "Body part", item.body_part, "e.g. lower back", missing) }}
     <label class="slot" for="started" style="display:block;margin-top:10px">Started</label>
-    <input type="date" id="started" name="started" value="{{ condition.started if condition else today }}">
+    <input type="date" id="started" name="started" value="{{ item.started }}">
     <label class="slot" for="note" style="display:block;margin-top:10px">Note (optional)</label>
-    <input type="text" id="note" name="note" autocomplete="off" value="{{ condition.note if condition else '' }}">
+    <input type="text" id="note" name="note" autocomplete="off" value="{{ item.note }}">
   </div>
-  <button type="submit">{% if condition %}Save{% else %}Add{% endif %}</button>
+  <button type="submit">{% if item.id %}Save{% else %}Add{% endif %}</button>
 </form>
 
-{% if condition %}
-<form method="post" action="/conditions/{{ condition.id }}/delete"
+{% if item.id %}
+<form method="post" action="/conditions/{{ item.id }}/delete" class="apart"
       data-confirm="Delete this condition?">
   <button type="submit" class="btn ghost small">Delete</button>
 </form>

@@ -1,21 +1,24 @@
 {% extends "base.html" %}
-{% block title %}Block · Health{% endblock %}
-{% block subtitle %}{{ block.name }} · week {{ week }} of {{ block.weeks }}{% endblock %}
+{% block title %}New block · Health{% endblock %}
+{% block subtitle %}New block{% endblock %}
 {% block back %}<a class="back" href="/strength"><span class="arrow">&larr;</span> Strength Training</a>{% endblock %}
 {% block body %}
 
 {% if due %}
-<div class="banner">This block has run its {{ block.weeks }} weeks.</div>
+<div class="banner">{{ block.name or "The current block" }} has run its {{ block.weeks }} weeks.</div>
 {% endif %}
 
-<a class="btn ghost" href="/block/edit" style="margin-bottom:16px">Edit this block</a>
-
-<form method="post" action="/block">
+<form method="post" action="/block"
+      data-confirm="Start a new block in place of {{ block.name or 'the current one' }}?">
   <div class="card">
-    <label class="slot" for="name">New block name</label>
-    <input type="text" id="name" name="name" placeholder="Block {{ block.weeks }}">
+    {% if refused %}
+    <div class="banner" id="refused" role="alert">Nothing was saved: {{ refused }}</div>
+    {% endif %}
+    <label class="slot" for="name">Block name</label>
+    <input type="text" id="name" name="name" value="{{ typed.get('name', '') }}" placeholder="Block {{ block.weeks }}">
     <label class="slot" for="started" style="display:block;margin-top:10px">Starting</label>
-    <input type="date" id="started" name="started" value="{{ today }}">
+    <input type="date" id="started" name="started" value="{{ typed.get('started', today) }}"
+           {%- if refused %} aria-invalid="true" aria-describedby="refused" autofocus{% endif %}>
   </div>
 
   <p class="last">
@@ -31,16 +34,17 @@
     {% for e in day.exercises %}
       {% set index = loop.index0 %}
       <label class="slot" style="display:block;margin-top:10px">{{ e.slot }}</label>
-      <input type="text" name="name_{{ key }}_{{ index }}" value="{{ e.name }}">
+      <input type="text" name="name_{{ key }}_{{ index }}"
+             value="{{ typed.get('name_%s_%d' % (key, index), e.name) }}" aria-label="{{ e.slot }} exercise">
       {# Only for a movement that takes a load: the finisher is performed and
          ticked off, so a rep range on it would be a box that means nothing. #}
       {% if e.tracked %}
       <div class="range">
         <span>Target reps</span>
-        <input type="number" name="rep_low_{{ key }}_{{ index }}" value="{{ e.rep_low }}"
+        <input type="number" name="rep_low_{{ key }}_{{ index }}" value="{{ typed.get('rep_low_%s_%d' % (key, index), e.rep_low) }}"
                inputmode="numeric" min="1" max="99" aria-label="{{ e.slot }} lowest target reps">
         <span>&ndash;</span>
-        <input type="number" name="rep_high_{{ key }}_{{ index }}" value="{{ e.rep_high }}"
+        <input type="number" name="rep_high_{{ key }}_{{ index }}" value="{{ typed.get('rep_high_%s_%d' % (key, index), e.rep_high) }}"
                inputmode="numeric" min="1" max="99" aria-label="{{ e.slot }} highest target reps">
       </div>
       {% endif %}

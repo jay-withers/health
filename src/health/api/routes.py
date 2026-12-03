@@ -3,8 +3,8 @@
 Server-rendered Jinja2. `POST` handlers redirect rather than render, so a reload
 after logging a session does not offer to submit it twice — which on an
 append-only log would mean a duplicate session rather than a harmless no-op.
-The exception is a session save that is refused: it renders the page again with
-what was typed (`_session_page`), and submitting that twice records nothing.
+The exception is a save that is refused: it renders the page again with what was
+typed (`_session_page`, `_block_page`, `_item_form`), and submitting that twice records nothing.
 """
 
 from __future__ import annotations
@@ -306,6 +306,7 @@ def strength_index(request: Request) -> Any:
     if block is None:
         return templates.TemplateResponse(request, "empty.html", {})
 
+    next_day = _next_day(log, block)
     return templates.TemplateResponse(
         request,
         "strength.html",
@@ -313,7 +314,9 @@ def strength_index(request: Request) -> Any:
             "block": block,
             "week": block.week_of(today),
             "due": block.due(today),
-            "next_day": _next_day(log, block),
+            "next_day": next_day,
+            # Next session first.
+            "days": sorted(block.days.items(), key=lambda item: (item[0] != next_day, item[0])),
             "loose_days": LOOSE_DAYS,
         },
     )
@@ -1063,7 +1066,7 @@ def _parsed_date(text: str) -> date | None:
 
 
 # By query, like an exercise and a session. Any block opens, the current one
-# included, but only previous ones are listed: the current one has /block.
+# included, but only previous ones are listed: the current one has /block/edit.
 @router.get("/blocks/view", response_class=HTMLResponse, include_in_schema=False)
 def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
     log, _etag = store.load()
@@ -1080,8 +1083,8 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
         {
             "block": found,
             "ended": _block_ended(log, found) if found else "",
-            # The current block isn't listed on /blocks: back to its own page.
-            "back": ("/block", "Block")
+            # The current block isn't listed on /blocks.
+            "back": ("/strength", "Strength Training")
             if found and found == log.current_block
             else ("/blocks", "Previous blocks"),
             # Prescribed and never logged has no history to open, so no link.
@@ -1106,16 +1109,29 @@ def block_form(request: Request) -> Any:
     block = log.current_block
     if block is None:
         return templates.TemplateResponse(request, "empty.html", {})
+    return _block_page(request, block)
+
+
+def _block_page(request: Request, block: Block, refused: str = "", form: Any = None) -> Any:
+    """The new block form, starting from `block`. `refused` is why a save was
+    turned down, and `form` what was posted, which is shown again."""
     return templates.TemplateResponse(
         request,
         "block.html",
         {
             "block": block,
-            "week": block.week_of(_today()),
             "due": block.due(_today()),
             "today": _today().isoformat(),
+            "refused": refused,
+            "typed": dict(form) if form else {},
+            "form_url": "/block" if refused else "",
         },
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT if refused else status.HTTP_200_OK,
     )
+
+
+class BlockDateRefused(Exception):
+    """A date a new block can't start on, and why. Handled in `rotate`."""
 
 
 @router.post("/block", include_in_schema=False)
@@ -1173,8 +1189,32 @@ async def rotate(request: Request) -> Any:
         days[key] = Day(label=day.label, exercises=tuple(exercises))
 
     block = Block(id=started, name=name, started=started, weeks=previous.weeks, days=days)
+
+    def add(current: Log) -> Log:
+        same_id = current.block(block.id)
+        if same_id == block:
+            # Already written: a retried write, or the form sent twice.
+            return current
+        latest = current.current_block
+        if latest is not None and started <= latest.started:
+            # It would never become the current one.
+            raise BlockDateRefused(
+                f"a new block has to start after {latest.name or 'the current one'}, "
+                f"which started on {latest.started}."
+            )
+        if same_id is not None:
+            # `with_block` would put it in that one's place. Its start date has
+            # been edited since, but its id is still the first one.
+            raise BlockDateRefused(
+                f"{same_id.name or 'another block'} first had the date {started}, "
+                "so a new one can't. Pick a different date."
+            )
+        return current.with_block(block)
+
     try:
-        store.update(lambda current: current.with_block(block))
+        store.update(add)
+    except BlockDateRefused as exc:
+        return _block_page(request, previous, str(exc), form)
     except store.ConflictError as exc:
         raise ConflictResponse(
             "the log was changed elsewhere; the new block was not saved"
@@ -1200,10 +1240,10 @@ async def edit_block(request: Request) -> Any:
     The id is the original start date and stays put even when `started` moves,
     because every session logged against this block references it by that id.
 
-    Like the rotation form, nothing here has an error path: a blank or
-    nonsensical field keeps the block's current value, per field. A start date
-    on or before another block's would make this block stop being the current
-    one, so that is kept as it was too.
+    Nothing here has an error path: a blank or nonsensical field keeps the
+    block's current value, per field. A start date on or before another block's
+    would make this block stop being the current one, so that is kept as it was
+    too, where the new block form refuses it.
 
     History is untouched. Sessions carry their own exercise names, so renaming
     a movement here relabels the prescription, not what was lifted — though its
@@ -1288,6 +1328,52 @@ def _edited_exercise(form: Any, key: str, index: int, exercise: Exercise) -> Exe
     )
 
 
+# --- the add and edit forms of everything listed by hand -----------------------
+
+
+def _typed(form: Any, *names: str) -> dict[str, str]:
+    """Posted text boxes, trimmed. Blank for one that wasn't posted."""
+    return {name: str(form.get(name) or "").strip() for name in names}
+
+
+def _by_id(items: Iterable[Any], item_id: str) -> Any:
+    return next((item for item in items if item.id == item_id), None)
+
+
+def _item_form(
+    request: Request, section: str, item: Any, typed: dict[str, Any] | None = None
+) -> Any:
+    """`item`'s add form (it has no id yet) or edit form.
+
+    `typed` is a save turned down because the box it can't do without was
+    blank: the form comes back saying so, with the rest as typed. No item at
+    all is one deleted since the page was opened, so back to the list.
+    """
+    if item is None:
+        return RedirectResponse(f"/{section}", status_code=status.HTTP_303_SEE_OTHER)
+    missing = typed is not None
+    if typed:
+        item = replace(item, **typed)
+    form_url = f"/{section}/{quote(item.id, safe='')}/edit" if item.id else f"/{section}/new"
+    if section == "diet" and not item.id:
+        form_url += f"?kind={item.kind}"
+    return templates.TemplateResponse(
+        request,
+        ITEM_FORMS[section],
+        {"item": item, "missing": missing, "form_url": form_url if missing else ""},
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT if missing else status.HTTP_200_OK,
+    )
+
+
+ITEM_FORMS = {
+    "achievements": "achievement_form.html",
+    "goals": "goal_form.html",
+    "conditions": "condition_form.html",
+    "diet": "diet_form.html",
+    "medications": "medication_form.html",
+}
+
+
 # --- achievements --------------------------------------------------------------
 
 
@@ -1306,11 +1392,8 @@ def achievements_list(request: Request) -> Any:
 def new_achievement_form(request: Request, title: str = "", when: str = "") -> Any:
     """`title` and `when` prefill the form, for the strength page's "log as an
     achievement" link beside a PR. Nothing is saved until the form is sent."""
-    return templates.TemplateResponse(
-        request,
-        "achievement_form.html",
-        {"achievement": None, "today": when or _today().isoformat(), "title": title},
-    )
+    prefilled = Achievement(id="", date=when or _today().isoformat(), title=title)
+    return _item_form(request, "achievements", prefilled)
 
 
 @router.get(
@@ -1318,28 +1401,20 @@ def new_achievement_form(request: Request, title: str = "", when: str = "") -> A
 )
 def edit_achievement_form(request: Request, achievement_id: str) -> Any:
     log, _etag = store.load()
-    achievement = next((a for a in log.achievements if a.id == achievement_id), None)
-    if achievement is None:
-        return RedirectResponse("/achievements", status_code=status.HTTP_303_SEE_OTHER)
-    return templates.TemplateResponse(
-        request, "achievement_form.html", {"achievement": achievement, "today": achievement.date}
-    )
+    return _item_form(request, "achievements", _by_id(log.achievements, achievement_id))
 
 
 @router.post("/achievements", include_in_schema=False)
 async def add_achievement(request: Request) -> Any:
-    form = await request.form()
-    title = str(form.get("title") or "").strip()
-    if not title:
-        # Nothing worth recording. Same "silently do nothing" choice as an
-        # empty exercise card in log_exercise.
-        return RedirectResponse("/achievements", status_code=status.HTTP_303_SEE_OTHER)
+    fields = _typed(await request.form(), "date", "title", "note")
+    if not fields["title"]:
+        return _item_form(request, "achievements", Achievement(id="", date="", title=""), fields)
 
     achievement = Achievement(
         id=uuid.uuid4().hex[:12],
-        date=str(form.get("date") or _today().isoformat()),
-        title=title,
-        note=str(form.get("note") or "").strip(),
+        date=fields["date"] or _today().isoformat(),
+        title=fields["title"],
+        note=fields["note"],
     )
     try:
         store.update(lambda current: current.with_achievement(achievement))
@@ -1352,19 +1427,16 @@ async def add_achievement(request: Request) -> Any:
 
 @router.post("/achievements/{achievement_id}", include_in_schema=False)
 async def edit_achievement(request: Request, achievement_id: str) -> Any:
-    form = await request.form()
-    title = str(form.get("title") or "").strip()
-    if not title:
-        return RedirectResponse("/achievements", status_code=status.HTTP_303_SEE_OTHER)
-
-    date = str(form.get("date") or "").strip()
-    note = str(form.get("note") or "").strip()
+    fields = _typed(await request.form(), "date", "title", "note")
+    if not fields["title"]:
+        log, _etag = store.load()
+        return _item_form(request, "achievements", _by_id(log.achievements, achievement_id), fields)
 
     def apply_edit(current: Log) -> Log:
         existing = next((a for a in current.achievements if a.id == achievement_id), None)
         if existing is None:
             return current
-        edited = replace(existing, date=date or existing.date, title=title, note=note)
+        edited = replace(existing, **{**fields, "date": fields["date"] or existing.date})
         return current.with_achievement(edited)
 
     try:
@@ -1412,31 +1484,22 @@ def _goal_sort_key(goal: Goal) -> str:
 
 @router.get("/goals/new", response_class=HTMLResponse, include_in_schema=False)
 def new_goal_form(request: Request) -> Any:
-    return templates.TemplateResponse(request, "goal_form.html", {"goal": None})
+    return _item_form(request, "goals", Goal(id="", title=""))
 
 
 @router.get("/goals/{goal_id}/edit", response_class=HTMLResponse, include_in_schema=False)
 def edit_goal_form(request: Request, goal_id: str) -> Any:
     log, _etag = store.load()
-    goal = next((g for g in log.goals if g.id == goal_id), None)
-    if goal is None:
-        return RedirectResponse("/goals", status_code=status.HTTP_303_SEE_OTHER)
-    return templates.TemplateResponse(request, "goal_form.html", {"goal": goal})
+    return _item_form(request, "goals", _by_id(log.goals, goal_id))
 
 
 @router.post("/goals", include_in_schema=False)
 async def add_goal(request: Request) -> Any:
-    form = await request.form()
-    title = str(form.get("title") or "").strip()
-    if not title:
-        return RedirectResponse("/goals", status_code=status.HTTP_303_SEE_OTHER)
+    fields = _typed(await request.form(), "title", "target_date", "note")
+    if not fields["title"]:
+        return _item_form(request, "goals", Goal(id="", title=""), fields)
 
-    goal = Goal(
-        id=uuid.uuid4().hex[:12],
-        title=title,
-        target_date=str(form.get("target_date") or "").strip(),
-        note=str(form.get("note") or "").strip(),
-    )
+    goal = Goal(id=uuid.uuid4().hex[:12], **fields)
     try:
         store.update(lambda current: current.with_goal(goal))
     except store.ConflictError as exc:
@@ -1464,20 +1527,16 @@ def achieve_goal(goal_id: str) -> Any:
 
 @router.post("/goals/{goal_id}", include_in_schema=False)
 async def edit_goal(request: Request, goal_id: str) -> Any:
-    form = await request.form()
-    title = str(form.get("title") or "").strip()
-    if not title:
-        return RedirectResponse("/goals", status_code=status.HTTP_303_SEE_OTHER)
-
-    target_date = str(form.get("target_date") or "").strip()
-    note = str(form.get("note") or "").strip()
+    fields = _typed(await request.form(), "title", "target_date", "note")
+    if not fields["title"]:
+        log, _etag = store.load()
+        return _item_form(request, "goals", _by_id(log.goals, goal_id), fields)
 
     def apply_edit(current: Log) -> Log:
         existing = next((g for g in current.goals if g.id == goal_id), None)
         if existing is None:
             return current
-        edited = replace(existing, title=title, target_date=target_date, note=note)
-        return current.with_goal(edited)
+        return current.with_goal(replace(existing, **fields))
 
     try:
         store.update(apply_edit)
@@ -1522,34 +1581,27 @@ def conditions_list(request: Request) -> Any:
 
 @router.get("/conditions/new", response_class=HTMLResponse, include_in_schema=False)
 def new_condition_form(request: Request) -> Any:
-    return templates.TemplateResponse(
-        request, "condition_form.html", {"condition": None, "today": _today().isoformat()}
-    )
+    today = _today().isoformat()
+    return _item_form(request, "conditions", Condition(id="", body_part="", started=today))
 
 
 @router.get("/conditions/{condition_id}/edit", response_class=HTMLResponse, include_in_schema=False)
 def edit_condition_form(request: Request, condition_id: str) -> Any:
     log, _etag = store.load()
-    condition = next((c for c in log.conditions if c.id == condition_id), None)
-    if condition is None:
-        return RedirectResponse("/conditions", status_code=status.HTTP_303_SEE_OTHER)
-    return templates.TemplateResponse(
-        request, "condition_form.html", {"condition": condition, "today": condition.started}
-    )
+    return _item_form(request, "conditions", _by_id(log.conditions, condition_id))
 
 
 @router.post("/conditions", include_in_schema=False)
 async def add_condition(request: Request) -> Any:
-    form = await request.form()
-    body_part = str(form.get("body_part") or "").strip()
-    if not body_part:
-        return RedirectResponse("/conditions", status_code=status.HTTP_303_SEE_OTHER)
+    fields = _typed(await request.form(), "body_part", "started", "note")
+    if not fields["body_part"]:
+        return _item_form(request, "conditions", Condition(id="", body_part="", started=""), fields)
 
     condition = Condition(
         id=uuid.uuid4().hex[:12],
-        body_part=body_part,
-        started=str(form.get("started") or _today().isoformat()),
-        note=str(form.get("note") or "").strip(),
+        body_part=fields["body_part"],
+        started=fields["started"] or _today().isoformat(),
+        note=fields["note"],
     )
     try:
         store.update(lambda current: current.with_condition(condition))
@@ -1581,21 +1633,16 @@ def resolve_condition(condition_id: str) -> Any:
 
 @router.post("/conditions/{condition_id}", include_in_schema=False)
 async def edit_condition(request: Request, condition_id: str) -> Any:
-    form = await request.form()
-    body_part = str(form.get("body_part") or "").strip()
-    if not body_part:
-        return RedirectResponse("/conditions", status_code=status.HTTP_303_SEE_OTHER)
-
-    started = str(form.get("started") or "").strip()
-    note = str(form.get("note") or "").strip()
+    fields = _typed(await request.form(), "body_part", "started", "note")
+    if not fields["body_part"]:
+        log, _etag = store.load()
+        return _item_form(request, "conditions", _by_id(log.conditions, condition_id), fields)
 
     def apply_edit(current: Log) -> Log:
         existing = next((c for c in current.conditions if c.id == condition_id), None)
         if existing is None:
             return current
-        edited = replace(
-            existing, body_part=body_part, started=started or existing.started, note=note
-        )
+        edited = replace(existing, **{**fields, "started": fields["started"] or existing.started})
         return current.with_condition(edited)
 
     try:
@@ -1668,33 +1715,23 @@ def diet_page(request: Request) -> Any:
 
 @router.get("/diet/new", response_class=HTMLResponse, include_in_schema=False)
 def new_diet_item_form(request: Request, kind: str = "food") -> Any:
-    return templates.TemplateResponse(
-        request,
-        "diet_form.html",
-        {
-            "item": None,
-            "kind": kind if kind in DIET_KINDS else "food",
-            "today": _today().isoformat(),
-        },
+    kind = kind if kind in DIET_KINDS else "food"
+    return _item_form(
+        request, "diet", DietItem(id="", name="", kind=kind, since=_today().isoformat())
     )
 
 
 @router.get("/diet/{item_id}/edit", response_class=HTMLResponse, include_in_schema=False)
 def edit_diet_item_form(request: Request, item_id: str) -> Any:
     log, _etag = store.load()
-    item = next((i for i in log.diet_items if i.id == item_id), None)
-    if item is None:
-        return RedirectResponse("/diet", status_code=status.HTTP_303_SEE_OTHER)
-    return templates.TemplateResponse(
-        request, "diet_form.html", {"item": item, "kind": item.kind, "today": item.since}
-    )
+    return _item_form(request, "diet", _by_id(log.diet_items, item_id))
 
 
 @router.post("/diet", include_in_schema=False)
 async def add_diet_item(request: Request) -> Any:
     fields = _diet_item_fields(await request.form())
     if not fields["name"]:
-        return RedirectResponse("/diet", status_code=status.HTTP_303_SEE_OTHER)
+        return _item_form(request, "diet", DietItem(id="", name=""), fields)
 
     item = DietItem(id=uuid.uuid4().hex[:12], **fields)
     try:
@@ -1708,7 +1745,8 @@ async def add_diet_item(request: Request) -> Any:
 async def edit_diet_item(request: Request, item_id: str) -> Any:
     fields = _diet_item_fields(await request.form())
     if not fields["name"]:
-        return RedirectResponse("/diet", status_code=status.HTTP_303_SEE_OTHER)
+        log, _etag = store.load()
+        return _item_form(request, "diet", _by_id(log.diet_items, item_id), fields)
 
     def apply_edit(current: Log) -> Log:
         existing = next((i for i in current.diet_items if i.id == item_id), None)
@@ -1820,9 +1858,8 @@ def _newest_first(
 
 @router.get("/medications/new", response_class=HTMLResponse, include_in_schema=False)
 def new_medication_form(request: Request) -> Any:
-    return templates.TemplateResponse(
-        request, "medication_form.html", {"medication": None, "today": _today().isoformat()}
-    )
+    today = _today().isoformat()
+    return _item_form(request, "medications", Medication(id="", name="", started=today))
 
 
 @router.get(
@@ -1830,12 +1867,7 @@ def new_medication_form(request: Request) -> Any:
 )
 def edit_medication_form(request: Request, medication_id: str) -> Any:
     log, _etag = store.load()
-    medication = next((m for m in log.medications if m.id == medication_id), None)
-    if medication is None:
-        return RedirectResponse("/medications", status_code=status.HTTP_303_SEE_OTHER)
-    return templates.TemplateResponse(
-        request, "medication_form.html", {"medication": medication, "today": medication.started}
-    )
+    return _item_form(request, "medications", _by_id(log.medications, medication_id))
 
 
 def _medication_fields(form: Any) -> dict[str, str]:
@@ -1855,7 +1887,7 @@ def _medication_fields(form: Any) -> dict[str, str]:
 async def add_medication(request: Request) -> Any:
     fields = _medication_fields(await request.form())
     if not fields["name"]:
-        return RedirectResponse("/medications", status_code=status.HTTP_303_SEE_OTHER)
+        return _item_form(request, "medications", Medication(id="", name=""), fields)
 
     medication = Medication(id=uuid.uuid4().hex[:12], **fields)
     try:
@@ -1891,7 +1923,8 @@ def stop_medication(medication_id: str) -> Any:
 async def edit_medication(request: Request, medication_id: str) -> Any:
     fields = _medication_fields(await request.form())
     if not fields["name"]:
-        return RedirectResponse("/medications", status_code=status.HTTP_303_SEE_OTHER)
+        log, _etag = store.load()
+        return _item_form(request, "medications", _by_id(log.medications, medication_id), fields)
 
     def apply_edit(current: Log) -> Log:
         existing = next((m for m in current.medications if m.id == medication_id), None)
@@ -2274,6 +2307,7 @@ def _strength_context(log: Any, today: date) -> dict[str, Any]:
         "e1rm": _e1rm_by_exercise(log, block),
         "volume_chart": _volume_chart(log, today),
         "stalled": _stalled(log, block),
+        "logged_this_block": bool(block and log.within_block(block.id).sessions),
         "prs": _recent_prs(log, today),
     }
 
@@ -2448,34 +2482,38 @@ def _adherence(log: Any, block: Any, today: date) -> dict[str, Any]:
 def _stalled(log: Any, block: Any) -> list[dict[str, Any]]:
     """Movements in the current block whose last outing fell short of the range.
 
-    The same rule the session screen flags (`progression.suggest`'s
-    `stalled`), so the two never disagree about what "stalled" means.
+    The same rule as the session cards (`_session_page`): this block's sessions
+    only, against each day's own range, in the same words. Unlike a card, which
+    leaves out the session it is filling in, today's counts: it is the last
+    outing once logged.
     """
     if block is None:
         return []
-    out = []
+    history = log.within_block(block.id)
     # A movement on both of a block's days is one movement, with one last
-    # outing: listed once, or the count on the strength tile doubles.
-    seen: set[str] = set()
+    # outing: listed once, or the count on the strength tile doubles. Days with
+    # different ranges can each have their own reason.
+    stalled: dict[str, dict[str, Any]] = {}
     for day in block.days.values():
         for exercise in day.exercises:
-            if exercise.name in seen:
-                continue
-            seen.add(exercise.name)
-            previous = log.last_entry(exercise.name)
+            previous = history.last_entry(exercise.name)
             if previous is None:
                 continue
             suggestion = suggest(exercise, *previous)
-            if suggestion is not None and suggestion.stalled:
-                out.append(
-                    {
-                        "exercise": exercise.name,
-                        "slot": exercise.slot,
-                        "reason": suggestion.reason,
-                        "date": _short_date(previous[1]),
-                    }
-                )
-    return out
+            if suggestion is None or not suggestion.stalled:
+                continue
+            found = stalled.setdefault(
+                exercise.name,
+                {
+                    "exercise": exercise.name,
+                    "slot": exercise.slot,
+                    "reasons": [],
+                    "date": _short_date(previous[1]),
+                },
+            )
+            if suggestion.reason not in found["reasons"]:
+                found["reasons"].append(suggestion.reason)
+    return list(stalled.values())
 
 
 # How far back the strength page looks for personal records.
@@ -3286,8 +3324,8 @@ def _chosen_range(form: Any, key: str, index: int, exercise: Exercise) -> tuple[
     A blank, a zero or a word falls back per field rather than for the pair, so
     raising only the top of 8-10 to 8-12 does not need both boxes retyped. A
     range entered backwards is read as a transposition rather than rejected:
-    there is no error path on this form, and refusing the whole rotation over
-    `12-10` would be worse than reading it the only way it can be meant.
+    refusing the whole rotation over `12-10` would be worse than reading it the
+    only way it can be meant.
     """
 
     def typed(field: str, fallback: int) -> int:

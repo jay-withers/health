@@ -1,25 +1,24 @@
 {% extends "base.html" %}
-{% block title %}{% if achievement %}Edit{% else %}Add{% endif %} Achievement · Health{% endblock %}
-{% block subtitle %}{% if achievement %}Edit{% else %}Add{% endif %} Achievement{% endblock %}
+{% block title %}{% if item.id %}Edit{% else %}Add{% endif %} Achievement · Health{% endblock %}
+{% block subtitle %}{% if item.id %}Edit{% else %}Add{% endif %} Achievement{% endblock %}
 {% block back %}<a class="back" href="/achievements"><span class="arrow">&larr;</span> Achievements</a>{% endblock %}
 {% block body %}
+{% from "_required.html" import required %}
 
-<form method="post" action="{% if achievement %}/achievements/{{ achievement.id }}{% else %}/achievements{% endif %}">
+<form method="post" action="{% if item.id %}/achievements/{{ item.id }}{% else %}/achievements{% endif %}">
   <div class="card">
-    <label class="slot" for="title">Achievement</label>
-    <input type="text" id="title" name="title" placeholder="e.g. Ran a 5k" autocomplete="off"
-           value="{{ achievement.title if achievement else title }}">
+    {{ required("title", "Achievement", item.title, "e.g. Ran a 5k", missing) }}
     <label class="slot" for="date" style="display:block;margin-top:10px">Date</label>
-    <input type="date" id="date" name="date" value="{{ achievement.date if achievement else today }}">
+    <input type="date" id="date" name="date" value="{{ item.date }}">
     <label class="slot" for="note" style="display:block;margin-top:10px">Note (optional)</label>
     <input type="text" id="note" name="note" autocomplete="off"
-           value="{{ achievement.note if achievement else '' }}">
+           value="{{ item.note }}">
   </div>
-  <button type="submit">{% if achievement %}Save{% else %}Add achievement{% endif %}</button>
+  <button type="submit">{% if item.id %}Save{% else %}Add achievement{% endif %}</button>
 </form>
 
-{% if achievement %}
-<form method="post" action="/achievements/{{ achievement.id }}/delete"
+{% if item.id %}
+<form method="post" action="/achievements/{{ item.id }}/delete" class="apart"
       data-confirm="Delete this achievement?">
   <button type="submit" class="btn ghost small">Delete</button>
 </form>
