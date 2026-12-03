@@ -28,7 +28,7 @@
 {% if resolved %}
 <h2 class="slot" style="margin-top:24px">Resolved</h2>
 {% for c in resolved %}
-<div class="card" style="opacity:.72">
+<div class="card past">
   <div class="slot">{{ c.started }} &ndash; {{ c.resolved }}</div>
   <div class="name">{{ c.body_part }}</div>
   {% if c.note %}<p class="last">{{ c.note }}</p>{% endif %}

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Edit block · Health{% endblock %}
 {% block subtitle %}Edit {{ block.name }}{% endblock %}
-{% block back %}<a class="back" href="/block"><span class="arrow">&larr;</span> Block</a>{% endblock %}
+{% block back %}<a class="back" href="/strength"><span class="arrow">&larr;</span> Strength Training</a>{% endblock %}
 {% block body %}
 
 <style>
@@ -80,6 +80,6 @@
   {% endfor %}
 
   <button type="submit">Save block</button>
-  <a class="btn ghost" href="/block">Cancel</a>
+  <a class="btn ghost" href="/strength">Cancel</a>
 </form>
 {% endblock %}

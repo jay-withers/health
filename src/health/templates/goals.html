@@ -28,7 +28,7 @@
 {% if achieved %}
 <h2 class="slot" style="margin-top:24px">Achieved</h2>
 {% for g in achieved %}
-<div class="card" style="opacity:.72">
+<div class="card past">
   <div class="name">{{ g.title }}</div>
   {% if g.target_date %}<div class="last">by {{ g.target_date }}</div>{% endif %}
   {% if g.note %}<p class="last">{{ g.note }}</p>{% endif %}

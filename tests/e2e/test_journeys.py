@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 import pytest
 from appkit import testing
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Dialog, Locator, Page, expect
 
 from .conftest import PASSCODE
 
@@ -359,11 +359,10 @@ def test_strength_tiles_open_their_pages_and_lead_back(signed_in: Page) -> None:
     page = signed_in
     page.goto("/strength")
     tiles = page.locator(".tiles a.tile")
-    expect(tiles).to_have_text(
-        ["Recent sessions", "Exercise history", "Strength insights", "Previous blocks"]
-    )
+    expect(tiles.first).to_contain_text("· next")
     # Laid out side by side by the shared tile grid, not stacked as links.
-    first, second = tiles.nth(0).bounding_box(), tiles.nth(1).bounding_box()
+    first = page.get_by_role("link", name="Recent sessions").bounding_box()
+    second = page.get_by_role("link", name="Exercise history").bounding_box()
     assert first is not None and second is not None
     assert first["y"] == second["y"] and first["x"] < second["x"]
 
@@ -372,6 +371,8 @@ def test_strength_tiles_open_their_pages_and_lead_back(signed_in: Page) -> None:
         ("Exercise history", "/exercises", "Exercise history"),
         ("Strength insights", "/insights/strength", "Strength Insights"),
         ("Previous blocks", "/blocks", "Previous blocks"),
+        ("Edit block", "/block/edit", "Edit block"),
+        ("New block", "/block", "New block"),
     ):
         page.get_by_role("link", name=label).click()
         page.wait_for_url(f"**{path}")
@@ -767,3 +768,60 @@ def test_back_after_one_save_still_warns_about_another_card(signed_in: Page) -> 
     expect(page.locator("#note_5")).to_have_value("typed, not saved")
     page.get_by_role("link", name="Finish").click()
     expect(page.locator("#unsaved")).to_contain_text("1 exercise isn't saved")
+
+
+def test_a_new_block_is_not_started_until_confirmed(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/block")
+    asked: list[str] = []
+
+    def decline(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        dialog.dismiss()
+
+    page.once("dialog", decline)
+    page.get_by_role("button", name="Start new block").click()
+    assert len(asked) == 1 and "new block" in asked[0]
+    assert urlparse(page.url).path == "/block"
+    expect(page.get_by_role("button", name="Start new block")).to_be_enabled()
+
+
+def test_text_fits_at_phone_width(signed_in: Page) -> None:
+    """Regressions at 390px: the version dropped below the app's name, the
+    time asleep ran over its dial, and dates broke over two lines."""
+    page = signed_in
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    page.goto("/strength")
+    name = page.locator("h1 a").bounding_box()
+    version = page.locator("h1 .version").bounding_box()
+    assert name is not None and version is not None
+    assert version["y"] < name["y"] + name["height"]
+
+    page.goto("/sessions")
+    lines = page.locator("td a").evaluate_all("links => links.map(a => a.getClientRects().length)")
+    assert lines and set(lines) == {1}
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    page.goto("/insights/fitness")
+    # The arc leaves about two thirds of the dial's width at the text's height.
+    widths = page.locator(".gauge").evaluate_all("""gauges => gauges.map(gauge => {
+        const text = document.createRange();
+        text.selectNodeContents(gauge.querySelector('.gauge-val'));
+        return text.getBoundingClientRect().width / gauge.clientWidth;
+    })""")
+    assert len(widths) == 3 and max(widths) < 0.67, widths
+
+
+@pytest.mark.parametrize(
+    "path", ["/goals", "/achievements", "/conditions", "/diet", "/medications"]
+)
+def test_delete_stands_apart_from_save(signed_in: Page, path: str) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(path)
+    page.locator('a[href$="/edit"]').first.click()
+    save = page.get_by_role("button", name="Save").bounding_box()
+    delete = page.get_by_role("button", name="Delete").bounding_box()
+    assert save is not None and delete is not None
+    assert delete["y"] - (save["y"] + save["height"]) >= 24

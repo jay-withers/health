@@ -38,7 +38,8 @@
 {% endif %}
 
 <form class="composer" method="post" action="/chat" data-loading-label="Thinking…">
-  <textarea name="message" placeholder="Message" required></textarea>
+  <label class="slot" for="message">Message</label>
+  <textarea id="message" name="message" required></textarea>
   <button type="submit">Send</button>
 </form>
 <p class="last" style="margin-top:8px">A live call to DeepSeek — not medical advice.</p>

@@ -1,30 +1,29 @@
 {% extends "base.html" %}
-{% block title %}{% if medication %}Edit{% else %}Add{% endif %} Medication · Health{% endblock %}
-{% block subtitle %}{% if medication %}Edit{% else %}Add{% endif %} Medication{% endblock %}
+{% block title %}{% if item.id %}Edit{% else %}Add{% endif %} Medication · Health{% endblock %}
+{% block subtitle %}{% if item.id %}Edit{% else %}Add{% endif %} Medication{% endblock %}
 {% block back %}<a class="back" href="/medications"><span class="arrow">&larr;</span> Medication</a>{% endblock %}
 {% block body %}
+{% from "_required.html" import required %}
 
-<form method="post" action="{% if medication %}/medications/{{ medication.id }}{% else %}/medications{% endif %}">
+<form method="post" action="{% if item.id %}/medications/{{ item.id }}{% else %}/medications{% endif %}">
   <div class="card">
-    <label class="slot" for="name">Name</label>
-    <input type="text" id="name" name="name" placeholder="e.g. creatine, ibuprofen" autocomplete="off"
-           value="{{ medication.name if medication else '' }}">
+    {{ required("name", "Name", item.name, "e.g. creatine, ibuprofen", missing) }}
     <label class="slot" for="dose" style="display:block;margin-top:10px">Dose (optional)</label>
     <input type="text" id="dose" name="dose" placeholder="e.g. 5 g" autocomplete="off"
-           value="{{ medication.dose if medication else '' }}">
+           value="{{ item.dose }}">
     <label class="slot" for="frequency" style="display:block;margin-top:10px">How often (optional)</label>
     <input type="text" id="frequency" name="frequency" placeholder="e.g. daily, as needed" autocomplete="off"
-           value="{{ medication.frequency if medication else '' }}">
+           value="{{ item.frequency }}">
     <label class="slot" for="started" style="display:block;margin-top:10px">Started (optional)</label>
-    <input type="date" id="started" name="started" value="{{ medication.started if medication else today }}">
+    <input type="date" id="started" name="started" value="{{ item.started }}">
     <label class="slot" for="note" style="display:block;margin-top:10px">Note (optional)</label>
-    <input type="text" id="note" name="note" autocomplete="off" value="{{ medication.note if medication else '' }}">
+    <input type="text" id="note" name="note" autocomplete="off" value="{{ item.note }}">
   </div>
-  <button type="submit">{% if medication %}Save{% else %}Add{% endif %}</button>
+  <button type="submit">{% if item.id %}Save{% else %}Add{% endif %}</button>
 </form>
 
-{% if medication %}
-<form method="post" action="/medications/{{ medication.id }}/delete"
+{% if item.id %}
+<form method="post" action="/medications/{{ item.id }}/delete" class="apart"
       data-confirm="Delete this medication?">
   <button type="submit" class="btn ghost small">Delete</button>
 </form>

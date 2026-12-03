@@ -29,7 +29,7 @@
 {% if stopped %}
 <h2 class="slot" style="margin-top:24px">Stopped</h2>
 {% for m in stopped %}
-<div class="card" style="opacity:.72">
+<div class="card past">
   <div class="slot">{% if m.started %}{{ m.started }} {% endif %}&ndash; {{ m.stopped }}</div>
   <div class="name">{{ m.name }}</div>
   {% if m.dose or m.frequency %}<p class="last">{{ m.dose }}{% if m.dose and m.frequency %} &middot; {% endif %}{{ m.frequency }}</p>{% endif %}

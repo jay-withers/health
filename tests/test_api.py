@@ -638,9 +638,21 @@ def test_the_edit_form_offers_every_field_of_the_current_block(client, seeded):
     assert "sets_A_1" not in page
 
 
-def test_the_strength_page_links_to_the_edit_form(client, seeded):
+def test_the_strength_page_links_to_the_edit_form_which_leads_back(client, seeded):
+    """Regression: Back and Cancel went to the form for starting a new block."""
     login(client)
     assert 'href="/block/edit"' in client.get("/strength").text
+    page = client.get("/block/edit").text
+    assert 'class="back" href="/strength"' in page
+    assert 'href="/strength">Cancel' in page
+    assert 'href="/block"' not in page
+
+
+def test_starting_a_new_block_asks_first(client, seeded):
+    login(client)
+    page = client.get("/block").text
+    assert "<title>New block" in page
+    assert re.search(r'action="/block"\s+data-confirm="[^"]*Test block', page)
 
 
 def test_editing_a_block_changes_it_in_place(client, seeded):
@@ -970,7 +982,12 @@ def test_falling_short_still_shows_on_the_stripped_card(client, seeded):
             "weight_0_2": "7.5",
         },
     )
-    assert 'class="target stalled"' in _card(client.get("/session/A").text, "Cable Flyes")
+    card = _card(client.get("/session/A").text, "Cable Flyes")
+    assert 'class="target stalled"' in card
+    # In words, the same ones as Strength insights: a colour alone says nothing.
+    reason = re.search(r'class="reason stalled">([^<]*)<', card)
+    assert reason and "dropped to 6 last time, below 10" in reason[1]
+    assert reason[1] in client.get("/insights/strength/stalled").text
 
 
 # --- the draft held on the phone ---------------------------------------------
@@ -1395,25 +1412,24 @@ def test_extra_exercise_on_an_unknown_day_goes_back_to_strength(client, seeded):
 
 def _tiles(page: str) -> list[tuple[str, str]]:
     """A page's tiles as (href, label), in page order."""
-    return re.findall(r'<a class="tile" href="([^"]*)">.*?<span>([^<]*)</span>', page, re.S)
+    return re.findall(r'<a class="tile[^"]*" href="([^"]*)">.*?<span>([^<]*)</span>', page, re.S)
 
 
-def test_strength_opens_recent_sessions_and_exercise_history_as_tiles(client, seeded):
+def test_everything_on_strength_is_a_tile_training_days_first(client, seeded):
     login(client)
     page = client.get("/strength").text
     assert _tiles(page) == [
+        ("/session/A", "Tues · next"),
+        ("/session/manual", "Manual"),
         ("/sessions", "Recent sessions"),
         ("/exercises", "Exercise history"),
         ("/insights/strength", "Strength insights"),
         ("/blocks", "Previous blocks"),
+        ("/block/edit", "Edit block"),
+        ("/block", "New block"),
     ]
-    # The two sit together in one grid, after the day buttons and before
-    # the block's own links, which stay buttons.
-    tiles = page[page.index('<div class="tiles"') :]
-    assert tiles.index('href="/exercises"') < tiles.index("</div>")
-    assert page.index('href="/session/A"') < page.index('<div class="tiles"')
-    assert page.index('<div class="tiles"') < page.index('href="/block/edit"')
-    assert 'class="btn ghost small" href="/block"' in page
+    # Nothing is left as a small button.
+    assert 'class="btn' not in page
 
 
 def test_strength_no_longer_shows_slots_sessions_or_recovery(client, seeded):
@@ -3077,8 +3093,9 @@ def test_the_next_day_alternates(client, seeded):
     )
     login(client)
     page = client.get("/strength").text
-    assert "Thur · next" in page
-    assert "Tues · next" not in page
+    # First as well as named, so the session to do is the first thing there.
+    assert _tiles(page)[:2] == [("/session/B", "Thur · next"), ("/session/A", "Tues")]
+    assert re.findall(r'class="tile next" href="([^"]*)"', page) == ["/session/B"]
 
 
 def test_the_first_session_of_a_block_starts_at_the_first_day(client, seeded):
@@ -3757,6 +3774,62 @@ def test_a_diet_or_medication_write_that_loses_its_race_is_reported(
     login(client)
     monkeypatch.setattr(store, "update", conflict)
     assert client.post(path, data=data).status_code == 409
+
+
+# --- a form sent without what it needs ------------------------------------------
+
+# Where each form posts, the box it can't do without, and something else typed.
+NEEDS = [
+    ("achievements", "title", {"date": "2026-09-14", "note": "kept this"}),
+    ("goals", "title", {"target_date": "2027-01-01", "note": "kept this"}),
+    ("conditions", "body_part", {"started": "2026-09-14", "note": "kept this"}),
+    ("diet", "name", {"kind": "drink", "days_per_week": "3", "note": "kept this"}),
+    ("medications", "name", {"dose": "5 g", "started": "2026-09-14", "note": "kept this"}),
+]
+
+
+def _refused_form(response, box: str, typed: dict[str, str]) -> None:
+    assert response.status_code == 422
+    assert "Nothing was saved" in response.text
+    attributes = _box(response.text, box)
+    assert "required" in attributes
+    assert attributes["aria-invalid"] == "true"
+    assert f'id="{attributes["aria-describedby"]}"' in response.text
+    for name, value in typed.items():
+        if name in ("kind", "days_per_week"):
+            assert f'<option value="{value}" selected>' in response.text
+        else:
+            assert _box(response.text, name)["value"] == value
+
+
+@pytest.mark.parametrize("path, box, typed", NEEDS)
+def test_adding_without_what_is_needed_says_so_and_keeps_the_rest(client, seeded, path, box, typed):
+    """Regression: it went back to the list as if it had worked."""
+    login(client)
+    assert "required" in _box(client.get(f"/{path}/new").text, box)
+    before = store.load()[0]
+    response = client.post(f"/{path}", data={box: "  ", **typed})
+    _refused_form(response, box, typed)
+    assert f'action="/{path}"' in response.text
+    assert store.load()[0] == before
+
+
+@pytest.mark.parametrize("path, box, typed", NEEDS)
+def test_editing_away_what_is_needed_says_so_and_keeps_the_rest(client, seeded, path, box, typed):
+    login(client)
+    client.post(f"/{path}", data={box: "Before"})
+    before = store.load()[0]
+    edit = re.search(rf"/{path}/(\w+)/edit", client.get(f"/{path}").text)
+    assert edit
+    response = client.post(f"/{path}/{edit[1]}", data={box: "", **typed})
+    _refused_form(response, box, typed)
+    # Still the edit form: sending it again must not add a second one.
+    assert f'action="/{path}/{edit[1]}"' in response.text
+    assert store.load()[0] == before
+
+    # Deleted elsewhere meanwhile: nothing to edit, so back to the list.
+    gone = client.post(f"/{path}/gone", data={box: ""})
+    assert (gone.status_code, gone.headers["location"]) == (303, f"/{path}")
 
 
 # --- medication ----------------------------------------------------------------
@@ -5631,7 +5704,8 @@ def test_strength_tiles_are_built_like_the_home_page_s(client, seeded):
     login(client)
     home = client.get("/").text
     strength = client.get("/strength").text
-    assert _tile_markup(home) and len(_tile_markup(strength)) == 4
+    # Seven, beside the one for the next session, which is styled to stand out.
+    assert _tile_markup(home) and len(_tile_markup(strength)) == 7
     for tile in _tile_markup(strength):
         assert tile.startswith('<a class="tile" href="">')
         assert 'viewBox="0 0 24 24"' in tile
@@ -5641,7 +5715,7 @@ def test_strength_tiles_are_built_like_the_home_page_s(client, seeded):
     assert 'class="chip' not in strength
 
 
-def test_strength_keeps_its_banner_day_buttons_loose_day_and_block_links(client, seeded):
+def test_strength_keeps_its_banner_days_loose_day_and_block_links(client, seeded):
     """Nothing but the slot history, recovery and the inline table went."""
     store.update(
         lambda current: current.with_session(

@@ -6,7 +6,7 @@
 
 {% if recent %}
 <p class="last">Tap a date for everything logged that session.</p>
-<table>
+<table class="dated">
   <tr><th>Date</th><th>Day</th><th>Exercises</th><th>Muscles</th><th>Sets</th></tr>
   {% for session, day_label, muscles in recent %}
   <tr>

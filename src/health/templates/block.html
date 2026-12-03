@@ -1,18 +1,17 @@
 {% extends "base.html" %}
-{% block title %}Block · Health{% endblock %}
-{% block subtitle %}{{ block.name }} · week {{ week }} of {{ block.weeks }}{% endblock %}
+{% block title %}New block · Health{% endblock %}
+{% block subtitle %}New block{% endblock %}
 {% block back %}<a class="back" href="/strength"><span class="arrow">&larr;</span> Strength Training</a>{% endblock %}
 {% block body %}
 
 {% if due %}
-<div class="banner">This block has run its {{ block.weeks }} weeks.</div>
+<div class="banner">{{ block.name or "The current block" }} has run its {{ block.weeks }} weeks.</div>
 {% endif %}
 
-<a class="btn ghost" href="/block/edit" style="margin-bottom:16px">Edit this block</a>
-
-<form method="post" action="/block">
+<form method="post" action="/block"
+      data-confirm="Start a new block in place of {{ block.name or 'the current one' }}?">
   <div class="card">
-    <label class="slot" for="name">New block name</label>
+    <label class="slot" for="name">Block name</label>
     <input type="text" id="name" name="name" placeholder="Block {{ block.weeks }}">
     <label class="slot" for="started" style="display:block;margin-top:10px">Starting</label>
     <input type="date" id="started" name="started" value="{{ today }}">

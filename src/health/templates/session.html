@@ -48,6 +48,9 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
       {% if e.rest_label %}<span class="aside">· {{ e.rest_label }} rest</span>{% endif %}
     </div>
     {% endif %}
+    {% if card.suggestion.stalled and not rec %}
+    <div class="reason stalled">{{ card.suggestion.reason }}</div>
+    {% endif %}
 
     <div class="sets">
       {% for position in range(e.sets) %}
