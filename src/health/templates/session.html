@@ -279,7 +279,6 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   function setUp(form) {
   var key = 'gymlog:draft:' + form.getAttribute('action');
   var dateField = form.querySelector('input[name="date"]');
-  var banner = document.getElementById('restored');
 
   // Every localStorage call is wrapped: Safari throws rather than returning
   // null in private browsing, and a draft is a convenience that must never be
@@ -326,14 +325,12 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
       });
     }
 
-    var count = 0;
     Object.keys(draft.fields || {}).forEach(function (name) {
       var input = form.querySelector('[name="' + name.replace(/"/g, '\\"') + '"]');
       if (!input) { return; }
-      if (input.type === 'checkbox') { input.checked = draft.fields[name] === '1'; } else { input.value = draft.fields[name]; }
-      count += 1;
+      if (input.type === 'checkbox') { input.checked = draft.fields[name] === '1'; }
+      else { input.value = draft.fields[name]; }
     });
-    if (count && banner) { banner.hidden = false; }
   }
 
   // A refused card comes back with what was typed already in it.
