@@ -58,7 +58,9 @@ repos:
   - repo: https://github.com/hadolint/hadolint
     rev: 2eece55955ced00200be9729e9728cb7dacca505 # frozen: v2.15.1
     hooks:
-      - id: hadolint-docker
+      # The hadolint binary comes from mise.toml, so linting needs no Docker
+      # daemon (and works inside Claude Code's Bash sandbox).
+      - id: hadolint
 
   # ruff replaces both a linter and a formatter (black/isort/flake8). The
   # config, including the rule selection, lives in pyproject.toml — ruff walks
@@ -78,16 +80,6 @@ repos:
 
   - repo: local
     hooks:
-      # Replaces the upstream hadolint-docker hook: that one calls
-      # `docker system info` and fails with a wall of JSON when the daemon is
-      # unreachable. scripts/hadolint.sh says what is wrong instead.
-      - id: hadolint
-        name: Lint Dockerfiles
-        description: Runs hadolint against every Dockerfile, resolving DOCKER_HOST first.
-        entry: scripts/hadolint.sh
-        language: script
-        files: (^|/)Dockerfile([^/]*)?$
-
       - id: check-tf-standards
         name: Check Terraform file layout standards
         description: "Fails if a locals/variable/output/data block isn't in a matching locals*.tf/variables*.tf/outputs*.tf/data*.tf file, or a terraform{}/provider{} block isn't in versions.tf."
