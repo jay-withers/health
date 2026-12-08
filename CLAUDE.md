@@ -75,7 +75,7 @@ Differences from repo-agent worth knowing before copying anything between them:
 | Triggering | `schedule_trigger_config` | `ingress` + `min_replicas`/`max_replicas` |
 | Dockerfile | no `EXPOSE`/`HEALTHCHECK` | both, because this serves something |
 | `make deploy` | `az containerapp job update` | `az containerapp update` |
-| Naming module | two instances | one — nothing parses the app's name |
+| Job names in `locals.naming.tf` | one (`caj-…-scan`) | three (`insight`, `garmin`, `backup`) beside the app's one — nothing parses the app's name |
 
 **The platform's workload-crashed alert covers this app.** It started as
 job-only, but since 2026-09-22 it matches `ContainerAppName_s` as well as
@@ -167,15 +167,17 @@ contents cannot be reconstructed.
   should be re-copied there rather than allowed to diverge.
 - Variables split by whether they must be supplied: `variables.required.tf` (only
   `environment`) and `variables.optional.tf` (everything with a default).
-- `.name`, not `.name_unique`. A random suffix would make the platform's
-  by-name convention unusable.
+- Names come from `terraform/locals.naming.tf`, `<abbreviation>-<project>-<env>`
+  (the archived `Azure/naming` module's 0.4.4 formula, written out so no module
+  comes from the Terraform Registry). No random suffix: it would make the
+  platform's by-name convention unusable.
 - **The lock file must carry hashes for every platform that runs Terraform:**
   `terraform providers lock -platform=linux_amd64 -platform=linux_arm64
   -platform=darwin_arm64`. arm64-only hashes fail `pre-commit / Pre-commit` in CI
   on every PR, because CI runs amd64, adds a hash during `init`, and the modified
   tracked file trips the hook.
 - `terraform console` needs a real backend, unlike `validate`. To check a
-  generated name without credentials, evaluate the naming module in a throwaway
+  generated name without credentials, evaluate `locals.naming.tf` in a throwaway
   configuration with no backend block.
 - **Comments and outputs earn their place.** Comment the non-obvious — a cost
   trade-off, a provider quirk, a trap — not what the code already says.
