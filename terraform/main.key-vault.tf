@@ -10,7 +10,7 @@ resource "azurerm_key_vault" "this" {
   #   Container Apps environment is Consumption-only) or a static egress IP a
   #   scale-to-zero container app does not have.
   # checkov:skip=CKV2_AZURE_32: no private endpoint, as above.
-  name                = module.naming.key_vault.name
+  name                = local.names.key_vault
   resource_group_name = data.azurerm_resource_group.this.name
   location            = data.azurerm_resource_group.this.location
   tenant_id           = data.azurerm_client_config.current.tenant_id

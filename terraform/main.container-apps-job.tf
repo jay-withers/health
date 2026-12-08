@@ -7,21 +7,11 @@
 # Container App Job is the platform's answer to "run this on a schedule
 # regardless of whether anything else is up".
 #
-# A second naming module instance, unlike the app: a job's name must carry
-# its workload to match the platform's job-failure alert convention
-# (caj-<project>-<env>-<workload>, per repo-agent's naming_scan). That alert
-# does *not* cover the app (see main.container-apps.tf's comment on why a
-# crash-looping app raises nothing) — but it does cover this, because a job
-# is exactly what it watches.
-module "naming_insight" {
-  # checkov:skip=CKV_TF_1: Terraform Registry module pinned by semver, as above.
-  source  = "Azure/naming/azurerm"
-  version = "~> 0.4"
-  suffix  = [var.project_name, var.environment, "insight"]
-}
-
+# Unlike the app, a job's name carries its workload
+# (caj-<project>-<env>-<workload>, locals.naming.tf) to match the platform's
+# job-failure alert convention.
 resource "azurerm_container_app_job" "insight" {
-  name                         = module.naming_insight.container_app_job.name
+  name                         = local.names.container_app_job.insight
   resource_group_name          = data.azurerm_resource_group.this.name
   container_app_environment_id = data.azurerm_container_app_environment.platform.id
 

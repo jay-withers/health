@@ -21,8 +21,9 @@ data "azurerm_application_insights" "platform" {
 }
 
 # This project's resource group, created by github-repos along with the
-# pipeline identity's grants on it. Same name the naming module always gave
-# it; github-repos puts it in the shared environment's region.
+# pipeline identity's grants on it. Same name the old Azure/naming module
+# gave it (locals.naming.tf); github-repos puts it in the shared environment's
+# region.
 data "azurerm_resource_group" "this" {
-  name = module.naming.resource_group.name
+  name = local.names.resource_group
 }

@@ -36,7 +36,7 @@ resource "azurerm_storage_account" "log" {
   #   of how much someone lifted.
   # checkov:skip=CKV2_AZURE_33: no private endpoint, as above.
   # checkov:skip=CKV2_AZURE_47: public access as above.
-  name                = module.naming.storage_account.name
+  name                = local.names.storage_account
   resource_group_name = data.azurerm_resource_group.this.name
   location            = data.azurerm_resource_group.this.location
 

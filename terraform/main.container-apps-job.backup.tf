@@ -7,15 +7,8 @@
 # history for the pipeline identity. Running here also puts the job under the
 # platform's job-failure alert and observability's heartbeat check (both learn
 # jobs by name, caj-<project>-<env>-<workload>) with nothing added there.
-module "naming_backup" {
-  # checkov:skip=CKV_TF_1: Terraform Registry module pinned by semver, as above.
-  source  = "Azure/naming/azurerm"
-  version = "~> 0.4"
-  suffix  = [var.project_name, var.environment, "backup"]
-}
-
 resource "azurerm_container_app_job" "backup" {
-  name                         = module.naming_backup.container_app_job.name
+  name                         = local.names.container_app_job.backup
   resource_group_name          = data.azurerm_resource_group.this.name
   container_app_environment_id = data.azurerm_container_app_environment.platform.id
 

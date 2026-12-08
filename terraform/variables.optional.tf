@@ -1,16 +1,17 @@
 variable "project_name" {
-  description = "Short name for this project, used by the naming module for every resource."
+  description = "Short name for this project, in every resource name (locals.naming.tf)."
   type        = string
   default     = "gymlog"
 
   validation {
     # Lowercase only (container apps reject uppercase), and short enough that
-    # `ca-<project>-<env>` fits the 32 characters container apps allow — the
-    # naming module truncates silently rather than failing. At `gymlog` the app
-    # is `ca-gymlog-dev`, 13 of 32. Changing this is also how to resolve a clash
-    # on the globally unique Key Vault or storage account name. It stayed
-    # `gymlog` when the repo was renamed to health: changing it recreates every
-    # resource, the storage account holding the log included.
+    # `ca-<project>-<env>` fits the 32 characters container apps allow —
+    # locals.naming.tf truncates silently rather than failing. At `gymlog`
+    # the app is `ca-gymlog-dev`, 13 of 32. Changing this is also how to
+    # resolve a clash on the globally unique Key Vault or storage account
+    # name. It stayed `gymlog` when the repo was renamed to health: changing
+    # it recreates every resource, the storage account holding the log
+    # included.
     condition     = can(regex("^[a-z][a-z0-9]{1,14}$", var.project_name))
     error_message = "project_name must be 2-15 lowercase alphanumerics starting with a letter."
   }

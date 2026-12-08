@@ -10,7 +10,7 @@
 # differences from repo-agent are called out inline rather than left to be
 # rediscovered.
 resource "azurerm_container_app" "this" {
-  name                         = module.naming.container_app.name
+  name                         = local.names.container_app
   container_app_environment_id = data.azurerm_container_app_environment.platform.id
   resource_group_name          = data.azurerm_resource_group.this.name
 
