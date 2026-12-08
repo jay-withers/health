@@ -13,7 +13,7 @@ jobs:
   tag:
     permissions:
       contents: write
-    uses: jay-withers/workflows/.github/workflows/release.yml@db4b8713dc9d20793f5f205e28b2968cf2801cae # v1.42.1
+    uses: jay-withers/workflows/.github/workflows/release.yml@749fac843a799004310d73bd08b6d663046ad08e # v1.42.5
 
   # Whether the image actually needs rebuilding. The shared release.yml's
   # `default-bump` is left at "patch" here, so `tag` bumps *some* version for
