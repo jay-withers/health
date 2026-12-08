@@ -11,6 +11,14 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 5.0"
     }
+    # Unused since the Azure/naming module left, but the plan still needs it
+    # to destroy that module's random_string resources from state. Remove it
+    # (and its lock entry) in a follow-up once that destroy is applied.
+    # tflint-ignore: terraform_unused_required_providers
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.0"
+    }
   }
 }
 
