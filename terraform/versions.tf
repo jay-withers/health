@@ -11,12 +11,6 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 5.0"
     }
-    # Transitive dependency of module.naming, declared so the provider footprint
-    # is visible.
-    random = {
-      source  = "hashicorp/random"
-      version = "~> 3.0"
-    }
   }
 }
 

@@ -7,7 +7,6 @@
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9 |
 | <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | ~> 5.0 |
-| <a name="requirement_random"></a> [random](#requirement\_random) | ~> 3.0 |
 
 ## Providers
 
@@ -17,12 +16,7 @@
 
 ## Modules
 
-| Name | Source | Version |
-| ---- | ------ | ------- |
-| <a name="module_naming"></a> [naming](#module\_naming) | Azure/naming/azurerm | ~> 0.4 |
-| <a name="module_naming_backup"></a> [naming\_backup](#module\_naming\_backup) | Azure/naming/azurerm | ~> 0.4 |
-| <a name="module_naming_garmin_sync"></a> [naming\_garmin\_sync](#module\_naming\_garmin\_sync) | Azure/naming/azurerm | ~> 0.4 |
-| <a name="module_naming_insight"></a> [naming\_insight](#module\_naming\_insight) | Azure/naming/azurerm | ~> 0.4 |
+No modules.
 
 ## Resources
 
@@ -62,7 +56,7 @@
 | <a name="input_platform_app_insights_name"></a> [platform\_app\_insights\_name](#input\_platform\_app\_insights\_name) | Name of the shared Application Insights instance the app reports telemetry to. | `string` | `"appi-platform-dev"` | no |
 | <a name="input_platform_environment_name"></a> [platform\_environment\_name](#input\_platform\_environment\_name) | Name of the shared Container Apps environment this app runs on. | `string` | `"cae-platform-dev"` | no |
 | <a name="input_platform_resource_group_name"></a> [platform\_resource\_group\_name](#input\_platform\_resource\_group\_name) | Resource group holding the shared Container Apps environment. | `string` | `"rg-platform-dev"` | no |
-| <a name="input_project_name"></a> [project\_name](#input\_project\_name) | Short name for this project, used by the naming module for every resource. | `string` | `"gymlog"` | no |
+| <a name="input_project_name"></a> [project\_name](#input\_project\_name) | Short name for this project, in every resource name (locals.naming.tf). | `string` | `"gymlog"` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags merged over the defaults in locals.tf. | `map(string)` | `{}` | no |
 
 ## Outputs
