@@ -1,9 +1,4 @@
-"""AI insight generation: the prompt shape.
-
-`_complete` is always mocked here — the suite must never reach
-api.deepseek.com, the same reasoning conftest.py's `fake_secrets` applies to
-Key Vault and blob storage.
-"""
+"""AI insight generation: the prompt shape. `_complete` is always mocked."""
 
 from __future__ import annotations
 

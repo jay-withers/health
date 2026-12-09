@@ -46,10 +46,6 @@ def test_the_passcode_gate_defaults_on():
 
 
 # --- Key Vault ---------------------------------------------------------------
-#
-# The vault is faked at the SDK client, because the fall-through to it is the
-# half of this module that a developer's machine never exercises: locally every
-# secret is answered by the environment before the vault is ever consulted.
 
 
 class _FakeSecret:
@@ -58,12 +54,7 @@ class _FakeSecret:
 
 
 class _FakeVault:
-    """The `SecretClient` surface `settings` uses, plus a record of how it was built.
-
-    What the vault holds and what it raises are class attributes because the
-    client is constructed inside `secret()` — a test has no instance to arm
-    before the call it is testing. The fixture resets both.
-    """
+    """The `SecretClient` surface `settings` uses, as class attributes: `secret()` builds it."""
 
     built: ClassVar[list[_FakeVault]] = []
     secrets: ClassVar[dict[str, str | None]] = {}
@@ -93,9 +84,7 @@ def vault(monkeypatch):
     secret.cache_clear()
     optional_secret.cache_clear()
     settings_module.credential.cache_clear()
-    # A pre-fetched token, so resolving the credential stays offline: asking for
-    # a real one would make the suite pass or fail on whether the machine
-    # running it happens to be logged in to Azure.
+    # A pre-fetched token, so the suite never depends on an Azure login.
     monkeypatch.setenv("AZURE_KEYVAULT_TOKEN", "a-token")
     monkeypatch.setattr(azure.keyvault.secrets, "SecretClient", _FakeVault)
     monkeypatch.setattr(_FakeVault, "built", [])
@@ -133,12 +122,7 @@ def test_an_optional_secret_missing_from_the_vault_is_none(vault):
 
 
 def test_a_broken_credential_is_not_reported_as_an_absent_secret(vault, monkeypatch):
-    """The distinction the docstring draws, and the one worth a test.
-
-    "Not configured" is a normal state and returns None. "The identity cannot
-    authenticate" is a deployment fault, and swallowing it would present as a
-    feature quietly not being on.
-    """
+    """An auth failure raises; only an absent secret is None."""
     monkeypatch.setattr(_FakeVault, "raises", ClientAuthenticationError("no managed identity"))
     with pytest.raises(ClientAuthenticationError):
         optional_secret("APP-PASSCODE")
@@ -158,11 +142,7 @@ def test_a_pre_fetched_token_wins(monkeypatch):
 
 
 def test_the_identity_is_named_explicitly_when_there_is_one(monkeypatch):
-    """`DefaultAzureCredential` picks unpredictably when several are attached.
-
-    The failure then reads as a permissions problem rather than as the wrong
-    identity, which is why this is never left to the default.
-    """
+    """`DefaultAzureCredential` picks unpredictably when several are attached."""
     named: list[str] = []
     monkeypatch.setattr(
         azure.identity, "ManagedIdentityCredential", lambda client_id: named.append(client_id)

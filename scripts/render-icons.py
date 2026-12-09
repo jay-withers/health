@@ -1,14 +1,9 @@
 """Render the Android home-screen icons the manifest names.
 
-Run once when the icon changes, and commit the PNGs it writes:
+Run when the icon changes, and commit the PNGs:
 
     uvx --with cairosvg python -I scripts/render-icons.py \
         src/health/icons '#101014' '#7dd3a0' 'H'
-
-PNG rather than only the SVG because Android Chrome mints its installed app
-(a WebAPK) from a raster icon, and an SVG-only manifest installs inconsistently.
-The maskable icon is full-bleed with the glyph shrunk into the central 80%
-safe zone, since the launcher crops it to whatever shape it uses.
 """
 
 import pathlib

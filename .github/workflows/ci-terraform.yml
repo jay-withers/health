@@ -1,12 +1,5 @@
 name: ci-terraform
 
-# Terraform CI. `validate` comes from the shared terraform.yml; `plan` from the
-# shared terraform-deploy.yml, which comments the plan on the PR.
-#
-# This configuration resolves the shared Container Apps environment with a
-# `data` source, so a useful plan needs real Azure credentials against the
-# applied platform. Only `dev` is planned: it is the only environment the
-# platform has, and the only one with an Azure identity.
 on:
   pull_request:
     branches: [main]
@@ -15,34 +8,15 @@ permissions:
   contents: read
 
 jobs:
-  # Credential-free init and validate. pull-requests: read is what the shared
-  # workflow's own path filter needs; it runs inside that workflow, so the
-  # permission has to be granted from here.
+  # pull-requests: read is for the shared workflow's path filter.
   terraform:
     permissions:
       contents: read
       pull-requests: read
     uses: jay-withers/workflows/.github/workflows/terraform.yml@749fac843a799004310d73bd08b6d663046ad08e # v1.42.5
 
-  # Plans dev against Azure using GitHub OIDC, through the shared
-  # terraform-deploy.yml, which also posts the plan as a PR comment (edited in
-  # place on every push). cd-terraform calls the same workflow with
-  # apply: true, so the PR runs the same init and plan the merge will.
-  #
-  # The shared job runs in the `dev` GitHub environment. That is where
-  # github-repos sets AZURE_CLIENT_ID, AZURE_TENANT_ID and
-  # AZURE_SUBSCRIPTION_ID, and it makes the OIDC subject
-  # `<repo prefix>:environment:dev`, which the identity's federated credential
-  # trusts. Those variables are invisible to this calling job, so nothing here
-  # can gate on them; the shared workflow fails early, naming the variable, if
-  # one is missing.
-  #
-  # The `changed` output reuses the shared workflow's path filter rather than
-  # declaring a second dorny/paths-filter here that would drift from it. The
-  # cost is ordering: `needs` waits for the whole called workflow, so this
-  # starts after validate rather than beside it. Deliberately not always(): if
-  # validate failed, init would fail here for the same reason and the plan
-  # would buy no information the required check has not already reported.
+  # Reuses validate's path filter rather than a second one, so it starts after
+  # validate.
   plan:
     needs: terraform
     if: needs.terraform.outputs.changed == 'true'
@@ -54,14 +28,8 @@ jobs:
     with:
       environment: dev
 
-  # Required status check for the plan job. The shared workflow's own gate
-  # ("terraform / Terraform") covers only what runs inside it, so plan needs an
-  # always-reporting job of its own or a failed plan could not block a merge.
-  #
-  # Skipped counts as success: a pull request touching no Terraform must pass
-  # rather than hang. Mark
-  # this check ("terraform-plan") required in the ruleset alongside
-  # "terraform / Terraform".
+  # Required check for the plan, which the shared workflow's gate doesn't cover.
+  # Skipped counts as success.
   terraform-plan:
     needs: plan
     if: always()

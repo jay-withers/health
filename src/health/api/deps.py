@@ -1,11 +1,4 @@
-"""The passcode gate, from jay-withers/appkit (`appkit.passcode`).
-
-This is reachable from the public internet the moment ingress is external, so the
-gate defaults **on** and a missing passcode fails closed rather than open. It is
-a shared passcode rather than Entra sign-in: the data behind it is a list of how
-much someone lifted, and an Entra round trip on a phone between sets would cost
-more than it protects. appkit's module docstring has the rest of the reasoning.
-"""
+"""The passcode gate (appkit): on by default, and a missing passcode fails closed."""
 
 from __future__ import annotations
 

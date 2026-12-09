@@ -1,9 +1,4 @@
-"""The progression rule.
-
-This is the only real logic in the application, it is pure, and it is the thing a
-wrong answer is most visible in — a suggestion that creeps up too fast is an
-injury and one that never moves is the spreadsheet again. Tested from literals.
-"""
+"""The progression rule, tested from literals."""
 
 from __future__ import annotations
 
@@ -28,11 +23,7 @@ def test_tops_the_range_on_every_set_adds_load():
 
 
 def test_one_short_set_is_enough_to_hold_the_weight():
-    """The weakest set decides, not the average.
-
-    A strong first set hiding two that fell short is exactly the self-deception
-    the single overwritten cell in the spreadsheet allowed.
-    """
+    """The weakest set decides, not the average."""
     got = suggest(exercise(), entry("Cable Flyes", "chest", (12, 7.5), (12, 7.5), (11, 7.5)))
     assert got is not None
     assert got.weight == 7.5
@@ -71,11 +62,7 @@ def test_heaviest_set_is_the_working_weight():
 
 
 def test_first_outing_uses_the_seed_weight_without_dressing_it_up():
-    """The seed weight is offered as a starting point, not as a past session.
-
-    It carries no date, so `last` stays None and the reason says only that
-    nothing has been logged — no claim about where the number came from.
-    """
+    """The seed weight is offered as a starting point, not as a past session."""
     got = suggest(exercise(seed_weight=7.5), None)
     assert got is not None
     assert got.weight == 7.5
@@ -119,10 +106,6 @@ def test_weight_label_does_not_show_a_trailing_zero():
 
 
 # --- properties -----------------------------------------------------------------
-#
-# The examples above pin the rule's three branches. These hold for any range,
-# any increment and any session: the guarantees a lifter relies on without
-# reading the code.
 
 
 # Whatever the form accepts, to the gram, up to a tonne.
@@ -190,13 +173,7 @@ def test_a_better_session_never_earns_a_worse_suggestion(
 
 @given(exercises(), SETS)
 def test_doing_what_it_says_always_leads_to_more_load(ex: Exercise, sets: list[tuple[int, float]]):
-    """From any session, following every suggestion exactly reaches the next
-    increment: never a loop, wherever it starts (stalled, mid-range, mixed sets).
-
-    It takes at most one session per rep in the range, plus the one that
-    starts it, which is the promise of double progression: climb the reps,
-    then the weight.
-    """
+    """Following every suggestion exactly always reaches the next increment: never a loop."""
     start = max(w for _, w in sets)
     got = suggest(ex, entry("Cable Flyes", "chest", *sets))
     for _ in range(ex.rep_high - ex.rep_low + 2):
@@ -217,7 +194,6 @@ def test_the_label_reads_back_as_the_weight(ex: Exercise, sets: list[tuple[int, 
     assert float(got.weight_label) == got.weight
 
 
-# Found by review: 7.6 + 0.1 is 7.699999999999999 in floats, shown as "7.7".
 def test_an_increment_lands_on_the_number_it_shows():
     got = suggest(exercise(increment=0.1), entry("Cable Flyes", "chest", (12, 7.6), (12, 7.6)))
     assert got is not None

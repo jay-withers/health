@@ -1,14 +1,7 @@
 name: manual-terraform-unlock
 
-# Releases a stuck Terraform state lock, through the shared
-# terraform-unlock.yml. Use it when a plan or apply died mid-run (a cancelled
-# job, a lost runner) and every later run fails with "Error acquiring the
-# state lock": run this by hand (Actions -> Run workflow) with the lock ID
-# that error prints, then re-run the plan or apply.
-#
-# Same environment and identity as cd-terraform, so no extra grant: breaking
-# the lease is a write on this repo's state container. The shared job refuses
-# while another Terraform run is in progress here (hence `actions: read`).
+# Releases a stuck state lock: run by hand with the lock ID from "Error
+# acquiring the state lock", then re-run the plan or apply.
 on:
   workflow_dispatch:
     inputs:

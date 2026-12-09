@@ -58,23 +58,16 @@ repos:
   - repo: https://github.com/hadolint/hadolint
     rev: 2eece55955ced00200be9729e9728cb7dacca505 # frozen: v2.15.1
     hooks:
-      # The hadolint binary comes from mise.toml, so linting needs no Docker
-      # daemon (and works inside Claude Code's Bash sandbox).
+      # hadolint comes from mise.toml, so linting needs no Docker daemon.
       - id: hadolint
 
-  # ruff replaces both a linter and a formatter (black/isort/flake8). The
-  # config, including the rule selection, lives in pyproject.toml — ruff walks
-  # up from each file to find it, so nothing needs pointing at it from here.
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10 # frozen: v0.17.6
     hooks:
       - id: ruff-check
         args: [--fix]
 
-      # Python only. The upstream hook's types_or includes `markdown`, so left
-      # alone it reformats Python code blocks inside .md files — it rewrote the
-      # aligned comments in docs/deployment-plan.md on its first run. Prose is
-      # not ruff's business.
+      # Python only: the upstream hook also reformats code blocks in Markdown.
       - id: ruff-format
         types_or: [python, pyi]
 
@@ -88,12 +81,7 @@ repos:
         pass_filenames: false
         files: \.tf$
 
-      # Replace TFLint/Checkov's upstream hooks entirely rather than adding a
-      # fixed entry per environment: these discover terraform/environments/*.tfvars
-      # at runtime, so a new environment's tfvars is covered automatically —
-      # no pre-commit config change needed — and rules that depend on concrete
-      # variable values (naming, tags, region-specific checks) are evaluated
-      # against what each environment actually deploys, not unresolved variables.
+      # Per-environment wrappers, so rules see each tfvars' concrete values.
       - id: tflint-per-env
         name: TFLint (per environment)
         description: Runs tflint against terraform/ once per terraform/environments/*.tfvars file.

@@ -16,9 +16,7 @@ from .conftest import PASSCODE
 # before the day it runs.
 SEEDED = (date.today() - timedelta(days=21)).isoformat()
 
-# Every screen reachable from the nav, with the seeded log behind it. A page
-# that renders but trips the CSP, or throws in its script, fails the
-# autouse console check.
+# Every screen reachable from the nav; the autouse console check catches CSP and script errors.
 PAGES = [
     "/",
     "/strength",
@@ -74,9 +72,7 @@ def test_the_wrong_passcode_is_refused_and_the_right_one_lets_you_in(
 ) -> None:
     page.goto("/login")
     page.fill('input[name="passcode"]', "not-it")
-    # The refusal is a 401, which Chromium logs as a failed resource load.
-    # Waited for: the message is delivered asynchronously, and one landing
-    # after the clear below would fail the test in the console check.
+    # The 401 logs as a failed resource load, asynchronously, so it is waited for.
     with page.expect_console_message(lambda message: "401" in message.text):
         page.click('form[action="/login"] [type="submit"]')
     expect(page.locator(".reason")).to_have_text("That is not it.")
@@ -186,10 +182,7 @@ def test_a_new_drink_is_listed_after_a_reload(signed_in: Page) -> None:
 
 
 def test_back_leaves_a_page_rather_than_stepping_through_its_chips(signed_in: Page) -> None:
-    """Tapping between a page's chips (movements, slots, spans) swaps the page
-    in place, so the phone's Back goes to where you came from, not through
-    every chip you tried. The strength insights' movements use the handler
-    the other chip rows share."""
+    """Switching a page's chips swaps it in place, so Back leaves the page."""
     page = signed_in
     page.goto("/insights/strength")
     page.goto("/insights/strength/e1rm")
@@ -241,9 +234,7 @@ def _unit_inside(box: Locator, unit: str) -> None:
     assert inner["x"] + inner["width"] <= outer["x"] + outer["width"]
     assert outer["y"] <= inner["y"]
     assert inner["y"] + inner["height"] <= outer["y"] + outer["height"]
-    # The box's text area stops short of the unit, or typed digits run under
-    # it: a later `input[type=number]` padding once won over the field's, and
-    # the bounding boxes above could not see that.
+    # The text area stops short of the unit, which the bounding boxes can't show.
     content_right = box.evaluate(
         "el => el.getBoundingClientRect().right"
         " - parseFloat(getComputedStyle(el).paddingRight)"

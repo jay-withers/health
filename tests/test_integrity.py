@@ -1,9 +1,4 @@
-"""integrity.py: the rules a stored log keeps, one broken log per rule.
-
-`check` runs in `store.update`, the selfcheck and the backup, so a rule that is
-wrong refuses a good session or rolls back a good release. Each rule has a test
-that it fires; the seed and every API test show it doesn't fire on real shapes.
-"""
+"""integrity.py: the rules a stored log keeps, one broken log per rule."""
 
 from __future__ import annotations
 

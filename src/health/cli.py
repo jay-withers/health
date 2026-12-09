@@ -1,20 +1,7 @@
-"""One entrypoint — `health serve|import|show|seed|insight|garmin-sync|backup|selfcheck`.
+"""One entrypoint: `health serve|import|show|seed|insight|garmin-sync|backup|selfcheck`.
 
-`serve` is the workload; `import` and `show` are operator commands that run
-against the real blob, so they need `STATE_CONTAINER_URL` and a credential with
-`Storage Blob Data Contributor` on the container — which whoever applied the
-Terraform already has.
-
-`seed` is the opposite: it exists only for local work, writes a sample log in
-exactly the shape the blob holds, and refuses to run at all when
-`STATE_CONTAINER_URL` is set.
-
-Note Terraform deliberately sets **no** `command`: the Dockerfile's `ENTRYPOINT`
-names this console script, and duplicating that name in Terraform creates a
-second source of truth that is not versioned with the code defining it.
-market-agent took a full outage from exactly that in September 2026, when an
-`ignore_changes` command went stale against a renamed script and every workload
-crash-looped on `executable file not found`. `args` picks the subcommand.
+Terraform sets no `command`, only `args`: the Dockerfile's ENTRYPOINT is the
+one place this script is named.
 """
 
 from __future__ import annotations
@@ -30,15 +17,7 @@ from .settings import settings
 
 
 def _configure_logging() -> None:
-    """Plain logging to stdout.
-
-    The Container Apps environment already ships stdout to Log Analytics, where
-    `daily_quota_gb = 0.15` is shared with every other tenant on the platform.
-    `telemetry.configure()` then exports this same `health` logger to Application
-    Insights when a connection string is present, so a line logged here is paid
-    for twice — keep it that way round rather than logging more because one of
-    the two destinations happens to be quiet.
-    """
+    """Plain logging to stdout, which reaches both Log Analytics and App Insights."""
     logging.basicConfig(
         level=getattr(logging, settings().log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)-7s %(name)s %(message)s",
@@ -55,13 +34,7 @@ def _configure_logging() -> None:
 
 
 def _terminate(signum: int, _frame: object) -> None:
-    """Turn SIGTERM into an exception so `finally` blocks run.
-
-    Container Apps sends SIGTERM before SIGKILL when a replica is scaled down —
-    which, at `min_replicas = 0`, happens after every session. Without this the
-    default disposition kills the process outright and buffered telemetry goes
-    with it, because `telemetry.flush()` never runs.
-    """
+    """Turn SIGTERM into an exception, so `finally` blocks (and the telemetry flush) run."""
     raise SystemExit(f"terminated by signal {signum}")
 
 
@@ -70,8 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser("serve", help="run the web application")
-    # S104: binds all interfaces on purpose: Container Apps ingress reaches the container over the
-    # pod network, and 127.0.0.1 would be unreachable.
+    # S104: Container Apps ingress reaches the container over the pod network.
     serve.add_argument("--host", default="0.0.0.0")  # noqa: S104
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--reload", action="store_true", help="reload on edit, for local work")
@@ -166,8 +138,7 @@ def _serve(args: argparse.Namespace) -> int:
         host=args.host,
         port=args.port,
         reload=args.reload,
-        # Access logs are noise against a tight shared ingestion cap, and the
-        # probes alone would dominate them.
+        # Access logs are noise against a tight shared ingestion cap.
         access_log=False,
     )
     return 0
@@ -193,14 +164,7 @@ def _import(args: argparse.Namespace) -> int:
 
 
 def _seed(args: argparse.Namespace) -> int:
-    """Write a sample log to the *local* file, for working on the app offline.
-
-    **Refuses point blank when STATE_CONTAINER_URL is set.** `store.save` writes
-    wherever it is pointed, and pointing this at the deployed container would
-    replace a real training history with invented sessions — the one thing this
-    application exists not to do. A flag to override is deliberately absent:
-    unset the variable for the length of one command instead.
-    """
+    """Write a sample log to the *local* file; refuses when STATE_CONTAINER_URL is set."""
     from . import store
     from .seed import sample_log
 
@@ -243,8 +207,7 @@ def _insight(email: bool = False) -> int:
     store.update(lambda current: current.with_insight(insight))
     logging.getLogger("health").info("recorded insight for week of %s", insight.week_of)
 
-    # Saved first: a failed send must not lose the insight, but it still fails
-    # the run, so the timer's unit shows it rather than the week going quiet.
+    # Saved first, so a failed send doesn't lose the insight but still fails the run.
     if email:
         from .mailer import send_insight
 

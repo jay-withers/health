@@ -1,30 +1,8 @@
 """A realistic local log, for working on the app without Azure.
 
-**The point is that the shape is identical.** This builds a `Log` and writes it
-through `store.save`, so what a local run reads back has been through the same
-`to_json`/`from_json` round trip as the blob — a field this forgets to set is a
-field the deployed app would find missing, and the local run finds it missing
-too rather than quietly rendering something the real document never contains.
-
-The block mirrors Gym_3.xlsx in structure rather than copying it: two days,
-seven slots, per-set targets inside a rep range, a finisher with no load. The
-sessions are invented, and are chosen to put the session screen into every state
-it has rather than to look like anyone's actual training:
-
-- **chest** climbs inside the range, so the suggestion reads "go for one more".
-- **back** hit the top of the range on every set, so the weight goes up.
-- **legs** fell short, so the weight holds and the target line goes amber.
-- **shoulders** has one session, the least history that is still history.
-- **triceps** and **biceps** have none, so they show their seed weight.
-- the **finisher** carries a time on some sessions and not others, because it is
-  optional and that is worth being able to see.
-
-Achievements, goals, injuries/conditions, diet, medication, the insight and
-the Garmin section get the same treatment: a handful of invented entries chosen
-to put those screens into more than one state (active and achieved, active and
-resolved, food and drink)
-rather than left empty, since an empty section is the one state local work
-has the least reason to look at.
+Written through `store.save`, so it round-trips exactly as the blob does. The
+sessions are invented to put each screen into every state it has: climbing,
+adding weight, stalled, one session, none, and a finisher timed and untimed.
 """
 
 from __future__ import annotations
@@ -50,8 +28,7 @@ from .model import (
     SetLog,
 )
 
-# Deliberately not the real numbers off the sheet. Close enough in shape that
-# the screen looks right, far enough that nobody mistakes this for the log.
+# Deliberately not the real numbers off the sheet.
 _DAY_A: tuple[Exercise, ...] = (
     Exercise("chest", "Low-to-High Cable Flyes", 3, 10, 12, (12, 12, 12), 65, 2.5, 7.5),
     Exercise("back", "Wide Seated Machine Row", 3, 10, 12, (12, 12, 12), 90, 5.0, 55.0),
@@ -76,8 +53,7 @@ _DAY_B: tuple[Exercise, ...] = (
 def sample_log(today: date | None = None) -> Log:
     """A block part-way through, with enough history to exercise every screen."""
     now = today or date.today()
-    # Four weeks in: far enough to have history, not so far the block is due to
-    # rotate, which is a banner worth having to ask for rather than always on.
+    # Four weeks in: history, but not yet due to rotate.
     started = now - timedelta(days=21)
     block = Block(
         id=started.isoformat(),
@@ -102,11 +78,7 @@ def sample_log(today: date | None = None) -> Log:
 
 
 def _sessions(block: Block, started: date) -> tuple[Session, ...]:
-    """Three weeks of day A, plus two of day B. Day A is deliberately ahead.
-
-    Uneven on purpose: `_next_day` picks whichever was not done last, and two
-    days with identical history would never show that working.
-    """
+    """Three weeks of day A, plus two of day B: uneven, so `_next_day` has something to pick."""
     out: list[Session] = []
     for week in range(3):
         when = started + timedelta(days=week * 7)
@@ -116,14 +88,10 @@ def _sessions(block: Block, started: date) -> tuple[Session, ...]:
                 block=block.id,
                 day="A",
                 entries=(
-                    # Climbing inside the range: 10, then 11, then 12.
                     _even("chest", "Low-to-High Cable Flyes", 10 + week, 7.5),
-                    # At the top every time, so the next suggestion adds weight.
                     _even("back", "Wide Seated Machine Row", 12, 55.0 + week * 5),
-                    # Short of the bottom of 8-10 on the last one: stalled.
                     _even("legs", "DB Step Ups", 10 if week < 2 else 6, 24.0),
                     *((_even("shoulders", "Lean Cable Lat Raises", 13, 5.0),) if week == 2 else ()),
-                    # Timed twice, untimed once: the field is optional.
                     Entry(
                         slot="finisher",
                         exercise="Sled Push",
@@ -168,11 +136,7 @@ def _achievements(now: date) -> tuple[Achievement, ...]:
 
 
 def _conditions(now: date) -> tuple[Condition, ...]:
-    # `Log.to_json` writes these sorted by `started`, and a real document is
-    # therefore always in that order once it has been saved once — built that
-    # way here too, rather than insertion order, so the round trip in
-    # test_seed.py holds the same way it would for a document that came from
-    # the blob.
+    # Sorted by `started`, as `Log.to_json` writes them, so the round trip holds.
     return (
         Condition(
             id="sample-shoulder",
@@ -193,9 +157,7 @@ def _conditions(now: date) -> tuple[Condition, ...]:
 
 
 def _diet_items(now: date) -> tuple[DietItem, ...]:
-    # Sorted by (kind, id), the order `Log.to_json` writes them in. Days
-    # spread from every day to less than weekly, so every label shows; one
-    # with a start date and one stopped, so both show too.
+    # Sorted by (kind, id), as `Log.to_json` writes them.
     return (
         DietItem(id="sample-beer", name="Beer", kind="drink", days_per_week=1, amount="2 pints"),
         DietItem(
@@ -224,7 +186,7 @@ def _diet_items(now: date) -> tuple[DietItem, ...]:
 
 
 def _medications(now: date) -> tuple[Medication, ...]:
-    # Sorted by (`started`, `id`), the order `Log.to_json` writes them in.
+    # Sorted by (`started`, `id`), as `Log.to_json` writes them.
     return (
         Medication(
             id="sample-ibuprofen",
@@ -247,7 +209,7 @@ def _medications(now: date) -> tuple[Medication, ...]:
 
 
 def _goals(now: date) -> tuple[Goal, ...]:
-    # Sorted by id, for the same reason `_conditions` is sorted by `started`.
+    # Sorted by id, as `Log.to_json` writes them.
     return (
         Goal(
             id="sample-5k-under-25",
@@ -285,11 +247,7 @@ def _insights(now: date) -> tuple[Insight, ...]:
 
 
 def _garmin_activities(now: date) -> tuple[GarminActivity, ...]:
-    # `Log.to_json` writes these sorted by `date`, same reasoning as
-    # `_conditions` — built in that order here so the round trip in
-    # test_seed.py holds. One with a full zone breakdown, one where the
-    # detail call failed (`()`), so the Heart Rate Zones subsection and the
-    # Garmin page both show what each state actually looks like.
+    # Sorted by date, as `Log.to_json` writes them. One without zones (`()`).
     return (
         GarminActivity(
             id="sample-cycle",
@@ -306,8 +264,7 @@ def _garmin_activities(now: date) -> tuple[GarminActivity, ...]:
             duration_seconds=1800,
             avg_hr=142,
             max_hr=168,
-            # Max 203 and resting 55, as `_garmin_days`. The same run lands
-            # higher under % of max, whose boundaries sit lower.
+            # Max 203 and resting 55, as `_garmin_days`.
             zone_seconds=(120, 480, 720, 420, 60),
             zone_low_bpm=(129, 144, 159, 173, 188),
             max_zone_seconds=(0, 240, 600, 840, 120),
@@ -316,15 +273,11 @@ def _garmin_activities(now: date) -> tuple[GarminActivity, ...]:
     )
 
 
-# Garmin's words for each sample day's readiness score below.
 READINESS_LEVELS = ("HIGH", "MODERATE", "HIGH", "MODERATE", "MODERATE", "HIGH", "LOW")
 
 
 def _garmin_days(now: date) -> tuple[GarminDay, ...]:
-    # Oldest first, matching how `Log.to_json` sorts these by date — same
-    # reasoning as `_garmin_activities` above. Eight weeks, so the weekly steps
-    # and sleep charts have a line to draw: a week's pattern repeated, nudged
-    # by how many weeks back it is so the weekly averages actually move.
+    # Oldest first. Eight weeks, nudged per week so the weekly averages move.
     def day(offset: int) -> GarminDay:
         weekday, weeks_ago = offset % 7, offset // 7
         drift = [0, 600, -400, 900, -800, 300, 1200, -200][weeks_ago]
@@ -344,7 +297,6 @@ def _garmin_days(now: date) -> tuple[GarminDay, ...]:
             intensity_minutes=[44, 0, 62, 10, 38, 0, 70][weekday],
             training_readiness=[78, 52, 84, 61, 66, 80, 43][weekday],
             training_readiness_level=READINESS_LEVELS[weekday],
-            # One weigh-in a week, drifting down.
             weight_grams=(81400 - 150 * (7 - weeks_ago)) if weekday == 0 else 0,
         )
 
@@ -352,9 +304,7 @@ def _garmin_days(now: date) -> tuple[GarminDay, ...]:
 
 
 def _garmin_fitness(now: date) -> tuple[GarminFitness, ...]:
-    # A sync only ever records today's reading (see `GarminFitness`), so a real
-    # trend is one reading per sync. Weekly here, oldest first, creeping up so
-    # the VO2max trend has a shape; the lactate threshold card reads the last.
+    # One reading per sync, weekly here, creeping up so the trend has a shape.
     return tuple(
         GarminFitness(
             date=(now - timedelta(weeks=weeks_ago)).isoformat(),
@@ -369,12 +319,7 @@ def _garmin_fitness(now: date) -> tuple[GarminFitness, ...]:
 
 
 def _even(slot: str, name: str, reps: int, weight: float) -> Entry:
-    """Three sets at the same reps and weight.
-
-    Even sets rather than a tapering 12/11/9, because `suggest` keys off the
-    weakest set — sample data that tapered would make every suggestion look like
-    it was ignoring the first two sets.
-    """
+    """Three even sets: `suggest` keys off the weakest, so a taper would mislead."""
     return Entry(
         slot=slot,
         exercise=name,

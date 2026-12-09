@@ -4,14 +4,8 @@ variable "project_name" {
   default     = "gymlog"
 
   validation {
-    # Lowercase only (container apps reject uppercase), and short enough that
-    # `ca-<project>-<env>` fits the 32 characters container apps allow —
-    # locals.naming.tf truncates silently rather than failing. At `gymlog`
-    # the app is `ca-gymlog-dev`, 13 of 32. Changing this is also how to
-    # resolve a clash on the globally unique Key Vault or storage account
-    # name. It stayed `gymlog` when the repo was renamed to health: changing
-    # it recreates every resource, the storage account holding the log
-    # included.
+    # Lowercase (container apps reject uppercase) and short enough for 32-character
+    # names. Changing it recreates every resource, the log's storage account included.
     condition     = can(regex("^[a-z][a-z0-9]{1,14}$", var.project_name))
     error_message = "project_name must be 2-15 lowercase alphanumerics starting with a letter."
   }
@@ -25,9 +19,7 @@ variable "tags" {
 
 # --- the shared platform ------------------------------------------------------
 #
-# Resolved by name rather than from the platform's Terraform state. These
-# defaults match jay-withers/azure-container-apps at its own defaults; run
-# `make outputs` there to confirm.
+# Defaults match jay-withers/azure-container-apps at its own defaults.
 
 variable "platform_resource_group_name" {
   description = "Resource group holding the shared Container Apps environment."
@@ -55,9 +47,7 @@ variable "custom_domain_name" {
   default     = ""
 
   validation {
-    # An apex domain cannot be a CNAME, and CNAME is the only validation method
-    # these resources use. Caught here rather than as an opaque DNS failure
-    # midway through certificate issuance.
+    # An apex domain can't be a CNAME, the only validation method these resources use.
     condition     = var.custom_domain_name == "" || length(split(".", var.custom_domain_name)) > 2
     error_message = "custom_domain_name must be a subdomain, not an apex domain: validation is by CNAME, which an apex record cannot hold."
   }

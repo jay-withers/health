@@ -53,18 +53,8 @@ def login_data(client: TestClient, passcode: str) -> dict[str, str]:
 
 @pytest.fixture
 def client():
-    # https, not the TestClient default of http://testserver: the session cookie
-    # is set `Secure`, and an http client will accept it and then never send it
-    # back — every gated request would 303 and the cause would look like a bug in
-    # the gate. Browsers special-case localhost as a trustworthy origin, so a
-    # local `make run` over http works; httpx does not.
-    #
-    # follow_redirects off: a redirect is the assertion in most of these.
-    #
-    # Entered as a context manager, not merely constructed: starlette runs the
-    # lifespan only for a client that is entered, so a plain `return` here left
-    # everything `lifespan` does — resolving the passcode at start-up — with no
-    # coverage at all while the suite stayed green.
+    # https: the session cookie is `Secure`, and httpx never sends it back over
+    # http. Entered, so starlette runs the lifespan.
     with TestClient(create_app(), base_url="https://testserver", follow_redirects=False) as entered:
         yield entered
 
@@ -90,11 +80,7 @@ def login(client: TestClient) -> None:
 
 
 def test_healthz_does_not_touch_storage(client, monkeypatch):
-    """Liveness must not depend on the blob.
-
-    If it did, a storage blip would restart every replica and turn a brief
-    outage into a crash loop.
-    """
+    """Liveness must not depend on the blob."""
     monkeypatch.setattr(store, "load", lambda: (_ for _ in ()).throw(RuntimeError("blob down")))
     assert client.get("/healthz").status_code == 200
 
@@ -181,12 +167,7 @@ def test_a_cross_site_post_is_refused(client):
 
 @pytest.mark.parametrize("passcode", ["bench-100\u00a3", "\u2696\ufe0f-day"])
 def test_a_passcode_outside_ascii_is_compared_rather_than_crashing(monkeypatch, passcode):
-    """A `£` in the passcode used to 500 every login, right and wrong alike.
-
-    `hmac.compare_digest` refuses `str` operands holding any non-ASCII
-    character, and the passcode is whatever was typed into Key Vault. Nothing
-    validates it on the way in, so the comparison has to cope.
-    """
+    """A non-ASCII passcode is compared rather than 500ing every login."""
     monkeypatch.setenv("APP_PASSCODE", passcode)
     settings_module.secret.cache_clear()
     settings_module.settings.cache_clear()
@@ -197,12 +178,7 @@ def test_a_passcode_outside_ascii_is_compared_rather_than_crashing(monkeypatch, 
 
 
 def test_a_missing_passcode_fails_at_start_up_not_at_first_login(monkeypatch):
-    """The point of resolving the passcode in `lifespan`.
-
-    A replica that cannot read its passcode is of no use to anyone, so it should
-    fail to start — visibly, in the revision's logs — rather than start, pass its
-    liveness probe and refuse the one person who tries to log in.
-    """
+    """A replica that can't read its passcode fails to start, not at the first login."""
     monkeypatch.delenv("APP_PASSCODE", raising=False)
     settings_module.secret.cache_clear()
     settings_module.settings.cache_clear()
@@ -280,11 +256,7 @@ def test_home_links_to_every_section(client, seeded):
 
 
 def test_logging_a_session_records_only_what_was_filled_in(client, seeded):
-    """Two saves, one session.
-
-    Each exercise posts on its own, and they accumulate into the one session
-    for the day rather than one session each.
-    """
+    """Two saves, one session."""
     login(client)
     response = client.post(
         "/session/A/0",
@@ -312,12 +284,7 @@ def test_logging_a_session_records_only_what_was_filled_in(client, seeded):
 
 
 def test_an_exercise_with_nothing_in_it_is_not_recorded(client, seeded):
-    """Recording it would put a zero-rep entry in the history and drag every
-    subsequent suggestion down.
-
-    It must also not start a session: a save that recorded nothing would
-    otherwise leave an empty session in the log for the day.
-    """
+    """A blank exercise records nothing, and starts no session."""
     login(client)
     response = client.post("/session/A/0", data={"date": "2026-09-15"})
     assert response.status_code == 422
@@ -556,9 +523,8 @@ def test_the_suggestion_moves_after_a_session(client, seeded):
             "weight_0_2": "7.5",
         },
     )
-    # Every set at the top of 10-12, so the suggestion goes up, but both
-    # placeholders are what was done last time, per set. A raised weight beside
-    # last time's reps read as a record of having lifted it.
+    # At the top of 10-12, so the suggestion goes up, but the placeholders stay
+    # last time's, per set.
     card = _card(client.get("/session/A").text, "Cable Flyes")
     assert 'placeholder="7.5"' in card
     # Neither the raised weight (10) nor the bottom of the range (10 reps).
@@ -958,11 +924,7 @@ def _box(markup: str, name: str) -> dict[str, str]:
 
 
 def test_the_card_is_name_target_and_inputs_only(client, seeded):
-    """No suggestion prose above the boxes.
-
-    The placeholders carry the numbers instead: last time's per set, or the
-    suggestion when there is no last time.
-    """
+    """No suggestion prose above the boxes."""
     login(client)
     card = _card(client.get("/session/A").text, "Cable Flyes")
 
@@ -1028,11 +990,7 @@ def test_the_target_line_leaves_out_per_set_reps(client):
 
 
 def test_falling_short_still_shows_on_the_stripped_card(client, seeded):
-    """Losing the reason line must not lose the one warning that mattered.
-
-    A session below the bottom of the range holds the weight rather than adding
-    to it, and the card has to say so or it silently repeats the same number.
-    """
+    """Losing the reason line must not lose the one warning that mattered."""
     login(client)
     client.post(
         "/session/A/0",
@@ -1058,11 +1016,7 @@ def test_falling_short_still_shows_on_the_stripped_card(client, seeded):
 
 
 def test_the_draft_keeps_its_key_from_before_the_rename(client, seeded):
-    """A draft on the phone is stored under `gymlog:draft:<form action>`.
-
-    The app was gym-log until 2026-11-21. A new key would leave every draft
-    typed before a release unread, which loses the sets it held.
-    """
+    """A draft keeps the pre-rename key, `gymlog:draft:<form action>`, so none is lost."""
     login(client)
     assert (
         "var key = 'gymlog:draft:' + form.getAttribute('action');" in client.get("/session/A").text
@@ -1085,11 +1039,7 @@ def test_the_form_reports_a_session_already_logged_today(client, seeded):
 
 
 def test_a_session_logged_on_another_date_does_not_clear_today_s_draft(client, seeded):
-    """Only today's session for this day means the draft has landed.
-
-    Keyed on both, because a draft typed today must survive last week's session
-    being in the log — which it always is by the second week of a block.
-    """
+    """Only today's session for this day means the draft has landed."""
     login(client)
     client.post(
         "/session/A/0",
@@ -1099,11 +1049,7 @@ def test_a_session_logged_on_another_date_does_not_clear_today_s_draft(client, s
 
 
 def test_a_conflict_leaves_the_form_reporting_nothing_logged(client, seeded, monkeypatch):
-    """A save that lost its race must not look like a save that landed.
-
-    The draft is dropped on the server saying the session is recorded, not on
-    the form being submitted, so a conflict keeps what was typed.
-    """
+    """A save that lost its race must not look like a save that landed."""
 
     def _boom(_mutate):
         raise store.ConflictError("changed elsewhere")
@@ -1175,11 +1121,7 @@ def test_a_saved_exercise_comes_back_as_values_not_placeholders(client, seeded):
 
 
 def test_today_is_not_its_own_previous_week(client, seeded):
-    """Today's own entries are excluded from what the placeholders show.
-
-    Without that, a saved set would hint at itself, and an unsaved set beside it
-    would hint at today rather than the week before.
-    """
+    """Today's own entries are excluded from what the placeholders show."""
     login(client)
     when = date.today().isoformat()
     for _ in range(3):
@@ -1611,9 +1553,6 @@ def test_recent_sessions_needs_signing_in(client, seeded):
 
 
 # --- recent sessions, in more detail -------------------------------------------
-#
-# "can recent sessions give more details than just the date, day and number of
-# exercises?": the muscles and sets on the list, and each session opens.
 
 
 def _detail_log() -> Log:
@@ -1774,9 +1713,6 @@ def test_the_session_page_needs_signing_in_and_changes_nothing(client, seeded):
 
 
 # --- previous blocks -----------------------------------------------------------
-#
-# "would also be good for a section/tile or previous blocks": a tile on
-# Strength, every block but the current one, and each block opens.
 
 
 def _three_blocks() -> Log:
@@ -1878,9 +1814,8 @@ def test_a_block_with_a_start_that_doesnt_parse_shows_no_end(client, seeded):
 
 
 def test_a_block_ends_before_the_next_parseable_start(client, seeded):
-    """Regression: later blocks were found and compared as strings, so one
-    started "2026-08" (after "2026-07-01" as text, but not a date) was taken
-    as the next start, failed to parse, and the planned end showed instead."""
+    """Regression: later starts were compared as strings, so "2026-08" counted as
+    the next start, failed to parse, and the planned end showed instead."""
     log = _three_blocks()
     odd = replace(log.blocks[0], id="odd", name="Odd", started="2026-08")
     store.save(replace(log, blocks=(*log.blocks, odd)))
@@ -2215,10 +2150,6 @@ def test_the_exercise_pages_need_signing_in(client, seeded):
 
 
 # --- exercise list and history, from the request alone ------------------------
-#
-# "all of the exercises listed in alpha order and then click in each one to get
-# the history": the list is reached from Strength, every row is a link, and
-# every link leads to that exercise's own sessions and nothing else.
 
 
 def _every_dated_row(page: str) -> list[str]:
@@ -2538,10 +2469,6 @@ def test_the_exercise_list_links_back_to_strength_and_the_history_to_the_list(cl
 
 
 # --- exercise history by muscle ----------------------------------------------
-#
-# "possible for exercise history to also have tile per muscle which u click in
-# to?": a muscle is the log's slot. /exercises opens on one tile per slot with
-# something logged in it, plus every exercise.
 
 
 def _muscle_log() -> Log:
@@ -3013,9 +2940,7 @@ def _top_set_cells(page: str) -> list[str]:
 
 def test_same_date_sessions_read_in_log_order_newest_first(client, seeded):
     """Regression: a reverse sort kept same-date sessions oldest first, so
-    the exercise page disagreed with the slot history it replaced, and
-    `_best`, which counts from the end for the first time a best was reached,
-    could mark the wrong row."""
+    `_best` could mark the wrong row."""
     store.save(
         Log(
             blocks=(block("2026-09-01", exercise()),),
@@ -3035,9 +2960,8 @@ def test_same_date_sessions_read_in_log_order_newest_first(client, seeded):
 
 
 def test_an_exercise_marks_its_best_set_not_every_one_at_its_weight(client, seeded):
-    """At one weight for a whole block, a weight-only peak marked every row;
-    and of two sessions at the same best, only the first to reach it is
-    marked. Moved here from the slot history, which `_best` once served."""
+    """A weight-only peak would mark every row at one weight; only the first
+    session to reach a best is marked."""
     store.save(
         Log(
             blocks=(block("2026-09-01", exercise()),),
@@ -3059,9 +2983,7 @@ def test_an_exercise_marks_its_best_set_not_every_one_at_its_weight(client, seed
 
 
 def test_one_session_counts_once_however_the_name_was_cased(client, seeded):
-    """Found by hand: "ab wheel" and "AB WHEEL" logged on the same day are two
-    entries in one session. The list merges them into one exercise, so its
-    Sessions column must count that day once, not twice."""
+    """ "ab wheel" and "AB WHEEL" on one day are one session in the Sessions count."""
     login(client)
     for name in ("ab wheel", "AB WHEEL"):
         client.post(
@@ -3185,11 +3107,7 @@ def test_readiness_passes_when_the_log_can_be_read(client):
 
 
 def test_rotating_the_passcode_logs_the_phone_out(client, seeded, monkeypatch):
-    """The useful property of deriving the cookie key from the passcode.
-
-    There is no session store to revoke against, so this is the whole of "log
-    every device out".
-    """
+    """The useful property of deriving the cookie key from the passcode."""
     login(client)
     assert client.get("/").status_code == 200
 
@@ -3224,13 +3142,8 @@ def test_a_cookie_secret_decouples_the_two(client, seeded, monkeypatch):
 )
 def test_a_cookie_this_process_did_not_issue_is_refused(client, seeded, cookie):
     login(client)
-    # Replace the session login() put in the jar rather than adding beside it.
-    # `cookies.set` with no domain is a second cookie of the same name next to
-    # the login's (domain testserver.local); both are sent, and which one the
-    # server reads depends on the HTTP client's ordering and Starlette's
-    # handling of duplicate names - after a lock refresh the valid one won, and
-    # this passed a forged cookie. A real attacker without a session only has
-    # the forged one.
+    # Cleared, not added beside: with two cookies of one name the valid one can
+    # win, and an attacker only has the forged one.
     client.cookies.clear()
     client.cookies.set("gymlog_session", cookie)
     assert client.get("/").status_code == 303
@@ -4204,8 +4117,7 @@ def test_days_without_any_says_to_sync(client, seeded):
 
 
 def test_strength_insights_live_under_strength_not_insights(client, seeded):
-    """ "strength insights would be better suited/linked from within strength
-    training": one home, its old URLs unchanged."""
+    """Strength insights live under Strength, at their old URLs."""
     login(client)
     assert ("/insights/strength", "Strength insights") in _tiles(client.get("/strength").text)
     index = client.get("/insights/strength")
@@ -4458,15 +4370,7 @@ def test_running_insights_page_counts_treadmill_runs_alongside_outdoor_ones(clie
 
 
 def test_running_insights_this_week_matches_stat_card_and_chart_bar(client, seeded):
-    """This week's stat card and its chart bar must agree on what "this week" means.
-
-    Regression for a bug where the stat card used a rolling "last 7 days"
-    cutoff while the chart bucketed into rolling trailing-7-day tiles anchored
-    on today — two different, non-calendar-aligned windows that disagreed
-    with each other and with a Mon-Sun week. A run on this week's Monday
-    (however many days ago that is) must count in "this week", not spill into
-    an earlier bucket the way a trailing window could.
-    """
+    """This week's stat card and its chart bar must agree on what "this week" means."""
     from datetime import timedelta
 
     today = date.today()
@@ -5860,10 +5764,6 @@ def test_the_new_pages_change_nothing(client, seeded):
 
 
 # --- strength navigation, tested from the request ---------------------------
-#
-# Exercise history opens on a tile per muscle plus "All exercises"; recent
-# sessions show muscles and sets and open a session page; previous blocks; the
-# strength insights tile; the e1RM chart and the up/level/down marks.
 
 
 def _two_blocks() -> Log:

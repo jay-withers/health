@@ -1,12 +1,4 @@
-"""Email the weekly insight, through Resend.
-
-Only the scheduled run sends (`health insight --email`, from the Azure insight
-job). The web app's "generate now" button doesn't: whoever pressed
-it is already looking at the result.
-
-A plain `urllib.request` call, for the reason insights.py gives for DeepSeek:
-one POST a week doesn't earn an HTTP client dependency.
-"""
+"""Email the weekly insight through Resend; only the scheduled run sends."""
 
 from __future__ import annotations
 
@@ -32,8 +24,7 @@ def send_insight(insight: Insight) -> None:
     body = json.dumps(
         {
             "from": cfg.insight_email_from,
-            # A secret rather than a setting: a personal address has no
-            # business in a public repository or in Terraform state.
+            # A secret, so a personal address stays out of the repo and Terraform state.
             "to": [secret("INSIGHT-EMAIL-TO")],
             "subject": f"Training insight, week of {insight.week_of}",
             "text": text,
@@ -47,15 +38,12 @@ def send_insight(insight: Insight) -> None:
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {secret('RESEND-API-KEY')}",
-            # Resend sits behind Cloudflare, which rejects urllib's default
-            # `Python-urllib/3.x` User-Agent with a 403 before Resend sees it.
+            # Cloudflare in front of Resend 403s urllib's default User-Agent.
             "User-Agent": "health",
-            # A rerun of the same insight (systemd retrying, a hand rerun after
-            # a timeout that actually delivered) can't send it twice.
+            # So a rerun of the same insight can't send it twice.
             "Idempotency-Key": f"insight-{insight.id}",
         },
     )
-    # S310: fixed https:// URL, not caller-supplied, so no file:// or custom scheme can reach
-    # urlopen.
+    # S310: a fixed https:// URL, not caller-supplied.
     with urllib.request.urlopen(request, timeout=30):  # noqa: S310
         pass

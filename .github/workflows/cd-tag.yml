@@ -8,33 +8,14 @@ permissions:
   contents: read
 
 jobs:
-  # Bump the semver tag from the conventional commits since the last release
-  # (and create a matching GitHub release) via the shared release template.
   tag:
     permissions:
       contents: write
     uses: jay-withers/workflows/.github/workflows/release.yml@749fac843a799004310d73bd08b6d663046ad08e # v1.42.5
 
-  # Whether the image actually needs rebuilding. The shared release.yml's
-  # `default-bump` is left at "patch" here, so `tag` bumps *some* version for
-  # every push with a new commit — patch for anything without a `feat`/
-  # breaking commit, not skipped — regardless of whether that push touched
-  # the application source. A terraform-only or docs-only change gets a
-  # version and a GitHub release the same as a code change does, and
-  # republishing the image for it would be a wasted build plus a moved
-  # IMAGE_TAG default with no code change behind it.
-  #
-  # Diffed against the previous *release tag*, not this push's own before/after
-  # range, so this is correct even in the one case `tag` genuinely produces no
-  # new version (default-bump set to false, or a push with no new commit at
-  # all): whatever image change such a push carried is still unreleased, and
-  # gets picked up by whichever later push finally does bump a version.
-  # Diffing only that later push's own range would silently drop it, so this
-  # walks back to the actual previous tag instead.
-  #
-  # The paths below must stay in step with ci-container-build.yml's filter
-  # and with the Dockerfile's COPY lines: something in the image but in
-  # neither list would change without ever triggering a rebuild.
+  # Diffs against the previous release tag, not this push's range, so an image
+  # change on a push that minted no version is still picked up later. Keep the
+  # paths in step with ci-container-build.yml and the Dockerfile's COPY lines.
   changes:
     needs: tag
     if: needs.tag.outputs.tag != ''
@@ -62,15 +43,6 @@ jobs:
             echo "apps=true" >> "$GITHUB_OUTPUT"
           fi
 
-  # Publish runs as a reusable workflow so the same job can be re-triggered
-  # manually (workflow_dispatch) against an existing tag if a build fails,
-  # without minting a new version.
-  #
-  # Guarded on both a tag actually having been created — true for nearly
-  # every push in practice, since default-bump is "patch" rather than false,
-  # but a push with no new commit or a future default-bump: false would
-  # produce no version to tag an image with — and on the image sources having
-  # actually changed since the previous release (see the `changes` job).
   publish:
     needs: [tag, changes]
     if: needs.tag.outputs.tag != '' && needs.changes.outputs.apps == 'true'

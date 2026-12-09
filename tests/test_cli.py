@@ -1,11 +1,4 @@
-"""The single entrypoint the image's ENTRYPOINT resolves to.
-
-Worth testing beyond `seed` (which tests/test_seed.py already drives end to end)
-for one reason: Terraform sets **no** `command`, so `args = ["serve"]` is the
-only thing standing between a revision and a crash-looping container. A
-subcommand that stops dispatching is a full outage, and market-agent has already
-taken one from exactly that.
-"""
+"""The single entrypoint: with no Terraform `command`, a broken subcommand is an outage."""
 
 from __future__ import annotations
 
@@ -190,11 +183,7 @@ def test_telemetry_is_flushed_even_when_the_command_fails(monkeypatch):
 
 
 def test_telemetry_is_configured_before_the_app_is_imported(monkeypatch):
-    """The instrumentation patches `FastAPI.__init__`, so ordering is the whole thing.
-
-    Asserted by what `configure` is told: the role names the subcommand, which
-    is what separates a `serve` trace from an `import` one in the workspace.
-    """
+    """The instrumentation patches `FastAPI.__init__`, so ordering is the whole thing."""
     roles: list[str] = []
     monkeypatch.setattr(telemetry, "configure", lambda role: roles.append(role))
     monkeypatch.setattr(telemetry, "flush", lambda: None)

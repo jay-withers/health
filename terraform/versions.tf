@@ -2,7 +2,6 @@ terraform {
   required_version = ">= 1.9"
 
   # Partial: per-environment values live in backends/<env>.hcl.
-  #   terraform init -backend-config=backends/dev.hcl
   # Anything not touching state must init with -backend=false, or this prompts.
   backend "azurerm" {}
 
@@ -11,9 +10,8 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 5.0"
     }
-    # Unused since the Azure/naming module left, but the plan still needs it
-    # to destroy that module's random_string resources from state. Remove it
-    # (and its lock entry) in a follow-up once that destroy is applied.
+    # Unused, but still needed to destroy the old naming module's random_string
+    # resources from state. Remove once that is applied.
     # tflint-ignore: terraform_unused_required_providers
     random = {
       source  = "hashicorp/random"
@@ -29,8 +27,6 @@ provider "azurerm" {
     }
 
     key_vault {
-      # Let destroy actually remove the vault rather than leaving a soft-deleted
-      # one holding the name.
       purge_soft_delete_on_destroy = true
     }
   }

@@ -1,14 +1,5 @@
 #!/usr/bin/env bash
-# Runs tflint once per (directory, environment tfvars) pair under terraform/,
-# so rules that depend on concrete variable values (naming, tags,
-# region-specific checks) are evaluated against what each environment
-# actually deploys, not just unresolved variables. Unlike checkov, tflint
-# doesn't recurse into subdirectories on its own, so every directory
-# containing .tf files is linted individually with the same shared config —
-# today that's just the root configuration, but a future nested module or
-# example is picked up without changing anything here. Both directories and
-# environments are discovered dynamically: drop a new tfvars file in
-# terraform/environments/ and it's covered automatically.
+# Runs tflint once per directory and environment tfvars; it doesn't recurse.
 set -euo pipefail
 
 repo_root=$(git rev-parse --show-toplevel)
