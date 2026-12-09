@@ -1,24 +1,7 @@
 name: cd-terraform
 
-# Plans dev on every merge to main that touches Terraform, through the shared
-# terraform-deploy.yml, and applies only when run by hand (Actions -> Run
-# workflow). A merge whose plan has changes opens a `terraform-pending` issue
-# instead; the manual run applies exactly the plan it prints and closes the
-# issue. Infrastructure changes wait for a human; app deploys don't.
-#
-# Only dev, because the platform has no other environment.
-#
-# Auth is the OIDC identity github-repos creates for this repo. The shared
-# job runs in the `dev` GitHub environment, which holds AZURE_CLIENT_ID,
-# AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID and makes the token subject
-# `<repo prefix>:environment:dev` — the subject the identity's one federated
-# credential trusts, for ci-terraform's plans and this apply alike. The
-# identity holds Contributor and Role Based Access Control Administrator on
-# rg-gymlog-dev (conditioned: it can't grant Owner, User Access Administrator or
-# RBAC Administrator), Reader on the subscription and join on
-# cae-platform-dev, nothing more. So role assignments inside rg-gymlog-dev
-# apply here. One anywhere else fails with AuthorizationFailed: apply that
-# change locally with `make apply ENV=dev`, then re-run this workflow.
+# Plans dev on merge; applies only when run by hand. The identity can't assign
+# roles outside rg-gymlog-dev: apply such a change with `make apply ENV=dev`.
 on:
   push:
     branches: [main]

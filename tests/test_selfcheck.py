@@ -1,9 +1,4 @@
-"""`health selfcheck`, which `make smoke` runs in every job after a deploy.
-
-It has to fail on exactly what would break a real run, and do nothing else: a
-false failure rolls back a good release, and a side effect would fire on every
-deploy.
-"""
+"""`health selfcheck`: fails on exactly what would break a real run, and has no side effects."""
 
 from __future__ import annotations
 

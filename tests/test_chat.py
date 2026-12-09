@@ -1,9 +1,4 @@
-"""AI chat: what is sent to the model, and what is kept.
-
-`insights.complete` is always mocked here — the suite must never reach
-api.deepseek.com, the same reasoning conftest.py's `fake_secrets` applies to
-Key Vault and blob storage.
-"""
+"""AI chat: what is sent to the model, and what is kept. The model is always mocked."""
 
 from __future__ import annotations
 

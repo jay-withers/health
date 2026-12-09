@@ -1,12 +1,4 @@
-"""Application Insights, which is off in every test and most of the time in life.
-
-Copied code — the module is shared with repo-agent and market-agent — so these
-guard the copy, and in particular the two narrowings that exist to live inside a
-`daily_quota_gb = 0.15` shared with every other tenant on the platform.
-
-Nothing here touches the network: `configure_azure_monitor` is faked, because
-what is worth asserting is *what it is asked for*, not that the SDK works.
-"""
+"""Application Insights, with `configure_azure_monitor` faked."""
 
 from __future__ import annotations
 
@@ -55,11 +47,7 @@ def test_no_connection_string_disables_telemetry_entirely(monkeypatch):
 
 
 def test_only_the_health_logger_is_exported(configured):
-    """The distro attaches to the root logger, which would ship every third-party line.
-
-    Container stdout already reaches Log Analytics, so that would be the same
-    line paid for twice against a shared cap.
-    """
+    """The distro attaches to the root logger, which would ship every third-party line."""
     assert telemetry.configure("serve") is True
     assert configured[0]["logger_name"] == "health"
 
@@ -145,11 +133,7 @@ def test_flushing_unconfigured_telemetry_does_nothing(monkeypatch):
 
 
 def test_every_provider_is_flushed_before_exit(monkeypatch):
-    """A scale-to-zero replica is stopped, not wound down.
-
-    Without this it exits with its spans still buffered, which looks exactly
-    like telemetry that was never configured in the first place.
-    """
+    """A scale-to-zero replica is stopped, not wound down."""
     monkeypatch.setattr(telemetry, "_configured", True)
     providers = (_Provider(), _Provider(), _Provider())
     _providers(
@@ -179,11 +163,7 @@ def test_a_provider_that_cannot_flush_is_skipped(monkeypatch):
 
 
 def test_a_failed_flush_does_not_become_the_error_the_process_reports(monkeypatch, caplog):
-    """Losing telemetry must not turn a successful run into a failed one.
-
-    Nor mask the exception the process may already be exiting on — this runs in
-    a `finally`.
-    """
+    """Losing telemetry must not turn a successful run into a failed one."""
     monkeypatch.setattr(telemetry, "_configured", True)
     _providers(
         monkeypatch,

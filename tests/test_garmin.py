@@ -1,9 +1,4 @@
-"""Garmin sync: the fixed sync window, defensive parsing, and session reuse.
-
-The `Garmin` client itself is always faked here — the suite must never reach
-Garmin Connect, the same reasoning `test_insights.py` gives for mocking
-`_complete` rather than the DeepSeek HTTP call.
-"""
+"""Garmin sync: the sync window, defensive parsing and session reuse, against a fake client."""
 
 from __future__ import annotations
 
@@ -144,10 +139,7 @@ DAY_PAYLOAD = {"restingHeartRate": 50}
 def test_sync_fetches_the_trailing_sync_window_not_the_full_retention(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A sync only re-asks Garmin about the last `GARMIN_SYNC_DAYS` — far
-    short of the 90 days `GARMIN_RETENTION_DAYS` keeps in the log, since
-    that older history comes from previous syncs merging, not this one
-    re-fetching it."""
+    """A sync only re-asks Garmin about the last `GARMIN_SYNC_DAYS`."""
     captured: dict[str, Any] = {}
 
     class _Recording(_FakeGarmin):
@@ -172,11 +164,7 @@ def test_sync_fetches_the_trailing_sync_window_not_the_full_retention(
 def test_sync_days_can_be_widened_for_a_one_off_backfill(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A field added to `GarminActivity` after activities were already stored
-    (e.g. `distance_meters`) leaves those records stuck at that field's
-    default until something re-fetches their date — the daily job's narrow
-    `GARMIN_SYNC_DAYS` window never reaches back far enough on its own, so a
-    wider one-off `days` override is how that gets fixed."""
+    """A wider one-off `days` re-fetches records stored before a field existed."""
     captured: dict[str, Any] = {}
 
     class _Recording(_FakeGarmin):
@@ -498,9 +486,7 @@ def test_a_failed_stress_fetch_degrades_to_zero_without_aborting_the_sync(
 def test_fitness_reads_vo2max_and_lactate_threshold_for_today_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both readings are Garmin's latest, not per date, so this must be fetched
-    once per sync — not looped across the whole trailing window the way
-    `_day` is — and stamped with the sync's own `today`."""
+    """Both readings are Garmin's latest, so fetched once per sync and stamped with `today`."""
     calls: list[str] = []
 
     class _WithFitness(_FakeGarmin):
@@ -542,10 +528,7 @@ def test_fitness_reads_vo2max_and_lactate_threshold_for_today_only(
 def test_fitness_corrects_garmins_lactate_threshold_speed_being_off_by_10x(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Regression: Garmin's own `speed` field on this endpoint is documented
-    to read 10x too slow (e.g. a real ~3.9 m/s threshold comes back as
-    ~0.39) — a quirk of this specific endpoint (garmin-grafana#59,
-    garmin_mcp#281), not something this app should pass straight through."""
+    """Regression: this endpoint's `speed` reads 10x too slow, a known Garmin quirk."""
 
     class _WithRealisticSpeed(_FakeGarmin):
         def get_activities_by_date(self, start: str, end: str) -> list[dict[str, Any]]:

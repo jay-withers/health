@@ -411,10 +411,7 @@ def test_garmin_running_distance_between_sums_runs_inside_the_range_inclusive():
 
 
 def test_garmin_running_distance_since_counts_treadmill_runs_too():
-    """Garmin's `activityType.typeKey` for a treadmill session is
-    "treadmill_running" — a distinct type from outdoor "running", not a
-    variant of it — so a running distance total must count both or it
-    silently drops every treadmill run."""
+    """A treadmill run is its own activity type and still counts as running."""
     log = Log(
         garmin_activities=(
             garmin_activity(id="a1", date="2026-09-01", distance_meters=5000),

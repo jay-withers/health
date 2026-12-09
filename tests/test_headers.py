@@ -120,9 +120,7 @@ TEMPLATES = sorted(
 
 @pytest.mark.parametrize("template", TEMPLATES, ids=lambda p: p.name)
 def test_no_template_has_an_inline_event_handler(template):
-    """Checked in the source, not a rendered page: which page renders which
-    partial depends on the data, and a test against `/` alone passed with the
-    handlers this replaced still in place."""
+    """Checked in the source: which partial a page renders depends on the data."""
     assert not re.search(r"<[^>]+\son[a-z]+\s*=", template.read_text(), re.IGNORECASE)
 
 

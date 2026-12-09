@@ -1,25 +1,8 @@
 """Garmin Connect sync: activities, per-activity heart rate zones, daily summaries.
 
 Garmin has no public API for personal accounts, so this uses the unofficial
-`garminconnect` library against Garmin Connect's own web endpoints. Mirrors
-insights.py's shape: a pure-ish function that fetches and returns data,
-never touching `store` itself for the log — the caller decides how it's
-merged in. Session persistence is the one exception (see `_client` below),
-since re-authenticating with a password on every run risks exactly the kind
-of friction (MFA challenges, rate limiting) an unofficial API punishes.
-
-Field names below (`activityId`, `startTimeLocal`, `activityType.typeKey`,
-`averageHR`/`maxHR`, `distance`, `totalSteps`, `restingHeartRate`,
-`dailySleepDTO.sleepTimeSeconds`/`.sleepScores.overall.value`,
-`metricDescriptors[].key`/`activityDetailMetrics[].metrics` (`directTimestamp`,
-`directHeartRate`), `maxHeartRateUsed`, `hrvSummary.lastNightAvg`/
-`.status`, `mostRecentVO2Max.generic.vo2MaxPreciseValue`/`.vo2MaxValue`,
-`speed_and_heart_rate.speed`/`.heartRate`, `avgStressLevel`,
-`userData.birthDate`) are
-Garmin's own, confirmed against community-documented response shapes
-rather than this library's (minimal) type hints — Garmin can change them
-without notice, which is why every read here is defensive (`.get()` with a
-fallback), never a bare index.
+`garminconnect` library. Its field names can change without notice, so every
+read is defensive (`.get()` with a fallback), never a bare index.
 """
 
 from __future__ import annotations
@@ -34,33 +17,15 @@ from .settings import secret
 
 logger = logging.getLogger(__name__)
 
-# The trailing window each sync actually asks Garmin Connect for. Short on
-# purpose: a day already synced doesn't change, so re-fetching it every run
-# spends four API calls per day (summary, sleep — which sleep score rides
-# along on for free — HRV, and stress) plus one per activity for zones on
-# data that hasn't moved. A missed day still self-heals
-# within a week, and Log.with_garmin_sync merges each run's window on top of
-# what is already there rather than replacing it, so history outside this
-# window survives untouched as long as it stays within GARMIN_RETENTION_DAYS
-# below.
+# Short on purpose: a synced day doesn't change, and each day costs four calls.
+# The merge keeps older days, up to GARMIN_RETENTION_DAYS.
 GARMIN_SYNC_DAYS = 7
 
-# How far back the log itself keeps Garmin data, enforced at write time by
-# Log.with_garmin_sync rather than anything here — a fixed rolling window
-# rather than a growing archive. Deliberately wider than GARMIN_SYNC_DAYS:
-# retention is how much history the app is willing to hold onto, fetching is
-# how much of it any one sync bothers re-asking Garmin about, and conflating
-# the two would mean either re-fetching 90 days on every run or only ever
-# retaining 7.
 GARMIN_RETENTION_DAYS = 90
 
-# Where zones 1-5 start: a fraction of heart rate reserve for the HRR zones,
-# of max heart rate for the plain HR ones. The same usual five-zone split.
 ZONE_FLOORS = (0.50, 0.60, 0.70, 0.80, 0.90)
 
-# Heart rate samples asked for per activity: a ceiling, not a target, so
-# Garmin sends every sample it has (about one a second). Asked for fewer, it
-# thins them out, and each sample is weighted by the time to the next anyway.
+# A ceiling, not a target: asked for fewer, Garmin thins the samples out.
 HR_SAMPLES = 100_000
 
 # A gap between samples longer than this is a pause, not time in a zone.
@@ -72,30 +37,9 @@ def sync_garmin(
 ) -> tuple[list[GarminActivity], list[GarminDay], list[GarminFitness], str]:
     """Fetch the trailing `days` (default `GARMIN_SYNC_DAYS`) of activities and daily summaries.
 
-    The fourth value is the birth date on the Garmin profile (see
-    `_birth_date`), or "" when it didn't come back.
-
-    An auth failure (bad credentials, an MFA challenge the unofficial API
-    can't complete) is not caught here — it propagates, the same way a missing
-    secret does elsewhere in this app, so the caller sees it and the scheduled
-    job exits non-zero rather than reporting a silent, empty sync.
-
-    `days` exists for a one-off wider backfill (`health garmin-sync --days N`),
-    not for the daily job to vary its own window: a field added to
-    `GarminActivity` after activities were already stored (e.g.
-    `distance_meters`) leaves those older records stuck at that field's
-    default forever, since `with_garmin_sync` only overwrites an activity when
-    this function re-fetches its date. The daily job's narrow window never
-    reaches back far enough to self-heal that; a wider one-off run does,
-    because the merge is keyed by activity id and simply replaces the stale
-    record.
-
-    Heart rate zones are counted here, not taken from Garmin (see `_zones`),
-    and take one extra call per sync for the max heart rate they are built on.
-
-    The fitness snapshot (see `_fitness`) is fetched once for `today` only,
-    never per day in the window — unlike everything else here, its source
-    endpoints don't actually answer for a requested date.
+    Also returns the profile's birth date, or "". Auth failures propagate, so
+    the scheduled job fails rather than reporting an empty sync. A wider `days`
+    is for a one-off backfill of a field added after records were stored.
     """
     today = today or datetime.now(UTC).date()
     start = today - timedelta(days=days if days is not None else GARMIN_SYNC_DAYS)
@@ -123,15 +67,7 @@ def sync_garmin(
 
 
 def _birth_date(client: Any) -> str:
-    """The birth date on the Garmin Connect profile, as YYYY-MM-DD, or "".
-
-    From `get_user_profile`'s `userData.birthDate`: the user-settings call
-    the library already makes at login, so this costs one small request.
-    Stored rather than the age itself, so the age moves on by itself on the
-    birthday instead of waiting for a sync. "" (and the log keeps whatever it
-    had) on a failure or a value that isn't a date, rather than failing the
-    sync over a field nothing else depends on.
-    """
+    """The birth date on the Garmin Connect profile, as YYYY-MM-DD, or "" on a failure."""
     try:
         profile = client.get_user_profile() or {}
         raw = str((profile.get("userData") or {}).get("birthDate") or "")[:10]
@@ -142,16 +78,9 @@ def _birth_date(client: Any) -> str:
 
 
 def _client() -> Any:
-    """A logged-in Garmin client, reusing a cached session where possible.
+    """A logged-in Garmin client, reusing and saving back a cached session.
 
-    `login(tokenstore=...)` accepts the cached session inline (it detects a
-    JSON string rather than a path) and transparently falls back to
-    username/password if that's missing, expired, or rejected — this
-    function never has to implement that fallback itself. `dumps()` returns
-    the current session as a string regardless of whether this run reused
-    the cache or logged in fresh, so it's always saved back; the write is a
-    single small blob and doing it unconditionally is simpler than tracking
-    whether anything actually changed.
+    Logging in with a password every run invites MFA challenges and rate limits.
     """
     from garminconnect import Garmin
 
@@ -183,11 +112,7 @@ def _activity(
 
 
 def _max_hr(client: Any) -> int:
-    """Max heart rate from Garmin Connect's default zone settings, or 0.
-
-    0 leaves this sync's activities without zones rather than failing the
-    sync; the next one inside the window fills them in.
-    """
+    """Max heart rate from Garmin Connect's zone settings, or 0 (no zones this sync)."""
     try:
         zone_settings = client.get_heart_rate_zones()
     except Exception:
@@ -212,10 +137,7 @@ def _resting(activity_date: str, resting_by_date: dict[str, int]) -> int:
 
 
 def hrr_boundaries(max_hr: int, resting_hr: int) -> tuple[int, ...]:
-    """The bpm each zone starts at by heart rate reserve (Karvonen), or `()`.
-
-    resting + floor x (max - resting), rounded half up: 128.5 is 129.
-    """
+    """The bpm each zone starts at by heart rate reserve (Karvonen), or `()`."""
     if not max_hr or not resting_hr or max_hr <= resting_hr:
         return ()
     return tuple(int(resting_hr + f * (max_hr - resting_hr) + 0.5) for f in ZONE_FLOORS)
@@ -231,18 +153,11 @@ def max_boundaries(max_hr: int) -> tuple[int, ...]:
 def _zones(
     activity_id: str, client: Any, hrr: tuple[int, ...], of_max: tuple[int, ...]
 ) -> dict[str, tuple[int, ...]]:
-    """Time in each zone, counted here from the activity's heart rate samples,
-    twice: against the HRR boundaries and against the % of max ones.
+    """Time in each zone, counted from the activity's heart rate samples,
+    against both the HRR and the % of max boundaries.
 
-    Not Garmin's `secsInZone`: that is bucketed on the watch against whatever
-    zones it had when it recorded, and the watch and Garmin Connect have
-    disagreed about those. Counting the samples here makes each set what it
-    says whatever the watch was set to. Checked against Garmin's own figures
-    using Garmin's own boundaries: within seconds.
-
-    A set is `()` (both its fields) without boundaries; everything is `()`
-    when the fetch fails or there is no heart rate — per activity, so one bad
-    one doesn't cost the rest of the sync.
+    Not Garmin's `secsInZone`: the watch buckets those against whatever zones
+    it had at the time, which has disagreed with Garmin Connect's.
     """
     empty: dict[str, tuple[int, ...]] = {
         "zone_seconds": (),
@@ -291,10 +206,7 @@ def _heart_rate(details: Any) -> list[tuple[float, Any]]:
 
 
 def _count(samples: list[tuple[float, Any]], boundaries: tuple[int, ...]) -> tuple[int, ...]:
-    """Seconds in each zone, each sample weighted by the gap to the next, or `()`.
-
-    Time below zone 1 counts nowhere, as on the watch.
-    """
+    """Seconds in each zone, each sample weighted by the gap to the next, or `()`."""
     if len(boundaries) != GARMIN_ZONE_COUNT:
         return ()
     seconds = [0.0] * GARMIN_ZONE_COUNT
@@ -323,9 +235,7 @@ def _day(client: Any, cdate: str) -> GarminDay:
         steps_goal = int(summary.get("dailyStepGoal") or 0)
         resting_hr = int(summary.get("restingHeartRate") or 0)
         max_hr = int(summary.get("maxHeartRate") or 0)
-        # Body Battery and intensity minutes ride on the same summary, not
-        # calls of their own. Vigorous minutes count double, as Garmin's own
-        # weekly goal counts them.
+        # Vigorous minutes count double, as Garmin's own weekly goal counts them.
         body_battery_high = int(summary.get("bodyBatteryHighestValue") or 0)
         body_battery_low = int(summary.get("bodyBatteryLowestValue") or 0)
         intensity_minutes = int(summary.get("moderateIntensityMinutes") or 0) + 2 * int(
@@ -340,9 +250,6 @@ def _day(client: Any, cdate: str) -> GarminDay:
         sleep = client.get_sleep_data(cdate)
         daily_sleep = (sleep or {}).get("dailySleepDTO") or {}
         sleep_seconds = int(daily_sleep.get("sleepTimeSeconds") or 0)
-        # Same response as sleep_seconds above, not a separate call: the
-        # overall sleep score sits alongside sleepTimeSeconds on this same
-        # dailySleepDTO.
         overall_score = (daily_sleep.get("sleepScores") or {}).get("overall") or {}
         sleep_score = int(overall_score.get("value") or 0)
     except Exception:
@@ -361,11 +268,7 @@ def _day(client: Any, cdate: str) -> GarminDay:
     stress_avg = 0
     try:
         stress = client.get_stress_data(cdate)
-        # Garmin uses -1/-2 for "not enough data" rather than omitting the
-        # field, so a negative reading is clamped to 0 rather than kept as a
-        # nonsensical negative stress level. `avgStressLevel`, not the
-        # `overallStressLevel` this once read: that field doesn't exist, so
-        # every day stored 0.
+        # Garmin uses -1/-2 for "not enough data", so negatives are clamped to 0.
         stress_avg = max(0, int((stress or {}).get("avgStressLevel") or 0))
     except Exception:
         logger.warning("could not fetch stress data for %s", cdate, exc_info=True)
@@ -373,8 +276,7 @@ def _day(client: Any, cdate: str) -> GarminDay:
     training_readiness = 0
     training_readiness_level = ""
     try:
-        # A list of snapshots, one per wake-up or scheduled update; the latest
-        # timestamp is the day's reading.
+        # One snapshot per update; the latest is the day's reading.
         snapshots = [r for r in client.get_training_readiness(cdate) or [] if isinstance(r, dict)]
         if snapshots:
             latest = max(snapshots, key=lambda r: str(r.get("timestamp") or ""))
@@ -412,21 +314,10 @@ def _day(client: Any, cdate: str) -> GarminDay:
 
 
 def _fitness(client: Any, cdate: str) -> GarminFitness | None:
-    """VO2max and lactate threshold as Garmin reports them right now, stamped with `cdate`.
+    """VO2max and lactate threshold as Garmin reports them now, stamped with `cdate`.
 
-    VO2max comes from `get_training_status`'s `mostRecentVO2Max`, not
-    `get_max_metrics`: the latter only answers for a date Garmin recorded a
-    new estimate on (an outdoor run), so asking it for today returned `[]` on
-    most days and every stored VO2max was 0. `get_lactate_threshold` takes no
-    date at all. Both are "the latest reading", so calling this once per sync,
-    for `today`, and stamping the result with that date is how a real trend
-    still builds up over the app's own history of daily syncs, rather than
-    either re-stamping the same "current" number onto every day in the
-    trailing window or claiming a history Garmin doesn't actually have.
-
-    Returns None rather than a zeroed `GarminFitness` when neither reading
-    came back, so a wholly failed fetch leaves no trace in the log instead of
-    looking like a real "0 vo2max" data point.
+    Neither endpoint answers for a past date, so this runs once per sync and
+    the trend builds from daily syncs. None when neither reading came back.
     """
     vo2max = 0.0
     acute_load = 0
@@ -446,11 +337,7 @@ def _fitness(client: Any, cdate: str) -> GarminFitness | None:
         lactate_threshold = client.get_lactate_threshold()
         speed_and_heart_rate = (lactate_threshold or {}).get("speed_and_heart_rate") or {}
         lactate_threshold_bpm = int(speed_and_heart_rate.get("heartRate") or 0)
-        # Garmin's own `speed` field here is documented to be off by a factor
-        # of 10 from true m/s (e.g. a real ~3.9 m/s threshold comes back as
-        # ~0.39) — a quirk of this specific endpoint, confirmed against other
-        # tools that hit the same one (garmin-grafana#59, garmin_mcp#281),
-        # not a unit this app is misreading.
+        # This endpoint's `speed` is a tenth of true m/s, a known Garmin quirk.
         speed_ms = (speed_and_heart_rate.get("speed") or 0) * 10
         if speed_ms:
             lactate_threshold_pace_seconds_per_km = round(1000 / speed_ms)
@@ -470,12 +357,7 @@ def _fitness(client: Any, cdate: str) -> GarminFitness | None:
 
 
 def _training_load(training_status: dict[str, Any]) -> tuple[int, int]:
-    """Acute (7-day) and chronic (28-day) load from a training status response.
-
-    They sit per device under `mostRecentTrainingStatus.latestTrainingStatusData`,
-    keyed by device id. The primary training device's reading wins; failing
-    that, the first device that has one. (0, 0) when no device does.
-    """
+    """Acute (7-day) and chronic (28-day) load, from the primary device if it has one."""
     by_device = (training_status.get("mostRecentTrainingStatus") or {}).get(
         "latestTrainingStatusData"
     ) or {}

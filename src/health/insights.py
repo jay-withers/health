@@ -1,15 +1,4 @@
-"""AI training insight.
-
-Generated on a weekly schedule by a Container App Job (see
-terraform/main.container-apps-job.tf), and also on request — from the CLI by
-hand, or from a button on the web app's weekly summary page (`/insights/ai`).
-There is no cooldown between runs; whatever calls this gets a fresh insight.
-
-DeepSeek's API is OpenAI-compatible, so a plain `urllib.request` call is
-enough — the same reasoning that keeps the Dockerfile's own healthcheck off a
-dependency (Dockerfile's HEALTHCHECK uses urllib too), rather than adding an
-HTTP client just for one call a week.
-"""
+"""AI training insight, weekly from a Container App Job or on request."""
 
 from __future__ import annotations
 
@@ -27,19 +16,13 @@ logger = logging.getLogger(__name__)
 DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 MODEL = "deepseek-chat"
 
-# How many weeks of headroom before a block is due count as "ending soon".
-# 1 gives exactly one weekly insight with next-block suggestions before the
-# block page's own "due" banner appears.
+# 1 gives exactly one insight with next-block suggestions before the "due" banner.
 BLOCK_ENDING_SOON_WEEKS = 1
 
-# How far back a stopped medication or a resolved condition is still worth
-# telling the model about. Six weeks covers most washouts and the build-back
-# after an injury, while the change can still explain what the week shows.
+# Covers most washouts and the build-back after an injury.
 RECENTLY_ENDED_WEEKS = 6
 
-# How old the last insight may be and still be sent as "don't repeat this".
-# Two weeks allows for a missed Sunday; after a longer gap the reader has
-# forgotten it, and the static context is worth saying again.
+# Two weeks allows for a missed Sunday.
 PREVIOUS_INSIGHT_MAX_DAYS = 14
 
 SYSTEM_PROMPT = (
@@ -97,8 +80,7 @@ def _prompt(log: Log, today: date) -> str:
     active_goals = [g for g in log.goals if g.status == "active"]
 
     lines = []
-    # Age frames what counts as good progress and how much recovery a week
-    # needs. Left out, not "unknown", before a Garmin sync has read it.
+    # Left out, not "unknown", before a Garmin sync has read it.
     age = log.age_on(today)
     if age is not None:
         lines.append(f"Their age: {age}.\n")
@@ -161,17 +143,7 @@ def _prompt(log: Log, today: date) -> str:
 
 
 def _previous_lines(log: Log, today: date) -> str:
-    """The last insight's text, so this one says something new.
-
-    Only in the insight, not in Chat's context: a conversation already has
-    its own history, and the last summary isn't something it said.
-    The latest by `week_of`, and of those the last saved (with_insight
-    appends, and the sort is stable), so a regenerate the same day sees the
-    one it follows. Deleted ones are gone, so deleting a poor insight also
-    stops it steering the next. Deliberately the last saved, not the last
-    emailed: there is no record of which were emailed, and the app is where
-    they are all read.
-    """
+    """The last insight's text, so this one says something new; the last saved, not emailed."""
     since = (today - timedelta(days=PREVIOUS_INSIGHT_MAX_DAYS)).isoformat()
     recent = sorted((i for i in log.insights if i.week_of >= since), key=lambda i: i.week_of)
     summary = recent[-1].summary.strip() if recent else ""
@@ -181,8 +153,7 @@ def _previous_lines(log: Log, today: date) -> str:
 
 
 def _diet_lines(log: Log, ended_since: str) -> list[str]:
-    """A typical week's food and drink, most often first, with how often and
-    since when, then anything given up recently."""
+    """A typical week's food and drink, most often first, then anything given up recently."""
     lines = ["\nTypical diet (food and drink in a usual week):"]
     current = {kind: log.diet_items_of(kind) for kind in ("food", "drink")}
     stopped = [i for i in log.stopped_diet_items if i.stopped >= ended_since]
@@ -196,9 +167,7 @@ def _diet_lines(log: Log, ended_since: str) -> list[str]:
         for i in items:
             line = f"- {_diet_what(i)}: {i.days_label}{_since(i.since)}"
             lines.append(f"{line}; {i.note}" if i.note else line)
-    # A description saved before the diet was a list is still what was said
-    # about the diet, until it is deleted. Only the latest: earlier ones were
-    # replaced by it, and sent alongside would read as a second current diet.
+    # A pre-list free-text diet still counts until deleted; only the latest.
     if log.diet:
         latest = max(log.diet, key=lambda d: d.since)
         described = "\n  ".join(
@@ -231,11 +200,7 @@ def _since(started: str) -> str:
 
 
 def _condition_lines(log: Log, ended_since: str) -> list[str]:
-    """Active conditions with when they started, then any resolved recently.
-
-    The resolved section is left out when empty, rather than "- none", so the
-    model isn't nudged to comment on an absence.
-    """
+    """Active conditions, then any resolved recently; that section is left out when empty."""
     lines = ["\nActive injuries/conditions to avoid aggravating:"]
     active = [c for c in log.conditions if c.status == "active"]
     if not active:
@@ -265,8 +230,7 @@ def _medication_lines(log: Log, ended_since: str) -> list[str]:
     for m in taking:
         line = " ".join(part for part in (m.name, m.dose, m.frequency) if part) + _since(m.started)
         lines.append(f"- {line}: {m.note}" if m.note else f"- {line}")
-    # A stop followed by a restart of the same thing is not a recent change
-    # in what is taken, and listing both would read as a washout.
+    # A stop then a restart of the same thing would read as a washout.
     current = {m.name.casefold() for m in taking}
     stopped = sorted(
         (
@@ -289,12 +253,7 @@ def _medication_lines(log: Log, ended_since: str) -> list[str]:
 
 
 def _sets(sets: tuple[SetLog, ...]) -> str:
-    """Every set as reps and load: `10/10/6 x 24kg`, or per set when the load moved.
-
-    Reps and weight rather than a set count, because a set count cannot show
-    the thing the prompt asks the model to flag — a stall, like step-ups
-    dropping from 10 reps to 6 at the same weight.
-    """
+    """Every set as reps and load (`10/10/6 x 24kg`), so the model can see a stall."""
     reps = "/".join(str(s.reps) for s in sets)
     weights = {s.weight for s in sets}
     if weights == {0}:
@@ -305,19 +264,13 @@ def _sets(sets: tuple[SetLog, ...]) -> str:
 
 
 def _garmin_lines(log: Log, cutoff: str) -> list[str]:
-    """Cardio activity and recovery from the last 7 days, if any Garmin sync exists.
-
-    Absent entirely (rather than "- none") when nothing has ever been synced,
-    so a log with no Garmin data yet doesn't nudge the model toward
-    commenting on a section it was never actually given.
-    """
+    """Cardio activity and recovery from the last 7 days; absent if nothing has synced."""
     activities = [a for a in log.garmin_activities if a.date >= cutoff]
     days = [d for d in log.garmin_days if d.date >= cutoff]
     if not log.garmin_activities and not log.garmin_days:
         return []
 
-    # Zones are counted by heart rate reserve at sync (garmin._zones). Said
-    # so the model doesn't read "Z4" as a share of max heart rate.
+    # Said so the model doesn't read "Z4" as a share of max heart rate.
     lines = ["\nGarmin activity in the last 7 days (heart rate zones are % of heart rate reserve):"]
     if activities:
         for a in activities:
@@ -364,11 +317,7 @@ def _complete(prompt: str) -> str:
 
 
 def complete(messages: list[dict[str, str]]) -> str:
-    """One DeepSeek chat completion over `messages`, as the assistant's reply text.
-
-    Public because the chat page (health.chat) sends a whole conversation
-    through the same call rather than one system-plus-user pair.
-    """
+    """One DeepSeek chat completion over `messages`, as the assistant's reply text."""
     body = json.dumps({"model": MODEL, "messages": messages}).encode("utf-8")
 
     request = urllib.request.Request(
@@ -380,8 +329,7 @@ def complete(messages: list[dict[str, str]]) -> str:
             "Authorization": f"Bearer {secret('DEEPSEEK-API-KEY')}",
         },
     )
-    # S310: fixed https:// URL, not caller-supplied, so no file:// or custom scheme can reach
-    # urlopen.
+    # S310: a fixed https:// URL, not caller-supplied.
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
         payload = json.loads(response.read().decode("utf-8"))
     return str(payload["choices"][0]["message"]["content"]).strip()

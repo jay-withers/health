@@ -1,17 +1,7 @@
 name: schedule-drift
 
-# Nightly drift check: plans dev through the shared terraform-deploy.yml with
-# `drift: true`, which records the result (ok, drifted or failed) as one
-# OpsEvents_CL row and never applies or opens a `terraform-pending` issue.
-# The platform's alert on that table reports a drifted root; Grafana's Jobs
-# and ops dashboard shows the latest result per root. A drifted plan is still
-# a green run. To fix drift, run cd-terraform by hand, or change the
-# configuration to match.
-#
-# Same environment and identity as cd-terraform's plans. The row needs
-# EVENTS_INGESTION_ENDPOINT and EVENTS_DCR_IMMUTABLE_ID on `dev`, which
-# github-repos sets with `send_events`. Staggered minute so the estate's
-# drift checks don't all queue at once.
+# Nightly drift check: records the plan result as an event, never applies.
+# Staggered minute so the estate's drift checks don't all queue at once.
 on:
   schedule:
     - cron: "31 2 * * *"

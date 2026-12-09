@@ -1,11 +1,4 @@
-"""The sample log used for local work.
-
-The reason these assertions are worth having: the whole claim of `seed` is that
-what a local run reads is shaped exactly like what the blob holds. A field the
-sample forgets to set is a field the deployed app would find missing, and the
-local run has to find it missing too — otherwise local work is done against a
-document the real one never produces.
-"""
+"""The sample log, which must be shaped exactly like what the blob holds."""
 
 from __future__ import annotations
 
@@ -165,12 +158,7 @@ def test_it_refuses_to_replace_an_existing_local_log_without_force(caplog):
 
 
 def test_a_seeded_log_loads_back_through_the_store():
-    """End to end: written by the CLI, read by the same code the app uses.
-
-    Compared against `sample_log(date.today())` rather than a fixed date,
-    because the sample dates itself relative to now so a local run always has a
-    block part-way through rather than one that expired months ago.
-    """
+    """End to end: written by the CLI, read by the same code the app uses."""
     assert main(["seed"]) == 0
     loaded, etag = store.load()
     assert loaded == sample_log(date.today())

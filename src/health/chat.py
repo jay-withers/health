@@ -1,22 +1,8 @@
 """AI chat: a running conversation about training and health, on `/chat`.
 
-One conversation, not a list of them. It is stored as its own blob beside the
-log (`store.CHAT_BLOB_NAME`) rather than inside it, because it is talk about
-the record rather than part of it, and cleared by hand from the page.
-
-Every turn re-sends the same context the weekly insight is built from —
-age, recent sessions, active and recently resolved conditions, goals,
-typical diet and what was given up recently, current and recently stopped
-medication, Garmin recovery — as a second system message, built fresh from
-the log as it stands at that moment. So a session logged mid-conversation
-is visible on the very next reply, and nothing derived from the log is ever
-stored twice.
-
-Chat adds two things the weekly insight leaves out: the current block's full
-prescription, and recent results per slot. The insight only lists either when
-a block is about to end. A chat is where someone asks "what do you think of my
-new block?" in week one, and without them the model cannot see a single
-exercise.
+Every turn re-sends the insight's context, built fresh from the log, so a
+session logged mid-conversation shows on the next reply. Unlike the insight it
+always includes the current block's prescription and recent results per slot.
 """
 
 from __future__ import annotations
@@ -29,18 +15,11 @@ from typing import Any
 from . import insights, store
 from .model import Log
 
-# Turns re-sent to the model with each new message. Enough to keep a thread
-# coherent; bounded so a long-running conversation does not grow every
-# request's token bill without limit.
+# Bounded so a long conversation doesn't grow every request's token bill.
 CONTEXT_MESSAGES = 20
 
-# Recent results per slot included in the context — enough to compare a new
-# block's choices against what the last one was doing, without re-sending the
-# whole history every turn.
 SLOT_HISTORY = 3
 
-# Messages kept on disk. Older ones fall off rather than growing the blob
-# forever — this is a chat, not an archive.
 STORED_MESSAGES = 200
 
 SYSTEM_PROMPT = (
@@ -101,11 +80,7 @@ def clear() -> None:
 def send(
     log: Log, history: tuple[Message, ...], text: str, today: date | None = None
 ) -> tuple[Message, ...]:
-    """`history` plus `text` and the model's reply to it.
-
-    Raises if the model call fails, leaving nothing saved — the caller decides
-    what to show.
-    """
+    """`history` plus `text` and the model's reply. Raises, saving nothing, if the call fails."""
     today = today or datetime.now(UTC).date()
     now = datetime.now(UTC).isoformat(timespec="seconds")
     asked = Message(role="user", content=text, at=now)

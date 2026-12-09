@@ -1,17 +1,5 @@
-"""Importing Gym_3.xlsx.
-
-Two halves, deliberately.
-
-The first is against the real workbook — the actual one this project replaces —
-so those assertions are on real data rather than on a fixture built to agree
-with the parser. It only exists on the machine the sheet lives on, so those
-tests skip everywhere else, CI included.
-
-The second half builds a minimal `.xlsx` and is what runs everywhere. Without it
-the parser — the half of this module with no library behind it, placing cells by
-reference because a spreadsheet omits the empty ones — would be tested on one
-laptop and nowhere else.
-"""
+"""Importing Gym_3.xlsx: against the real workbook where it exists, and a minimal
+synthetic `.xlsx` everywhere, CI included."""
 
 from __future__ import annotations
 
@@ -66,12 +54,7 @@ def test_the_prescription_survives_the_round_trip(block):
 
 
 def test_the_two_reps_columns_land_in_different_fields(block):
-    """The sheet has two `Reps` columns and they are not the same thing.
-
-    Chest reads `10-12` beside `Sets` and `15` beside `Weight`: a range to work
-    within, and the number actually hit on each set. Both are kept, because
-    either one alone loses something the sheet was saying.
-    """
+    """The sheet has two `Reps` columns and they are not the same thing."""
     by_name = {e.name: e for e in block.days["A"].exercises}
 
     chest = by_name["Low-to-High Cable Flyes"]
@@ -96,12 +79,7 @@ def test_a_slashed_value_is_one_target_per_set(block):
 
 
 def test_a_flat_value_is_still_stored_per_set(block):
-    """`15` across three sets is kept, because the range no longer implies it.
-
-    The two columns are read from different cells and routinely disagree —
-    chest is a 10-12 range worked at 15 — so dropping a flat value would lose
-    the disagreement rather than compress it.
-    """
+    """`15` across three sets is kept, because the range no longer implies it."""
     chest = block.days["A"].exercises[0]
     assert chest.rep_targets == (15, 15, 15)
     assert [chest.target_for(i) for i in range(chest.sets)] == [15, 15, 15]
@@ -144,21 +122,12 @@ def test_the_finisher_is_untracked(block):
 
 
 def test_no_session_is_fabricated_from_the_achieved_reps(block):
-    """The sheet's achieved-reps cells carry no date. They must not become history.
-
-    The reps and weight inform the *prescription* and the seed weight; neither
-    becomes a dated entry, because inventing a session date would put a lie at
-    the head of the log this application exists to keep honest.
-    """
+    """The sheet's achieved-reps cells carry no date. They must not become history."""
     assert block.days["A"].exercises[0].seed_weight == 7.5
 
 
 def test_a_workbook_with_too_many_sheets_is_refused(monkeypatch):
-    """Three worksheets is a different programme, not a third training day.
-
-    Silently dropping the third would import a block that quietly omitted a
-    session, which is worse than refusing the file.
-    """
+    """Three worksheets is a different programme, not a third training day."""
     monkeypatch.setattr(
         "health.importer.read_workbook",
         lambda _path: {"Mon": [[]], "Wed": [[]], "Fri": [[]]},
@@ -218,10 +187,7 @@ def test_rep_range(raw, expected):
 
 # --- the parser --------------------------------------------------------------
 #
-# A synthetic `.xlsx`, so everything below runs without the real sheet. An
-# `.xlsx` is a zip of XML and this module parses it with the standard library
-# rather than adding openpyxl to the runtime image, which means the parsing is
-# ours to get wrong and ours to test.
+# A synthetic `.xlsx`, so everything below runs without the real sheet.
 
 SHEET_NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
 REL_ID = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
@@ -295,13 +261,7 @@ HEADER = "".join(
 
 
 def test_a_blank_cell_does_not_shift_the_row_left(tmp_path):
-    """The reason cells are placed by reference rather than in document order.
-
-    A spreadsheet omits an empty cell entirely. Read positionally, an exercise
-    with no `Rest` would take its per-set reps as its rest and its weight as its
-    per-set reps — plausible numbers in the wrong fields, which is the worst
-    kind of import bug.
-    """
+    """The reason cells are placed by reference rather than in document order."""
     row = (
         _cell("A2", "Chest")
         + _cell("B2", "Cable Flyes")

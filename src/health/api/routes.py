@@ -1,11 +1,4 @@
-"""Every page the application serves.
-
-Server-rendered Jinja2. `POST` handlers redirect rather than render, so a reload
-after logging a session does not offer to submit it twice — which on an
-append-only log would mean a duplicate session rather than a harmless no-op.
-The exception is a save that is refused: it renders the page again with what was
-typed (`_session_page`, `_block_page`, `_item_form`), and submitting that twice records nothing.
-"""
+"""Every page. POST handlers redirect, so a reload can't log a session twice."""
 
 from __future__ import annotations
 
@@ -56,11 +49,7 @@ logger = logging.getLogger(__name__)
 
 
 def _loggable(value: object) -> str:
-    """A request-supplied value with line breaks removed, safe to log.
-
-    Form fields and path segments are whatever the client sent: a line break in
-    an exercise name would otherwise start a new, forged-looking log line.
-    """
+    """A request-supplied value without line breaks, so it can't forge a log line."""
     return str(value).replace("\r", "").replace("\n", "")
 
 
@@ -70,18 +59,11 @@ STATIC_DIR = PACKAGE_DIR / "static"
 
 templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 templates.env.globals["csrf_token"] = csrf.token
-# The release this revision runs, beside the app's name on every signed-in
-# page: IMAGE_TAG, trimmed, read per render rather than at import. Empty when
-# unset or blank (a local run), which renders nothing where /healthz would
-# say "unknown".
 templates.env.globals["app_version"] = lambda: os.environ.get("IMAGE_TAG", "").strip()
 
 
 def _label(slot: str) -> str:
-    """A slot as a tile or heading names it: "chest" as "Chest".
-
-    Only the first letter: the rest stays as typed, so "ABs" isn't "Abs".
-    """
+    """A slot as a heading names it: only the first letter is raised, so "ABs" stays."""
     return slot[:1].upper() + slot[1:]
 
 
@@ -90,15 +72,9 @@ templates.env.filters["muscle"] = _label
 public = APIRouter()
 router = APIRouter()
 
-# Days that carry no block prescription at all — logged purely by hand, via
-# `log_extra_exercise`. A dict rather than a set so each has a label the same
-# way a block's own days do, and so a second one is as cheap to add as this
-# first one was. "manual" is not tied to a day of the week: it exists so
-# anything can be logged any time, not just Tuesday or Thursday.
+# Days with no block prescription, logged by hand at any time.
 LOOSE_DAYS: dict[str, str] = {"manual": "Manual"}
 
-# How many sessions the Recent sessions page lists, newest first. Each
-# exercise's whole history is on /exercise; this is "what did I do lately".
 RECENT_SESSIONS = 8
 
 
@@ -107,37 +83,26 @@ class ConflictResponse(Exception):
 
 
 class InvalidInput(Exception):
-    """A posted value that would record something wrong. Handled in
-    main.create_app as a 422 with the message, so whoever typed it sees it was
-    not recorded rather than a session that silently grew a bad set."""
+    """A posted value that would record something wrong: a 422 with the message."""
 
 
 class CardRefused(Exception):
-    """A form on the session page that can't be saved as filled in. The page
-    shows the message on it; `fields` are the boxes to fix, first one first."""
+    """A session-page form that can't be saved as filled in; `fields` are the boxes to fix."""
 
     def __init__(self, message: str, *fields: str) -> None:
         super().__init__(message)
         self.fields = fields
 
 
-# What a set may hold before it is refused as a typo. Not judgements of what is
-# realistic: wide enough that nothing real is ever turned away, narrow enough
-# to catch an extra digit or a weight typed into the reps box.
+# Ceilings that catch a typo, not judgements of what is realistic.
 MAX_REPS = 100
 MAX_LOAD_KG = 500.0
 
-# Set rows the "add an exercise" form offers. It starts with one and adds a row
-# at a time; this is only a ceiling, well past any real session.
 MAX_EXTRA_SETS = 20
 
 
 def _set(reps: int, weight: float) -> SetLog:
-    """A set from posted numbers, refusing the impossible and the absurd.
-
-    `_float` accepts "nan" and "inf" (Python's float does), which would store a
-    load that breaks every chart and suggestion built on it.
-    """
+    """A set from posted numbers, refusing nan and inf, which `_float` accepts."""
     if not 0 <= reps <= MAX_REPS:
         raise InvalidInput(f"Reps must be between 0 and {MAX_REPS}. Nothing was saved.")
     if not math.isfinite(weight) or not 0 <= weight <= MAX_LOAD_KG:
@@ -146,11 +111,7 @@ def _set(reps: int, weight: float) -> SetLog:
 
 
 def _session_date(value: Any) -> str:
-    """The posted session date, as YYYY-MM-DD; today when none was posted.
-
-    Was stored as typed: free text would have sorted into the history wherever
-    it landed and never matched a date-keyed lookup again.
-    """
+    """The posted session date as YYYY-MM-DD; today when none was posted."""
     raw = str(value or "").strip()
     if not raw:
         return _today().isoformat()
@@ -161,23 +122,11 @@ def _session_date(value: Any) -> str:
 
 
 class GarminSyncFailed(Exception):
-    """Raised when a manual Garmin sync errors out. Handled in main.create_app.
-
-    `garmin.sync_garmin` deliberately lets auth/API failures propagate
-    uncaught, so the scheduled CLI job exits non-zero and pages whoever
-    watches it. A person tapping "Sync Past 7 Days" in the browser needs the other
-    behaviour — a readable message instead of a stack trace — so this route
-    is the one place that catches it.
-    """
+    """A manual Garmin sync failed: shown as a message, where the CLI job lets it raise."""
 
 
 class ChatFailed(Exception):
-    """Raised when the model call behind `/chat` fails. Handled in main.create_app.
-
-    A 502 with a readable message rather than a 500 with a stack trace, for
-    the same reason as `GarminSyncFailed`: the failure is upstream, and the
-    person on the other end needs to know to try again, not to file a bug.
-    """
+    """The model call behind `/chat` failed: a 502 with a message, not a stack trace."""
 
 
 def _today() -> date:
@@ -188,9 +137,7 @@ def _today() -> date:
 
 
 def _csrf_refusal(request: Request) -> str:
-    """Why the login form was refused. No cookie at all means the browser won't
-    keep it (cookies blocked, or plain http on a host other than localhost,
-    where a `Secure` cookie is dropped), and "try again" would fail the same way."""
+    """Why the login form was refused. No cookie at all means the browser won't keep one."""
     if request.cookies.get(csrf.COOKIE_NAME):
         return "That form had expired. Try again."
     return "Signing in needs cookies, over https or on localhost."
@@ -205,8 +152,7 @@ def login_form(request: Request) -> Any:
 def login(
     request: Request, passcode: str = Form(default=""), csrf_token: str = Form(default="")
 ) -> Any:
-    # Before the passcode, so a forged post can't even try one. The re-render
-    # carries a fresh token, so a retry works (appkit.csrf: two tabs, one cookie).
+    # Before the passcode, so a forged post can't even try one.
     if not csrf.valid(request, csrf_token):
         return templates.TemplateResponse(
             request,
@@ -215,8 +161,7 @@ def login(
             status_code=status.HTTP_403_FORBIDDEN,
         )
     if not deps.check_passcode(passcode):
-        # No detail about *why*. "Wrong passcode" and "no passcode configured"
-        # are the same message to whoever is typing.
+        # Wrong and unconfigured passcodes get the same message.
         return templates.TemplateResponse(
             request,
             "login.html",
@@ -231,29 +176,21 @@ def login(
         max_age=settings().cookie_max_age_seconds,
         httponly=True,
         samesite="lax",
-        # The platform terminates TLS and there is no plain-HTTP route in, so
-        # this costs nothing and stops the cookie leaking if that ever changes.
+        # Free behind TLS termination, and stops a leak if plain HTTP ever appears.
         secure=True,
     )
     return response
 
 
-# The Android home-screen icons, rendered by scripts/render-icons.py and
-# committed. PNG because Android Chrome builds the installed app from a raster
-# icon, and with none at all it would not offer to install. The maskable one is
-# full-bleed with the glyph inside the middle 80%, because the launcher crops it
-# to its own shape. Read once at import: three small files.
+# PNG: Android Chrome builds the installed app from a raster icon.
 ICON_DIR = PACKAGE_DIR / "icons"
-# appkit names the icons, which the manifest and this route share.
 PNG_BYTES = {name: (ICON_DIR / name).read_bytes() for name, _, _ in app_manifest.PNG_ICONS}
-# A week: the icon changes about never.
 ICON_HEADERS = {"Cache-Control": "public, max-age=604800"}
 
 
 @public.get("/icons/{name}", include_in_schema=False)
 def png_icon(name: str) -> Response:
-    """A home-screen icon. Public like the manifest: the install starts on the
-    login page, before any cookie exists."""
+    """A home-screen icon. Public, as the install starts on the login page."""
     content = PNG_BYTES.get(name)
     if content is None:
         return Response(status_code=status.HTTP_404_NOT_FOUND)
@@ -268,13 +205,7 @@ def favicon() -> Response:
 
 @public.get("/manifest.json", include_in_schema=False)
 def manifest() -> JSONResponse:
-    """What lets the phone install this to the home screen, built by appkit:
-    opened on the home page, with `id` pinned to `/`.
-
-    `display: standalone` is the point of it — opened from the home screen there
-    is no browser chrome, which on a phone is the difference between seeing three
-    exercises and seeing five.
-    """
+    """The manifest that lets the phone install this to the home screen."""
     return JSONResponse(
         app_manifest.build(
             name="Health",
@@ -315,7 +246,6 @@ def strength_index(request: Request) -> Any:
             "week": block.week_of(today),
             "due": block.due(today),
             "next_day": next_day,
-            # Next session first.
             "days": sorted(block.days.items(), key=lambda item: (item[0] != next_day, item[0])),
             "loose_days": LOOSE_DAYS,
         },
@@ -331,9 +261,7 @@ def recent_sessions(request: Request) -> Any:
         request,
         "sessions.html",
         {
-            # Oldest first then reversed, not a reverse sort: that puts the
-            # later-logged of two sessions on one date first, as
-            # `_every_exercise` does, so the cut drops the older one.
+            # Oldest first then reversed, so same-date sessions keep log order.
             "recent": tuple(
                 (
                     session,
@@ -349,22 +277,14 @@ def recent_sessions(request: Request) -> Any:
 
 
 def _day_label(log: Log, session: Session) -> str:
-    """A session's day as its own block named it, else as Strength names a
-    loose day ("Manual"), else by its key.
-
-    Its own block, not the current one: day A is a different session in every
-    rotation, and the manual day is in none.
-    """
+    """A session's day as its own block named it, else as a loose day, else its key."""
     block = log.block(session.block)
     day = block.days.get(session.day) if block else None
     return (day.label if day else "") or LOOSE_DAYS.get(session.day, session.day)
 
 
 def _sessions_before(log: Log, session: Session) -> tuple[Session, ...]:
-    """Every session logged before `session`, newest first.
-
-    "Before" in log order on a shared date, as everywhere.
-    """
+    """Every session logged before `session`, newest first."""
     ordered = sorted(log.sessions, key=lambda s: s.date)
     # By identity: two sessions can be equal field for field.
     position = next(i for i, s in enumerate(ordered) if s is session)
@@ -372,12 +292,7 @@ def _sessions_before(log: Log, session: Session) -> tuple[Session, ...]:
 
 
 def _vs_last_time(before: Iterable[Session], entry: Entry) -> tuple[str, str] | None:
-    """↑, = or ↓, and a label saying so, for `entry`'s top set against the
-    newest session in `before` that trained the same exercise with sets.
-
-    The same exercise however typed, in any block. Heavier wins, then more
-    reps, as `top_set` picks. None for a set-less entry or a first time.
-    """
+    """↑, = or ↓ and a label, for `entry`'s top set against the last time it was trained."""
     top = entry.top_set
     if top is None:
         return None
@@ -401,8 +316,6 @@ def _vs_last_time(before: Iterable[Session], entry: Entry) -> tuple[str, str] | 
     return None
 
 
-# By query, like an exercise: `/session/{day}` is the logging form, and a
-# session is a date and a day together.
 @router.get("/sessions/view", response_class=HTMLResponse, include_in_schema=False)
 def session_view(
     request: Request, when: str = Query("", alias="date"), day: str = "", block: str = ""
@@ -410,7 +323,6 @@ def session_view(
     log, _etag = store.load()
     found = log.session_on(when, day)
     before = _sessions_before(log, found) if found else ()
-    # Back to the block page it was opened from, else the recent sessions.
     from_block = log.block(block) if block else None
     back = (
         (f"/blocks/view?id={quote(from_block.id, safe='')}", from_block.name or from_block.id)
@@ -427,13 +339,11 @@ def session_view(
             "day_label": _day_label(log, found) if found else day,
             "entries": tuple(
                 (entry, entry.top_set, _vs_last_time(before, entry))
-                # One row per exercise however typed, as on every other page.
                 for entry in _merged_spellings(found.entries)
             )
             if found
             else (),
         },
-        # An old link, or a typed URL: the page says so, with the way back.
         status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
     )
 
@@ -456,17 +366,9 @@ def _session_page(
     today: str,
     refused: tuple[int | None, CardRefused, Any] | None = None,
 ) -> Any:
-    """The session form, as of `today`.
-
-    `refused` is a save that was turned down: the card's index (None for "Add
-    an exercise"), why, and the posted form, which is shown again in place of
-    what is saved.
-    """
-    # Suggestions come from everything *except* today's own session. With it
-    # included, saving an exercise would immediately re-suggest against the set
-    # just typed in, and the card would chase itself up the rep range.
-    # And only from this block: its first week starts with empty boxes rather
-    # than numbers carried over from a different programme.
+    """The session form, as of `today`; `refused` is a turned-down save to show again."""
+    # Not today's own session, or a save would re-suggest against the set just
+    # typed; and only this block, so a new one starts with empty boxes.
     history = log.excluding(today, day).within_block(block.id)
     started = log.session_on(today, day)
 
@@ -482,9 +384,7 @@ def _session_page(
                 "suggestion": suggest(exercise, last_entry, last_date),
                 "last": last_entry,
                 "last_date": last_date,
-                # What is already in the log for this exercise today, which the
-                # card shows back as values rather than placeholders so that
-                # re-saving it is an edit rather than a fresh guess.
+                # Shown as values, so re-saving is an edit, not a fresh guess.
                 "recorded": _recorded(started, exercise.name),
                 "note": log.exercise_notes.get(exercise.name, ""),
                 "refused": None,
@@ -496,7 +396,6 @@ def _session_page(
         at, reason, form = refused
         typed = {name: str(value) for name, value in form.items()}
         (add if at is None else cards[at]).update(refused=reason, typed=typed)
-    # As many set rows as were posted, and one to start with.
     add["rows"] = 1 + max(
         (
             n
@@ -506,8 +405,6 @@ def _session_page(
         default=0,
     )
 
-    # Anything logged today that is not one of the prescribed cards above —
-    # every entry, for a loose day; an improvised extra, for a block day.
     prescribed_names = {exercise.name for exercise in prescribed}
     extras = [e for e in (started.entries if started else ()) if e.exercise not in prescribed_names]
 
@@ -525,15 +422,11 @@ def _session_page(
             "today": today,
             "done": sum(1 for c in cards if c["recorded"]),
             "slots": log.slots,
-            # Offered as suggestions on the "add an exercise" field, so typing
-            # "Bicep" surfaces the "Bicep Curls" already on record instead of
-            # inviting a slightly different name for the same movement.
             "known_exercises": _known_exercise_names(log),
             "max_extra_sets": MAX_EXTRA_SETS,
         },
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT if refused else status.HTTP_200_OK,
-        # Or Back after a save shows the page from before it, from the browser's
-        # cache, with the saved exercise as unsaved.
+        # Or Back after a save shows the stale page from the browser's cache.
         headers={"Cache-Control": "no-store"},
     )
 
@@ -542,18 +435,12 @@ def _session_page(
 async def log_extra_exercise(request: Request, day: str) -> Any:
     """Log an exercise the block does not prescribe for `day`.
 
-    Registered before `/session/{day}/{index}` — that route's `index` is an
-    int, but a mismatched type only fails *validation*, not routing, so with
-    the order reversed this "extra" would 422 rather than ever being reached.
-
-    Uses `Log.with_entry`, the same mechanism a prescribed card saves through,
-    so a loose day and an improvised extra on a block day both end up as one
-    more entry in today's session rather than a different kind of record.
+    Registered before `/session/{day}/{index}`: a non-int index fails
+    validation, not routing, so this route would otherwise 422.
     """
     log, _etag = store.load()
     block = log.current_block
-    # The day as the block (or LOOSE_DAYS) spells it, not as the request did:
-    # every redirect below is built from it, so none carries a posted value.
+    # The day as the block spells it, so no redirect carries a posted value.
     known = next((d for d in (*block.days, *LOOSE_DAYS) if d == day), None) if block else None
     if block is None or known is None:
         return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
@@ -564,8 +451,7 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
     slot = str(form.get("slot") or "").strip()
     when = _session_date(form.get("date"))
     if form.get(f"reps_{MAX_EXTRA_SETS}") is not None:
-        # Refused rather than cut short: the redirect after a save clears the
-        # draft, so a dropped set would be gone from the phone as well.
+        # Refused, not cut short: the redirect clears the draft on the phone.
         raise InvalidInput(f"At most {MAX_EXTRA_SETS} sets at once. Nothing was saved.")
     sets = []
     no_reps = []
@@ -575,9 +461,7 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
             if _float(form.get(f"weight_{position}")) is not None:
                 no_reps.append(position)
             continue
-        # Unlike a prescribed exercise, weight is optional here: a manually
-        # added set is as likely to be pull-ups or a plank as a loaded lift,
-        # and a blank weight is bodyweight, not a set that was not performed.
+        # Weight is optional here: a blank weight is bodyweight.
         sets.append(_set(reps, _float(form.get(f"weight_{position}")) or 0.0))
 
     missing = {
@@ -614,23 +498,12 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
     logger.info(
         "recorded extra exercise %s on %s day %s", _loggable(name), _loggable(when), _loggable(day)
     )
-    # `added` tells the page this form's draft has landed, so it clears for
-    # the next exercise; `#add` keeps the phone on the form rather than the top.
     return RedirectResponse(f"/session/{day}?added=1#add", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.post("/session/{day}/{index}", include_in_schema=False)
 async def log_exercise(request: Request, day: str, index: int) -> Any:
-    """Record one exercise into today's session, starting the session if needed.
-
-    **One submit per exercise, not one per session.** A session is an hour of a
-    phone in a pocket, and a single Save at the end means an hour of typing
-    riding on the tab surviving that long. Each exercise is banked as it is
-    finished instead, so the worst case is the one in progress.
-
-    They still make one session in the log, because one training session is what
-    happened — see `Log.with_entry`.
-    """
+    """Bank one exercise into today's session, so a lost tab costs only that one."""
     log, _etag = store.load()
     block = log.current_block
     if block is None or day not in block.days:
@@ -643,9 +516,7 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
     exercise = exercises[index]
     form = await request.form()
     when = _session_date(form.get("date"))
-    # The card always posts its note box, prefilled with the current note, so
-    # whatever arrives is the new note — including blank, which clears it.
-    # Absent only from an older page still open on the phone; leave it alone.
+    # The note box is always posted, so blank clears it; absent only from an old page.
     note = form.get(f"note_{index}")
     note_changed = note is not None and str(note).strip() != log.exercise_notes.get(
         exercise.name, ""
@@ -655,9 +526,7 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
         recorded = _recorded(log.session_on(when, day), exercise.name)
         entry = _entry(exercise, index, form, recorded)
         if entry is None and (recorded or not note_changed):
-            # Nothing filled in. Recording it would put a zero-rep entry into
-            # the history and drag every later suggestion down. A new note can
-            # be saved on its own, but not while emptying what is recorded.
+            # A zero-rep entry would drag every later suggestion down.
             first = f"reps_{index}_0" if exercise.tracked else f"seconds_{index}"
             if recorded and exercise.tracked:
                 reason = "an exercise's last set can't be removed here."
@@ -669,9 +538,7 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
                 reason = "enter a time or tick Done."
             raise CardRefused(reason, first)
     except CardRefused as exc:
-        # The page itself rather than a redirect to it, so what was typed comes
-        # back without the script's draft, and never in a URL. On the date it
-        # was for: a page opened before midnight must not move to the next day.
+        # Re-rendered, not redirected, so what was typed comes back on its own date.
         return _session_page(request, log, block, day, when, (index, exc, form))
 
     def apply(current: Log) -> Log:
@@ -690,18 +557,13 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
         ) from exc
 
     if entry is None:
-        # Only the note changed: a reminder written before the sets, say.
         return _back(day, index, "noted")
     logger.info("recorded %s on %s day %s", exercise.name, _loggable(when), _loggable(day))
     return _back(day, index, "saved")
 
 
 def _back(day: str, index: int, outcome: str) -> RedirectResponse:
-    """Back to the session, at the card just submitted.
-
-    The fragment matters on a phone: without it every save scrolls back to the
-    top and the next exercise has to be found again, six times a session.
-    """
+    """Back to the session at the card just submitted, so the phone needn't scroll."""
     return RedirectResponse(
         f"/session/{day}?{outcome}={index}#e{index}",
         status_code=status.HTTP_303_SEE_OTHER,
@@ -730,17 +592,8 @@ def _sets_have(positions: list[int]) -> str:
 def _entry(exercise: Exercise, index: int, form: Any, recorded: Entry | None) -> Entry | None:
     """One exercise's posted fields, or None when nothing was filled in.
 
-    A set with no reps is a set that was not performed — the card always renders
-    the full prescription, and stopping at two sets of three is ordinary. Only
-    what was filled in is recorded. A half-filled set, reps without a weight or
-    the reverse, is refused rather than dropped, or guessed at.
-
-    Clearing only the reps is how a set already `recorded` is removed, so its own
-    weight left behind is not half a set.
-
-    The finisher is the exception to the shape rather than to the rule: it is
-    timed rather than loaded, so a time on its own counts as having done it and
-    the tick box is not also required.
+    An empty set wasn't performed; a half-filled one is refused. The timed
+    finisher counts on its time alone.
     """
     if not exercise.tracked:
         typed = form.get(f"seconds_{index}")
@@ -759,7 +612,6 @@ def _entry(exercise: Exercise, index: int, form: Any, recorded: Entry | None) ->
         reps = _int(form.get(f"reps_{index}_{position}"))
         weight = _float(form.get(f"weight_{index}_{position}"))
         if not reps:
-            # Compared as the box shows it.
             kept = f"{was[position].weight:g}" if position < len(was) else None
             if weight is not None and f"{weight:g}" != kept:
                 no_reps.append(position)
@@ -784,11 +636,7 @@ def _entry(exercise: Exercise, index: int, form: Any, recorded: Entry | None) ->
     return Entry(slot=exercise.slot, exercise=exercise.name, sets=tuple(sets))
 
 
-# History by slot was removed for history by exercise. Its links, in either
-# form, may be bookmarked, so they land on that slot's exercises (or, without
-# one, the muscle tiles) rather than a 404: `:path`, so an old path-form link
-# to a slot with a `/` in it does too. A slot with nothing logged lands on the
-# muscle page's own 404, which has the way back.
+# Old history-by-slot links, which may be bookmarked.
 @router.get("/history", include_in_schema=False)
 @router.get("/history/{path_slot:path}", include_in_schema=False)
 def history(path_slot: str = "", slot: str = "") -> RedirectResponse:
@@ -798,24 +646,14 @@ def history(path_slot: str = "", slot: str = "") -> RedirectResponse:
 
 
 def _best(rows: tuple[tuple[str, SetLog], ...]) -> int:
-    """Where, in newest-first `rows`, an exercise's best top set was first reached.
-
-    Reps break a weight tie, or a block at one weight marks every row; the
-    earliest of equal bests is the one that set it, so only that row is
-    marked.
-    """
+    """Where, in newest-first `rows`, an exercise's best top set was first reached."""
     tops = [(top.weight, top.reps) for _day, top in rows]
     best = max(tops)
     return len(tops) - 1 - tops[::-1].index(best)
 
 
 def _by_exercise[T](rows: Iterable[tuple[str, T]]) -> tuple[tuple[str, tuple[T, ...]], ...]:
-    """(exercise, row) pairs, newest first, as each exercise's rows together.
-
-    Exercises come in the order they were last trained, newest first, and
-    each one's rows keep the order they came in. Names that differ only in
-    case or surrounding space are one exercise, shown as most recently typed.
-    """
+    """(exercise, row) pairs as each exercise's rows together, last trained first."""
     names: dict[str, str] = {}
     grouped: dict[str, list[T]] = {}
     for exercise, row in rows:
@@ -831,14 +669,8 @@ def _exercise_key(name: str) -> str:
 
 
 def _every_exercise(log: Log) -> tuple[tuple[str, tuple[tuple[str, Entry], ...]], ...]:
-    """Every exercise ever logged, as (name, (date, entry) newest first).
-
-    Across every slot, block and day, extras and the finisher included: what
-    this movement has done, whichever slot it was trained in. A nameless
-    entry has nothing to list or link, so it is left out.
-    """
-    # Oldest first then reversed, not a reverse sort: that keeps same-date
-    # sessions in log order, which `_best` counts back from.
+    """Every exercise ever logged, as (name, (date, entry) newest first)."""
+    # Oldest first then reversed, keeping same-date log order for `_best`.
     rows = [
         (entry.exercise, (session.date, entry))
         for session in sorted(log.sessions, key=lambda s: s.date)
@@ -848,13 +680,7 @@ def _every_exercise(log: Log) -> tuple[tuple[str, tuple[tuple[str, Entry], ...]]
 
 
 def _merged_spellings(entries: Iterable[Entry]) -> tuple[Entry, ...]:
-    """One entry per exercise in one session, however it was typed.
-
-    A session keeps "ab wheel" and "AB WHEEL" apart (`Session.with_entry`
-    matches names exactly), but they are one exercise trained once: one
-    row, with every set (so its top set is the best of them) and the time if
-    either had one. For display only; the log keeps both as stored.
-    """
+    """One entry per exercise in a session, spellings merged. For display only."""
     merged: dict[str, Entry] = {}
     for entry in entries:
         key = _exercise_key(entry.exercise)
@@ -870,23 +696,13 @@ def _merged_spellings(entries: Iterable[Entry]) -> tuple[Entry, ...]:
 
 
 def _a_to_z(name: str) -> str:
-    """Where `name` sorts A to Z: by its letters, accents and case aside.
-
-    The sort only: "Écarté" and "Ecarte" stay two exercises, as typed.
-    """
+    """Where `name` sorts A to Z, accents and case aside."""
     letters = unicodedata.normalize("NFKD", name)
     return "".join(c for c in letters if not unicodedata.combining(c)).casefold()
 
 
 def _muscles(log: Log) -> tuple[tuple[str, frozenset[str]], ...]:
-    """Every slot with a named exercise logged in it, as (slot, exercise keys).
-
-    The user's "muscle" is the log's slot. In the log's slot order (the order
-    they are performed), then any slot the log doesn't track, A to Z. Slots
-    that differ only in case or surrounding space are one, named as the log
-    tracks it, else as most recently typed. An exercise logged under several
-    slots is under each.
-    """
+    """Every slot with a named exercise in it, as (slot, exercise keys), in slot order."""
     trained: dict[str, set[str]] = {}
     typed: list[str] = []
     for session in sorted(log.sessions, key=lambda s: s.date, reverse=True):
@@ -901,11 +717,7 @@ def _muscles(log: Log) -> tuple[tuple[str, frozenset[str]], ...]:
 
 
 def _in_slot_order(log: Log, typed: Iterable[str]) -> tuple[str, ...]:
-    """`typed` slots, once each, in the log's slot order, then the rest A to Z.
-
-    One slot however it was typed (the same rule as a name), named as the log
-    tracks it, else as first typed. A blank slot is left out.
-    """
+    """`typed` slots, once each, in the log's slot order, then the rest A to Z."""
     tracked = {_exercise_key(slot): slot.strip() for slot in reversed(log.slots)}
     order = {key: index for index, key in reversed(list(enumerate(map(_exercise_key, log.slots))))}
     named: dict[str, str] = {}
@@ -924,10 +736,7 @@ def _muscle(log: Log, slot: str) -> tuple[str, frozenset[str]] | None:
     return next((found for found in _muscles(log) if _exercise_key(found[0]) == key), None)
 
 
-# A muscle by query parameter, like an exercise: a slot is free text too.
-# "All exercises" is `?all=1` rather than a reserved slot name, which a
-# hand-typed slot could collide with. Any value but none means all: a str,
-# not a bool, so a hand-edited `?all=yes` is the list, not a 422.
+# `?all=` rather than a reserved slot name, which a typed slot could collide with.
 @router.get("/exercises", response_class=HTMLResponse, include_in_schema=False)
 def exercises(request: Request, slot: str = "", every: str = Query("", alias="all")) -> Any:
     log, _etag = store.load()
@@ -938,8 +747,7 @@ def exercises(request: Request, slot: str = "", every: str = Query("", alias="al
             "exercises.html",
             {
                 "muscles": tuple(name for name, _ in _muscles(log)),
-                # Not `muscles`: an exercise with a blank slot has no muscle
-                # tile, but All still lists it.
+                # Not `muscles`: a blank-slot exercise has no tile, but All lists it.
                 "logged": bool(_every_exercise(log)),
             },
         )
@@ -951,7 +759,6 @@ def exercises(request: Request, slot: str = "", every: str = Query("", alias="al
                 request,
                 "exercise_list.html",
                 {"muscle": slot, "exercises": (), "query": ""},
-                # An old link, or a typed URL: the page says so, with the way back.
                 status_code=status.HTTP_404_NOT_FOUND,
             )
         muscle_name, keys = muscle
@@ -965,21 +772,17 @@ def exercises(request: Request, slot: str = "", every: str = Query("", alias="al
         {
             "muscle": muscle_name,
             "exercises": tuple((name, rows[0][0], len(rows)) for name, rows in listed),
-            # Carried onto each exercise's link, so its page leads back here.
             "query": query,
         },
     )
 
 
-# By query parameter, not path segment: a name is free text, and in a path `/`
-# splits it and a browser resolves a name of `..` or `.` away before asking
-# (quoting can't help: %2e is a dot too).
+# A query parameter: in a path `/` splits a name and `..` resolves away.
 @router.get("/exercise", response_class=HTMLResponse, include_in_schema=False)
 def exercise_history(
     request: Request, name: str = "", slot: str = "", every: str = Query("", alias="all")
 ) -> Any:
     log, _etag = store.load()
-    # Back to the list it was opened from: a muscle's, all of them, or the tiles.
     muscle = _muscle(log, slot) if slot.strip() else None
     if muscle is not None:
         back = (f"/exercises?slot={quote(muscle[0], safe='')}", _label(muscle[0]))
@@ -988,7 +791,6 @@ def exercise_history(
     else:
         back = ("/exercises", "Exercise history")
     key = _exercise_key(name)
-    # Shown as most recently typed, not as the URL spelled it.
     name, found = next(
         ((shown, rows) for shown, rows in _every_exercise(log) if _exercise_key(shown) == key),
         (name, ()),
@@ -1004,9 +806,6 @@ def exercise_history(
             "best": _best(loaded) if loaded else None,
             "untracked": untracked,
             "back": back,
-            # The insight's chart, but through the page's rows: every block,
-            # and spellings merged, where the insight keys by exact name
-            # within the current block.
             "chart": _e1rm_chart(
                 [
                     {"date": day, "slot": entry.slot, "e1rm": best}
@@ -1016,7 +815,6 @@ def exercise_history(
                 period="latest",
             ),
         },
-        # An old link, or a typed URL: the page says so, with the way back.
         status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
     )
 
@@ -1042,12 +840,7 @@ def previous_blocks(request: Request) -> Any:
 
 
 def _block_ended(log: Log, block: Block) -> str:
-    """The last day `block` ran: the day before the next one started.
-
-    Truer than `started + weeks`, since a block runs until it is rotated, late
-    or early. The planned end for a block nothing followed, and for a start
-    date that doesn't parse, nothing.
-    """
+    """The last day `block` ran: the day before the next one started."""
     started = _parsed_date(block.started)
     if started is None:
         return ""
@@ -1065,8 +858,6 @@ def _parsed_date(text: str) -> date | None:
         return None
 
 
-# By query, like an exercise and a session. Any block opens, the current one
-# included, but only previous ones are listed: the current one has /block/edit.
 @router.get("/blocks/view", response_class=HTMLResponse, include_in_schema=False)
 def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
     log, _etag = store.load()
@@ -1083,11 +874,9 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
         {
             "block": found,
             "ended": _block_ended(log, found) if found else "",
-            # The current block isn't listed on /blocks.
             "back": ("/strength", "Strength Training")
             if found and found == log.current_block
             else ("/blocks", "Previous blocks"),
-            # Prescribed and never logged has no history to open, so no link.
             "logged": {
                 exercise.name
                 for day in found.days.values()
@@ -1098,7 +887,6 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
             else set(),
             "sessions": tuple((session, _day_label(log, session)) for session in sessions),
         },
-        # An old link, or a typed URL: the page says so, with the way back.
         status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
     )
 
@@ -1113,8 +901,7 @@ def block_form(request: Request) -> Any:
 
 
 def _block_page(request: Request, block: Block, refused: str = "", form: Any = None) -> Any:
-    """The new block form, starting from `block`. `refused` is why a save was
-    turned down, and `form` what was posted, which is shown again."""
+    """The new block form from `block`, with a refused save's reason and form."""
     return templates.TemplateResponse(
         request,
         "block.html",
@@ -1136,17 +923,7 @@ class BlockDateRefused(Exception):
 
 @router.post("/block", include_in_schema=False)
 async def rotate(request: Request) -> Any:
-    """Start a new block, carrying the slot structure and prescriptions forward.
-
-    The exercise *names* and *rep ranges* are whatever was typed into the form;
-    everything else about each slot defaults to the outgoing block's
-    prescription, because changing the movement rarely means changing the sets
-    or the rest.
-
-    History is untouched. Sessions reference the block they were performed in and
-    carry their own slot, so a rotation adds to the record rather than resetting
-    it — which is the single thing the spreadsheet could not do.
-    """
+    """Start a new block, carrying the slot structure and prescriptions forward."""
     log, _etag = store.load()
     previous = log.current_block
     if previous is None:
@@ -1169,9 +946,7 @@ async def rotate(request: Request) -> Any:
                     sets=exercise.sets,
                     rep_low=rep_low,
                     rep_high=rep_high,
-                    # Per-set targets describe the range they were written for —
-                    # `10/12/12` inside 10-12. Carrying them into a range that
-                    # has moved would leave numbers the new range contradicts.
+                    # Per-set targets were written for one range, so not carried over.
                     rep_targets=(
                         exercise.rep_targets
                         if (rep_low, rep_high) == (exercise.rep_low, exercise.rep_high)
@@ -1179,10 +954,8 @@ async def rotate(request: Request) -> Any:
                     ),
                     rest_seconds=exercise.rest_seconds,
                     increment=exercise.increment,
-                    # No seed weight: a changed movement starts from what gets
-                    # logged, and an unchanged one already has real history to
-                    # progress from. Carrying the old sheet's number forward
-                    # would override both.
+                    # A changed movement starts from what gets logged; an unchanged
+                    # one has real history to progress from.
                     seed_weight=None,
                 )
             )
@@ -1193,7 +966,6 @@ async def rotate(request: Request) -> Any:
     def add(current: Log) -> Log:
         same_id = current.block(block.id)
         if same_id == block:
-            # Already written: a retried write, or the form sent twice.
             return current
         latest = current.current_block
         if latest is not None and started <= latest.started:
@@ -1203,8 +975,7 @@ async def rotate(request: Request) -> Any:
                 f"which started on {latest.started}."
             )
         if same_id is not None:
-            # `with_block` would put it in that one's place. Its start date has
-            # been edited since, but its id is still the first one.
+            # `with_block` would put it in that one's place.
             raise BlockDateRefused(
                 f"{same_id.name or 'another block'} first had the date {started}, "
                 "so a new one can't. Pick a different date."
@@ -1237,17 +1008,8 @@ def edit_block_form(request: Request) -> Any:
 async def edit_block(request: Request) -> Any:
     """Change the current block in place: same id, same days, same exercises in order.
 
-    The id is the original start date and stays put even when `started` moves,
-    because every session logged against this block references it by that id.
-
-    Nothing here has an error path: a blank or nonsensical field keeps the
-    block's current value, per field. A start date on or before another block's
-    would make this block stop being the current one, so that is kept as it was
-    too, where the new block form refuses it.
-
-    History is untouched. Sessions carry their own exercise names, so renaming
-    a movement here relabels the prescription, not what was lifted — though its
-    weight suggestions restart, since those follow the name.
+    The id stays the original start date, which every session references. A
+    blank or nonsensical field keeps its current value.
     """
     form = await request.form()
 
@@ -1299,15 +1061,13 @@ def _edited_exercise(form: Any, key: str, index: int, exercise: Exercise) -> Exe
     """One exercise as typed into the edit form, falling back per field."""
     name = str(form.get(f"name_{key}_{index}") or "").strip() or exercise.name
     if not exercise.tracked:
-        # The finisher is offered nothing but its name: it takes no load.
         return replace(exercise, name=name)
 
     rep_low, rep_high = _chosen_range(form, key, index, exercise)
     sets = _int(form.get(f"sets_{key}_{index}"))
     rest = _int(form.get(f"rest_{key}_{index}"))
     increment = _float(form.get(f"increment_{key}_{index}"))
-    # Blank clears the starting weight rather than keeping it: the box is
-    # rendered holding the current value, so emptying it is deliberate.
+    # Blank clears the starting weight: the box is prefilled, so emptying it is deliberate.
     typed_seed = str(form.get(f"seed_{key}_{index}") or "").strip()
     seed = _float(typed_seed) if typed_seed else None
     return replace(
@@ -1316,7 +1076,6 @@ def _edited_exercise(form: Any, key: str, index: int, exercise: Exercise) -> Exe
         sets=sets if sets is not None and 0 < sets <= 20 else exercise.sets,
         rep_low=rep_low,
         rep_high=rep_high,
-        # Same rule as rotating: per-set targets were written for one range.
         rep_targets=(
             exercise.rep_targets
             if (rep_low, rep_high) == (exercise.rep_low, exercise.rep_high)
@@ -1343,12 +1102,7 @@ def _by_id(items: Iterable[Any], item_id: str) -> Any:
 def _item_form(
     request: Request, section: str, item: Any, typed: dict[str, Any] | None = None
 ) -> Any:
-    """`item`'s add form (it has no id yet) or edit form.
-
-    `typed` is a save turned down because the box it can't do without was
-    blank: the form comes back saying so, with the rest as typed. No item at
-    all is one deleted since the page was opened, so back to the list.
-    """
+    """`item`'s add or edit form; `typed` is a save refused for a blank required box."""
     if item is None:
         return RedirectResponse(f"/{section}", status_code=status.HTTP_303_SEE_OTHER)
     missing = typed is not None
@@ -1390,8 +1144,7 @@ def achievements_list(request: Request) -> Any:
 
 @router.get("/achievements/new", response_class=HTMLResponse, include_in_schema=False)
 def new_achievement_form(request: Request, title: str = "", when: str = "") -> Any:
-    """`title` and `when` prefill the form, for the strength page's "log as an
-    achievement" link beside a PR. Nothing is saved until the form is sent."""
+    """`title` and `when` prefill the form, for the "log as an achievement" link."""
     prefilled = Achievement(id="", date=when or _today().isoformat(), title=title)
     return _item_form(request, "achievements", prefilled)
 
@@ -1477,8 +1230,7 @@ def goals_list(request: Request) -> Any:
 
 
 def _goal_sort_key(goal: Goal) -> str:
-    """A goal with no target date sorts after every one that has it, rather
-    than first — an undated goal is not more urgent than a dated one."""
+    """Undated goals sort after every dated one."""
     return goal.target_date or "9999-12-31"
 
 
@@ -1509,9 +1261,7 @@ async def add_goal(request: Request) -> Any:
 
 @router.post("/goals/{goal_id}/achieve", include_in_schema=False)
 def achieve_goal(goal_id: str) -> Any:
-    # Looked up and mutated inside the retry-safe closure, not before it, so a
-    # conflict retries against whatever the goal actually looks like on the
-    # newer document rather than clobbering it with a stale copy.
+    # Inside the retry-safe closure, so a conflict retries against the newer document.
     def mark_achieved(current: Log) -> Log:
         goal = next((g for g in current.goals if g.id == goal_id), None)
         if goal is None:
@@ -1670,7 +1420,7 @@ def delete_condition(condition_id: str) -> Any:
 
 def _diet_item_fields(form: Any) -> dict[str, Any]:
     """What the add and edit forms share. Days and kind come from a select, so
-    anything else was not typed by a person and is refused, not guessed at."""
+    anything else is refused, not guessed at."""
     kind = str(form.get("kind") or "food")
     if kind not in DIET_KINDS:
         raise InvalidInput("That isn't food or a drink. Nothing was saved.")
@@ -1687,8 +1437,7 @@ def _diet_item_fields(form: Any) -> dict[str, Any]:
         "amount": str(form.get("amount") or "").strip(),
         "note": str(form.get("note") or "").strip(),
     }
-    # Absent (not blank) leaves an edit's `since` as it was. Blank is allowed:
-    # a habit of years has no start date worth guessing at.
+    # Absent (not blank) leaves an edit's `since` as it was.
     if "since" in form:
         since = str(form.get("since") or "").strip()
         fields["since"] = _session_date(since) if since else ""
@@ -1753,10 +1502,8 @@ async def edit_diet_item(request: Request, item_id: str) -> Any:
         if existing is None:
             return current
         edited = replace(existing, **fields)
-        # How often or how much changed but the date was left alone: the new
-        # way of having it starts today, or the insight would read a change
-        # as a habit of however long the old date says. Not for a stopped
-        # item: an edit there corrects the record, it isn't a new habit.
+        # A changed amount with the date left alone starts today, or the insight
+        # would read it as a long habit. Not for a stopped item: that's a correction.
         changed = (edited.days_per_week, edited.amount) != (existing.days_per_week, existing.amount)
         if changed and edited.since == existing.since and not existing.stopped:
             edited = replace(edited, since=_today().isoformat())
@@ -1851,8 +1598,8 @@ def medications_list(request: Request) -> Any:
 def _newest_first(
     medications: Iterable[Medication], when: Callable[[Medication], str]
 ) -> list[Medication]:
-    """Latest date first, A to Z within a date. Two sorts, because one
-    `reverse=True` over (date, name) would also run the names Z to A."""
+    """Latest date first, A to Z within a date: two sorts, as one reverse sort
+    would run the names Z to A."""
     return sorted(sorted(medications, key=lambda m: m.name.lower()), key=when, reverse=True)
 
 
@@ -1871,8 +1618,7 @@ def edit_medication_form(request: Request, medication_id: str) -> Any:
 
 
 def _medication_fields(form: Any) -> dict[str, str]:
-    """What the add and edit forms share. `started` may be left blank: a
-    supplement taken for years has no start date worth guessing at."""
+    """What the add and edit forms share. `started` may be left blank."""
     started = str(form.get("started") or "").strip()
     return {
         "name": str(form.get("name") or "").strip(),
@@ -1953,16 +1699,11 @@ def delete_medication(medication_id: str) -> Any:
 
 
 # --- Running and Fitness & recovery: pages of tiles over their insights -----
-#
-# Insights live with what they read, under these two, Strength Training and
-# (the AI's weekly summary, /insights/ai) Home itself. Their /insights/...
-# URLs stay put; only the index that used to list them went.
 
 
 @router.get("/insights", include_in_schema=False)
 def insights_index() -> Any:
-    """Gone: its tiles moved to Home, Running and Fitness & recovery. An old
-    bookmark lands on Home rather than a 404."""
+    """Gone: an old bookmark lands on Home rather than a 404."""
     return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
 
 
@@ -1973,8 +1714,7 @@ def running_index(request: Request) -> Any:
 
 @router.get("/running/runs", response_class=HTMLResponse, include_in_schema=False)
 def runs_list(request: Request) -> Any:
-    """Every synced run, newest first: the same `RUNNING_ACTIVITY_TYPES` the
-    running insights count, so a treadmill run is here too."""
+    """Every synced run, newest first, treadmill runs included."""
     log, _etag = store.load()
     runs = sorted(
         (a for a in log.garmin_activities if a.activity_type in RUNNING_ACTIVITY_TYPES),
@@ -1991,22 +1731,19 @@ def runs_list(request: Request) -> Any:
     )
 
 
-# Under this a run's distance is a GPS dropout, not a distance: it would
-# show as "0.0 km" at a pace of hundreds of minutes a km.
+# Below this a run's distance is a GPS dropout.
 RUN_MIN_DISTANCE_METERS = 100
 
 
 def _run_card(run: GarminActivity) -> dict[str, Any]:
-    """What a run's card shows. Distance and pace only when Garmin recorded a
-    real distance; `kind` names the type only when it isn't a plain run."""
+    """What a run's card shows; distance and pace only when Garmin recorded one."""
     measured = run.distance_meters >= RUN_MIN_DISTANCE_METERS
     km = run.distance_meters / 1000
     return {
         "date": run.date,
         "kind": "" if run.activity_type == "running" else run.activity_type.replace("_", " "),
         "km": f"{km:.1f}" if measured else "",
-        # To the nearest minute, half up (not round()'s half-to-even), and a
-        # short run is still 1 min rather than 0.
+        # Half up, not round()'s half-to-even, and never 0 for a short run.
         "minutes": max(1, (run.duration_seconds + 30) // 60) if run.duration_seconds else 0,
         "pace": _pace_label(round(run.duration_seconds / km)) if measured else "",
         "avg_hr": run.avg_hr,
@@ -2051,12 +1788,7 @@ def ai_insights_list(request: Request) -> Any:
 
 @router.post("/insights/ai", include_in_schema=False)
 def generate_insight_now() -> Any:
-    """The same generation the scheduled job runs, done here instead of waiting for it.
-
-    Blocks on the DeepSeek call rather than handing off to a background job:
-    this is a person clicking a button once, not a timer, so the few seconds
-    it takes is the acceptable trade-off for seeing the result immediately.
-    """
+    """The same generation the scheduled job runs, blocking on the DeepSeek call."""
     from ..insights import generate_insight
 
     log, _etag = store.load()
@@ -2091,8 +1823,7 @@ def chat_page(request: Request) -> Any:
 
 @router.post("/chat", include_in_schema=False)
 def chat_send(message: str = Form(default="")) -> Any:
-    """Send one message and wait for the reply — a blocking call, like
-    "Generate insight now", and greyed out by base.html's script meanwhile."""
+    """Send one message and wait for the reply."""
     from .. import chat
 
     text = message.strip()
@@ -2135,26 +1866,8 @@ def hr_zone_insights(request: Request) -> Any:
 def _zone_summary(log: Any) -> list[dict[str, Any]]:
     """Time in each heart rate zone, in minutes and as a share of the period.
 
-    Two rows per zone, HR (% of max heart rate) then HRR (% of heart rate
-    reserve), so the same zone under each method sits side by side. Both are
-    counted from the same samples at sync; see `garmin._zones`.
-
-    Zone 1 is left out of the result entirely, not just zeroed: `Log.
-    garmin_zone_seconds_since` never accumulates it, so a "Zone 1" row would
-    only ever read 0m/0% and add nothing but noise.
-
-    The percentage is of time *tracked in zones 2-5* by that method, not of
-    the whole period — there is no untracked/rest bucket to make it sum
-    against, since this only ever covers workout time. `or 1` on each total
-    sidesteps a division by zero when nothing has synced yet; the numerators
-    are then all 0 too, so the result is a correct 0% rather than a crash.
-
-    `bpm_label` comes from the most recent activity's boundaries (`Log.
-    latest_garmin_zone_boundaries`), not this period's — they move by a beat
-    or two at most, not enough for "this week's zone 3" to mean anything
-    distinct from "the current one". Empty when no activity has yielded
-    boundaries yet. Built here rather than in the template so the "top zone
-    is open-ended" rule lives in one place.
+    Two rows per zone, HR then HRR. Zone 1 is left out: it is never
+    accumulated, so it would only ever read 0.
     """
     today = _today()
     week = (today - timedelta(days=7)).isoformat()
@@ -2220,11 +1933,7 @@ def _week_start(day: date) -> date:
 def _running_totals(log: Any) -> dict[str, float | int]:
     """Distance run and run count, this calendar week and over the last 30 days.
 
-    Scoped to `RUNNING_ACTIVITY_TYPES` (see `Log.garmin_running_distance_
-    since`). "This week" is deliberately the same Mon-Sun bucket as
-    `_weekly_running_series`'s last bar — not an independent "last 7 days"
-    cutoff — so the stat card and the chart never disagree about what "this
-    week" contains.
+    "This week" is the same Mon-Sun bucket as the chart's last bar, so they agree.
     """
     today = _today()
     monday = _week_start(today)
@@ -2243,21 +1952,7 @@ def _running_totals(log: Any) -> dict[str, float | int]:
 
 
 def _weekly_running_series(log: Any) -> list[dict[str, Any]]:
-    """Distance and run count per calendar week (Mon-Sun), oldest first, 4 weeks back.
-
-    Bucketed on the Monday that starts the current week, not a rolling
-    trailing-7-days window, so "this week" always means the same thing a
-    calendar does and lines up with `_running_totals`'s figure regardless of
-    which day of the week it's viewed on. 4 weeks is a compact-card choice,
-    not a data limit — Garmin history goes back much further
-    (`GARMIN_RETENTION_DAYS`); a longer chart is a matter of widening this
-    range, not fetching more.
-
-    `pct` is each week's share of the 4 weeks' single biggest one, not of a
-    fixed scale, so the bars stay legible whether the peak week was a 5k or
-    marathon-training volume; `or 1` guards the division when nothing has
-    been run at all.
-    """
+    """Distance and run count per calendar week (Mon-Sun), oldest first, 4 weeks back."""
     this_monday = _week_start(_today())
     weeks = []
     for weeks_ago in range(3, -1, -1):
@@ -2288,9 +1983,7 @@ def _week_label(weeks_ago: int) -> str:
     return f"{weeks_ago} wks ago"
 
 
-# Each strength insight's own page under /insights/strength/<section>, with its
-# heading. The index is a tile per section rather than one long scroll, so the
-# one you want is a tap away and Back returns to the tiles.
+# Each strength insight's own page under /insights/strength/<section>.
 STRENGTH_SECTIONS = {
     "e1rm": "Estimated 1RM",
     "volume": "Weekly volume",
@@ -2329,7 +2022,6 @@ def strength_insight(request: Request, section: str, exercise: str = "") -> Any:
     log, _etag = store.load()
     context = _strength_context(log, _today())
     e1rm = context["e1rm"]
-    # An unknown movement falls back to the first one rather than erroring.
     if exercise not in e1rm:
         exercise = next(iter(e1rm), "")
     return templates.TemplateResponse(
@@ -2346,11 +2038,7 @@ def strength_insight(request: Request, section: str, exercise: str = "") -> Any:
 
 
 def _e1rm(set_log: Any) -> float:
-    """Estimated one-rep max by Epley: weight x (1 + reps/30). 0 for an unloaded set.
-
-    An estimate that drifts high past 10-12 reps, which is fine here: it is
-    compared only with itself, on the same movement in the same rep range.
-    """
+    """Estimated one-rep max by Epley: weight x (1 + reps/30). 0 for an unloaded set."""
     if set_log.weight <= 0 or set_log.reps <= 0:
         return 0.0
     return set_log.weight * (1 + set_log.reps / 30)
@@ -2363,11 +2051,8 @@ def _best_e1rm(entry: Any) -> float:
 def _e1rm_by_exercise(log: Any, block: Any) -> dict[str, list[dict[str, Any]]]:
     """Each movement's best estimated 1RM per session in the current block, oldest first.
 
-    Keyed by movement, not slot: a block's two days can put different
-    movements in one slot, and a line through both would chart the gap
-    between them as progress. The current block only, for the same reason
-    across a rotation. Ordered by `log.slots`, then by first appearance;
-    a movement with nothing loaded is left out.
+    By movement, not slot: one slot can hold different movements on different
+    days, and a line through both would chart the gap as progress.
     """
     if block is None:
         return {}
@@ -2386,8 +2071,7 @@ def _e1rm_by_exercise(log: Any, block: Any) -> dict[str, list[dict[str, Any]]]:
 
 
 def _e1rm_chart(points: list[dict[str, Any]], period: str = "latest, this block") -> dict[str, Any]:
-    """One movement's e1RM line, a point a session. Ticks only at the ends: a block
-    is 16 sessions, too many dates for a phone's width."""
+    """One movement's e1RM line. Ticks only at the ends, to fit a phone."""
     if len(points) < 2:
         return {}
     last = len(points) - 1
@@ -2413,12 +2097,7 @@ def _e1rm_chart(points: list[dict[str, Any]], period: str = "latest, this block"
 
 
 def _volume_chart(log: Any, today: date) -> dict[str, Any]:
-    """Weekly volume (reps x weight, every set) for the last 4 calendar weeks.
-
-    Every session counts, in or out of the block, since this is about how much
-    work was done rather than progress on one movement. An empty week is 0,
-    not a gap: no lifting is a real zero here, unlike an unworn watch.
-    """
+    """Weekly volume (reps x weight, every set) for the last 4 calendar weeks."""
     this_monday = _week_start(today)
     points = []
     for weeks_ago in range(3, -1, -1):
@@ -2455,12 +2134,7 @@ def _volume_tick(kg: float) -> str:
 
 
 def _adherence(log: Any, block: Any, today: date) -> dict[str, Any]:
-    """Sessions logged this block against what its days ask for.
-
-    "Expected" counts whole weeks behind you plus the current week in full,
-    capped at the block's length: the current week is a target to hit, and
-    the number to beat is shown as "this week", not as a shortfall.
-    """
+    """Sessions logged this block against what its days ask for, this week in full."""
     if block is None or not block.days:
         return {}
     per_week = len(block.days)
@@ -2480,19 +2154,11 @@ def _adherence(log: Any, block: Any, today: date) -> dict[str, Any]:
 
 
 def _stalled(log: Any, block: Any) -> list[dict[str, Any]]:
-    """Movements in the current block whose last outing fell short of the range.
-
-    The same rule as the session cards (`_session_page`): this block's sessions
-    only, against each day's own range, in the same words. Unlike a card, which
-    leaves out the session it is filling in, today's counts: it is the last
-    outing once logged.
-    """
+    """Movements in the current block whose last outing fell short of the range."""
     if block is None:
         return []
     history = log.within_block(block.id)
-    # A movement on both of a block's days is one movement, with one last
-    # outing: listed once, or the count on the strength tile doubles. Days with
-    # different ranges can each have their own reason.
+    # One movement on both days is listed once, or the strength tile's count doubles.
     stalled: dict[str, dict[str, Any]] = {}
     for day in block.days.values():
         for exercise in day.exercises:
@@ -2516,17 +2182,11 @@ def _stalled(log: Any, block: Any) -> list[dict[str, Any]]:
     return list(stalled.values())
 
 
-# How far back the strength page looks for personal records.
 PR_WINDOW_DAYS = 30
 
 
 def _recent_prs(log: Any, today: date) -> list[dict[str, Any]]:
-    """Sessions in the last `PR_WINDOW_DAYS` that beat a movement's best e1RM, newest first.
-
-    Against every earlier session of that movement, across blocks, since a
-    record is a record whichever rotation it fell in. A first outing sets the
-    bar rather than counting as a record.
-    """
+    """Sessions in the last `PR_WINDOW_DAYS` that beat a movement's best e1RM, newest first."""
     cutoff = (today - timedelta(days=PR_WINDOW_DAYS)).isoformat()
     best: dict[str, float] = {}
     prs = []
@@ -2616,8 +2276,7 @@ def fitness_insights(request: Request, span: str = "week") -> Any:
                 _round_label,
                 from_zero=True,
             ),
-            # Garmin's latest reading, stamped with the day the sync ran (see
-            # `GarminFitness`), so today's is as complete as it gets: overnight.
+            # Stamped with the sync day, so today's is complete.
             "vo2max_chart": _fitness_chart(
                 log,
                 today,
@@ -2671,7 +2330,6 @@ def fitness_insights(request: Request, span: str = "week") -> Any:
                 min_step=5,
                 overnight=True,
             ),
-            # A weigh-in today is as complete as it gets, so it counts.
             "weight_chart": _fitness_chart(
                 log,
                 today,
@@ -2690,22 +2348,8 @@ def fitness_insights(request: Request, span: str = "week") -> Any:
 def _at_a_glance(log: Any, today: date) -> dict[str, Any]:
     """The last finished day's steps/resting-HR/stress, last night's sleep, VO2max and LT.
 
-    Not today: a sync mid-morning has today's resting HR and little else, so
-    the latest synced day was a snapshot of mostly dashes. The last finished
-    day is yesterday, or the most recent before it if yesterday never synced.
-
-    Sleep is the exception, as `overnight` is in `_fitness_chart`: Garmin dates
-    a night by the morning it ends, so today's record is last night's and
-    yesterday's is the night before. It is today's or nothing - falling back
-    to an older night would show that one as if it were last night.
-
-    The lactate threshold rides along with VO2max: both come from the latest
-    `GarminFitness`, so they share its staleness. Built from whichever of
-    `garmin_days`/`garmin_fitness` exists, and each independently — not
-    "both or neither" — since VO2max only ever gets a value on the day the
-    sync ran (see `GarminFitness`), so it can legitimately be a day or more
-    stale relative to the latest `GarminDay`, or vice versa if one sub-fetch
-    failed on the more recent sync.
+    Not today, which a mid-morning sync has barely filled. Sleep is today's or
+    nothing: Garmin dates a night by the morning it ends.
     """
     finished = [d for d in log.garmin_days if d.date < today.isoformat()]
     day = finished[-1] if finished else None
@@ -2747,11 +2391,7 @@ def _title(garmin_word: str) -> str:
 
 
 def _load_balance(fitness: Any) -> dict[str, Any]:
-    """Acute over chronic training load, and a word for where it sits.
-
-    The bands are the usual acute:chronic workload ones: under 0.8 is
-    detraining, over 1.5 is a jump in load worth easing off from.
-    """
+    """Acute over chronic training load, and the usual workload band for it."""
     if fitness is None or not fitness.acute_load or not fitness.chronic_load:
         return {"load_ratio": "", "load_level": ""}
     ratio = fitness.acute_load / fitness.chronic_load
@@ -2764,12 +2404,7 @@ INTENSITY_MINUTES_GOAL = 150
 
 
 def _intensity_week(log: Any, today: date) -> dict[str, Any]:
-    """Intensity minutes this calendar week (Mon-today) against the weekly goal.
-
-    Today counts even though it's unfinished: the total only ever goes up,
-    and "how far to go this week" is the question it answers. Empty until any
-    day this week has synced.
-    """
+    """Intensity minutes this calendar week (Mon-today) against the weekly goal."""
     monday = _week_start(today).isoformat()
     week = [d for d in log.garmin_days if monday <= d.date <= today.isoformat()]
     if not week:
@@ -2782,8 +2417,7 @@ def _intensity_week(log: Any, today: date) -> dict[str, Any]:
     }
 
 
-# Garmin's own wording for both scales, lower bound first, so a gauge reads the
-# way the watch does. A zero is "no reading" on both and gets no word at all.
+# Garmin's own wording, lower bound first. A zero is "no reading".
 SLEEP_SCORE_BANDS = ((1, "Poor"), (60, "Fair"), (80, "Good"), (90, "Excellent"))
 STRESS_BANDS = ((1, "Rest"), (26, "Low"), (51, "Medium"), (76, "High"))
 # Garmin's starting goal, for days synced before `steps_goal` was kept.
@@ -2799,13 +2433,9 @@ def _gauge_pct(value: float, full: float) -> int:
     return max(0, min(100, round(100 * value / full))) if full else 0
 
 
-# The weekly line charts' drawing area, in SVG user units. The left margin
-# holds the y-axis tick labels, the bottom one the first and last week's.
 CHART_WIDTH, CHART_HEIGHT = 320, 132
 CHART_LEFT, CHART_RIGHT, CHART_TOP, CHART_BOTTOM = 36, 300, 12, 108
 
-# The fitness page's toggle: the past 7 days a point a day, or the last 4
-# calendar weeks a point a week.
 FITNESS_SPANS = ("week", "month")
 
 
@@ -2824,18 +2454,9 @@ def _fitness_chart(
     """A daily Garmin value as a line chart: a point a day for the past week,
     or a weekly average for the last 4 calendar weeks (`span` "month").
 
-    Finished days only, as `_at_a_glance`: today's half-counted steps would
-    drag the line down every morning. `overnight` values are the exception:
-    Garmin dates sleep and HRV by the morning they end, so today's is last
-    night's and already complete. A day with no reading (zero) is left out
-    rather than counted as nothing, and a day or week with no readings is a
-    break in the line rather than a drop to zero.
-
-    The headline is the average over everything plotted for the week view
-    (one day alone says little), and the latest week's for the month view.
-
-    `records` is anything dated by an ISO `date`, `log.garmin_days` unless
-    given: VO2max and the lactate threshold live in `log.garmin_fitness`.
+    Finished days only, so today's half-counted steps don't drag the line
+    down; `overnight` values are dated by the morning they end, so today's
+    counts. A zero is no reading: a gap, not a drop.
     """
     last_day = today if overnight else today - timedelta(days=1)
     rows = log.garmin_days if records is None else records
@@ -2893,10 +2514,8 @@ def _line_chart(
 ) -> dict[str, Any]:
     """Lay `points` (oldest first, `value` None for a gap) out on the chart's grid.
 
-    The geometry is worked out here rather than in the template so a wrong
-    scale shows up in a test. Steps sit on a zero baseline; sleep doesn't,
-    because its average moves within an hour or so and a zero-based axis
-    would flatten that to a straight line.
+    Steps sit on a zero baseline; sleep doesn't, or its small moves would
+    flatten to a straight line.
     """
     known = [p["value"] for p in points if p["value"] is not None]
     low, high, step = _ticks(0 if from_zero else min(known), max(known), min_step)
@@ -2928,8 +2547,7 @@ def _line_chart(
         "right": CHART_RIGHT,
         "path": " ".join(path),
         "points": [p for p in points if p["value"] is not None],
-        # Every slot gets an x-axis label, gaps included, so a missing day
-        # or week reads as an empty slot rather than a squeezed axis.
+        # Every slot gets a label, gaps included, so a missing day reads as one.
         "ticks": [{"x": p["x"], "label": p["tick"]} for p in points],
         "grid": grid,
     }
@@ -2938,10 +2556,7 @@ def _line_chart(
 def _ticks(low: float, high: float, min_step: float = 0) -> tuple[float, float, float]:
     """A clean axis around `low`..`high`: (bottom, top, step), about three steps.
 
-    The step is 1, 2, 2.5 or 5 times a power of ten, and the ends are rounded
-    out to it, so the gridlines land on numbers worth reading (0/5K/10K).
-    `min_step` stops a narrow range splitting into steps that read badly in its
-    unit: a week's sleep moving within an hour would otherwise tick 7.25h.
+    `min_step` stops a narrow range ticking at odd values, such as 7.25h of sleep.
     """
     span = (high - low) or abs(high) or 1
     magnitude = 10 ** math.floor(math.log10(span / 3))
@@ -2998,8 +2613,7 @@ def _hrv_status(log: Any) -> str:
     return nights[-1].hrv_status.replace("_", " ").title() if nights else ""
 
 
-# How far back the recovery card's "normal" reaches, and how many readings in
-# that window it needs before a band means anything.
+# The recovery card's baseline window, and the readings it needs to mean anything.
 RECOVERY_BASELINE_DAYS = 30
 RECOVERY_MIN_READINGS = 7
 
@@ -3015,23 +2629,8 @@ RECOVERY_SIGNALS = (
 
 def _recovery(log: Any, today: date) -> dict[str, Any]:
     """Last night's HRV, resting HR, sleep score, readiness and Body Battery
-    peak against your own normal.
-
-    "Normal" is the mean plus or minus one standard deviation of the previous
-    `RECOVERY_BASELINE_DAYS` days, not counting today and ignoring zeros
-    (unworn nights). Today's `GarminDay` is the one to judge: Garmin dates
-    sleep and HRV by the morning they end, and a morning sync already has
-    today's resting HR. A signal without a reading today, or with fewer than
-    `RECOVERY_MIN_READINGS` behind it, is left out; with none left the card
-    is hidden.
-
-    The band is at least 1 wide either side, so a month of identical whole
-    numbers doesn't call a one-beat change abnormal.
-
-    Each signal is "better", "worse" or "normal" rather than above/below,
-    since a high resting HR is the bad direction. The verdict: two or more
-    worse is "Take it easy", one is "Normal", none with at least one better
-    is "Recovered".
+    peak against your own normal: the mean plus or minus one standard
+    deviation (at least 1) of the previous `RECOVERY_BASELINE_DAYS` days.
     """
     night = next((d for d in log.garmin_days if d.date == today.isoformat()), None)
     if night is None:
@@ -3102,17 +2701,7 @@ TREND_FLAT = 0.01
 
 def _trends(log: Any, today: date) -> list[dict[str, Any]]:
     """Each Garmin metric's latest finished day, and its 7-day and 4-week
-    averages against the 7 days and 4 weeks before them.
-
-    "Yesterday" is yesterday for daily totals, as `_fitness_chart`: today's
-    are half counted. Overnight values (sleep, HRV, readiness) are dated by
-    the morning they end, so last night's is today's record. Zeros are days
-    without a reading and count nowhere. A metric with nothing in the last 4
-    weeks is left out.
-
-    Each change is "better", "worse" or "flat" (under `TREND_FLAT`), or
-    "up"/"down" for a metric with no better direction (max HR, weight).
-    """
+    averages against the 7 days and 4 weeks before them."""
     out = []
     for label, unit, value, fmt, higher_is_better, overnight, fitness in TREND_METRICS:
         last_day = today if overnight else today - timedelta(days=1)
@@ -3189,15 +2778,9 @@ def _pace_label(seconds_per_km: int) -> str:
 
 @router.get("/garmin", response_class=HTMLResponse, include_in_schema=False)
 def garmin_list(request: Request, view: str = "", activity_type: str = "") -> Any:
-    """The sync button and the raw activity list.
+    """The sync button and the raw activity list; `?view=days` moved to /fitness/days.
 
-    The day-by-day view moved to Fitness & recovery (/fitness/days); an old
-    `?view=days` link lands there. Any other `view` is ignored.
-
-    `activity_type` narrows the activities list to one Garmin activity type
-    (`running`, `cycling`, ...); the options offered come from the *full*
-    list, not the filtered one, so picking "running" does not make every
-    other type disappear from the chip row too.
+    The type filter's options come from the full list, so picking one doesn't hide the rest.
     """
     if view == "days":
         return RedirectResponse("/fitness/days", status_code=status.HTTP_303_SEE_OTHER)
@@ -3220,11 +2803,7 @@ def garmin_list(request: Request, view: str = "", activity_type: str = "") -> An
 
 
 def _format_synced_at(raw: str) -> str:
-    """ "24 Sep 2026, 14:32 UTC" from the stored ISO timestamp, or "" before any sync.
-
-    Formatted here rather than in the template so a change of format is one
-    line, not a `.replace()` chain wherever it's shown.
-    """
+    """ "24 Sep 2026, 14:32 UTC" from the stored ISO timestamp, or "" before any sync."""
     if not raw:
         return ""
     try:
@@ -3236,12 +2815,7 @@ def _format_synced_at(raw: str) -> str:
 
 @router.post("/garmin/sync", include_in_schema=False)
 def sync_garmin_now() -> Any:
-    """Same generation the scheduled job runs, triggered from the page instead.
-
-    Blocks on the Garmin API calls rather than handing off to a background
-    job — same trade-off as the insight button: a person clicking once, not a
-    timer, so the wait is worth seeing the result immediately.
-    """
+    """The same sync the scheduled job runs, blocking on the Garmin API calls."""
     from ..garmin import GARMIN_RETENTION_DAYS, sync_garmin
 
     try:
@@ -3281,26 +2855,14 @@ def _next_day(log: Any, block: Block) -> str:
 
 
 def _known_exercise_names(log: Any) -> list[str]:
-    """Every exercise name on record: prescribed by any block, or ever logged.
-
-    Spans every block rather than just the current one, so a name retired by
-    a rotation is still offered — the point is catching a near-duplicate of
-    something performed months ago, which is exactly when it is easiest to
-    forget the exact wording used last time.
-    """
+    """Every exercise name on record, any block, so a retired name is still offered."""
     names = {ex.name for b in log.blocks for d in b.days.values() for ex in d.exercises}
     names.update(e.exercise for s in log.sessions for e in s.entries)
     return sorted(names)
 
 
 def _seconds(value: Any) -> int:
-    """A finisher's time, as seconds. 0 means nothing was entered.
-
-    Accepts what a phone keyboard makes easy mid-session: `90`, `1:30`, `2m`,
-    `1m30`. A bare number is seconds, because the sheet's Rest column already
-    trained the habit of writing seconds. Anything unparseable is 0 as well, and
-    `_entry` refuses that when something was typed.
-    """
+    """A finisher's time as seconds: `90`, `1:30`, `2m` or `1m30`. 0 means none or unparseable."""
     raw = str(value or "").strip().lower()
     if not raw:
         return 0
@@ -3319,13 +2881,9 @@ def _seconds(value: Any) -> int:
 
 
 def _chosen_range(form: Any, key: str, index: int, exercise: Exercise) -> tuple[int, int]:
-    """The rep range typed into the block form, or the outgoing one.
+    """The rep range typed into the block form, or the outgoing one, per field.
 
-    A blank, a zero or a word falls back per field rather than for the pair, so
-    raising only the top of 8-10 to 8-12 does not need both boxes retyped. A
-    range entered backwards is read as a transposition rather than rejected:
-    refusing the whole rotation over `12-10` would be worse than reading it the
-    only way it can be meant.
+    A range entered backwards is read as a transposition rather than refused.
     """
 
     def typed(field: str, fallback: int) -> int:

@@ -1,9 +1,4 @@
-"""The Makefile's recipes: `make run` serves on PORT, so a second worktree's app
-can run beside the first, and a release tag deploys the image it was published
-as.
-
-Checked with `make -n`, which prints the recipe without running it.
-"""
+"""The Makefile's recipes, checked with `make -n`."""
 
 from __future__ import annotations
 
@@ -56,9 +51,7 @@ def test_an_empty_port_falls_back_to_8000() -> None:
 
 # --- the image a tag deploys -------------------------------------------------
 #
-# Releases up to v0.51.2 were published under the repo's old name. A rollback
-# to one of them (cd-publish rolls back to `make deployed-tag`'s answer) must
-# deploy and smoke-test the image that exists, not one under the new name.
+# Releases up to v0.51.2 were published under the repo's old name.
 
 OLD_IMAGE = "ghcr.io/jay-withers/gym-log/gymlog"
 NEW_IMAGE = "ghcr.io/jay-withers/health/health"

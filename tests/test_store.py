@@ -1,9 +1,4 @@
-"""Persistence, including the inversion that matters.
-
-repo-agent's state degrades silently on every failure because it is commentary.
-This document *is* the product, so the tests here are largely about it refusing
-to lose anything.
-"""
+"""Persistence: the log is the product, so these are mostly about losing nothing."""
 
 from __future__ import annotations
 
@@ -48,12 +43,7 @@ def test_update_applies_and_persists():
 
 
 def test_a_corrupt_document_raises_rather_than_starting_fresh(monkeypatch, tmp_path):
-    """The failure mode this exists to prevent.
-
-    repo-agent returns an empty state on an unreadable document, which is right
-    when the document is commentary. Here it would present a year of training as
-    a blank slate and then overwrite it with the next session.
-    """
+    """The failure mode this exists to prevent."""
     path = tmp_path / "broken.json"
     path.write_text("{ this is not json", encoding="utf-8")
     monkeypatch.setenv("LOCAL_STATE_PATH", str(path))
@@ -76,11 +66,7 @@ def test_a_saved_local_garmin_session_reads_back():
 
 
 def test_a_local_write_is_atomic(monkeypatch, tmp_path):
-    """Written via a temp file and renamed, so an interrupted write cannot truncate.
-
-    Asserted by its observable consequence: no stray temp file survives a
-    successful write.
-    """
+    """Written via a temp file and renamed, so an interrupted write cannot truncate."""
     path = tmp_path / "log.json"
     monkeypatch.setenv("LOCAL_STATE_PATH", str(path))
     from health import settings as settings_module
@@ -94,12 +80,7 @@ def test_a_local_write_is_atomic(monkeypatch, tmp_path):
 
 # --- the blob ----------------------------------------------------------------
 #
-# Everything above runs against the local file, which is what `make run` uses.
-# What follows is the path that runs in Azure, faked at the one seam the module
-# has: `BlobClient.from_blob_url`. Worth faking rather than leaving uncovered
-# because this is where the inversion lives — a failed read must raise, and a
-# write that lost its race must be reported — and the local path exercises
-# neither.
+# The Azure path, faked at `BlobClient.from_blob_url`.
 
 
 class _Stream:
@@ -112,20 +93,14 @@ class _Stream:
 
 
 class _FakeBlob:
-    """One blob in a fake container: the `BlobClient` calls `store` actually makes.
-
-    Deliberately stateful and long-lived, so a `save` followed by a `load` round
-    trips through it the way the real one does. `store` builds a client per call.
-    """
+    """One blob in a fake container: the `BlobClient` calls `store` actually makes."""
 
     def __init__(self) -> None:
         self.url = ""
         self.credential: object = None
         self.content: bytes | None = None
         self.etag = '"read"'
-        # Armed by a test to make the next call fail. A list, because the retry
-        # in `update` is only visible if the first attempt fails and the second
-        # does not.
+        # Armed by a test. A list, so a retry's second attempt can succeed.
         self.download_raises: Exception | None = None
         self.upload_raises: list[Exception] = []
         # Called when an upload is refused: the other writer landing its own
@@ -155,8 +130,7 @@ def blob(monkeypatch):
     """Point the store at a fake container and hand back the one blob in it."""
     monkeypatch.setenv("STATE_CONTAINER_URL", "https://acct.blob.core.windows.net/state/")
     settings_module.settings.cache_clear()
-    # A sentinel credential: resolving a real one would make the suite pass or
-    # fail on whether the machine running it happens to be logged in to Azure.
+    # A sentinel, so the suite never depends on an Azure login.
     monkeypatch.setattr(store, "credential", lambda: "the-credential")
 
     fake = _FakeBlob()
@@ -187,12 +161,7 @@ def test_a_blob_that_has_never_existed_is_a_first_run(blob):
 
 
 def test_an_unreadable_blob_raises_rather_than_reading_as_empty(blob):
-    """The inversion from repo-agent, on the path where it matters.
-
-    repo-agent swallows this because its state is commentary. Here the empty log
-    a swallowed error returns would be written back over a real history by the
-    next save.
-    """
+    """A read error raises, or the empty log would be saved over the real one."""
     blob.download_raises = HttpResponseError("storage is having a day")
     with pytest.raises(HttpResponseError):
         store.load()
@@ -232,12 +201,7 @@ def test_a_later_write_carries_the_etag_it_read(blob):
     ],
 )
 def test_a_write_that_lost_its_race_is_a_conflict(blob, etag, error):
-    """Both SDK errors mean the same thing here, so both surface as one type.
-
-    A caller that had to know which is which would eventually catch only one of
-    them, and the other would reach the browser as a 500 rather than as the
-    warning that a session was not recorded.
-    """
+    """Both SDK errors mean the same thing here, so both surface as one type."""
     blob.upload_raises = [error]
     with pytest.raises(store.ConflictError):
         store.save(Log(), etag=etag)
@@ -268,12 +232,7 @@ def test_update_gives_up_after_the_second_conflict(blob):
 
 
 def test_the_retry_applies_the_change_to_what_the_other_writer_left(blob):
-    """`update` re-runs `change` against the newer log, which is why it must be pure.
-
-    Asserted on the body actually uploaded: a retry that re-sent the first
-    attempt's document would silently drop the session the other writer added,
-    which is the whole failure the ETag exists to catch.
-    """
+    """`update` re-runs `change` against the newer log, which is why it must be pure."""
     first = Log(blocks=(block(),))
     blob.content = first.to_json().encode("utf-8")
     blob.upload_raises = [ResourceModifiedError("moved")]
@@ -290,10 +249,6 @@ def test_the_retry_applies_the_change_to_what_the_other_writer_left(blob):
 
 
 # --- the Garmin session blob --------------------------------------------------
-#
-# A second, small blob in the same container, with none of the log's ETag
-# dance — the sync job is the only writer, so there is no race to guard
-# against.
 
 
 def test_the_garmin_session_is_named_under_the_container_url(blob):

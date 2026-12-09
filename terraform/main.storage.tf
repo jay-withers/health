@@ -1,25 +1,7 @@
-# Where the training log lives.
-#
-# One small JSON document, read whole on each request and written whole when a
-# session is saved. That access pattern is why this is a blob rather than a
-# table: there is no query to serve. At two sessions a week — seven exercises,
-# three sets — it grows by roughly 2 KB a week, so a year is about 100 KB.
-#
-# PostgreSQL was considered and rejected. market-agent's Flexible Server bills
-# ~£13/month whether or not anything uses it, and it was *forced* there by a
-# subscription policy blocking Azure SQL rather than chosen — see the header of
-# that repo's main.database.tf. Nothing here needs it.
+# The training log: one small JSON document, read and written whole, so a blob.
 resource "azurerm_storage_account" "log" {
-  # **`prevent_destroy` is set, and this is a deliberate divergence from
-  # repo-agent**, which leaves it off so dev can be torn down freely. Its state
-  # document is commentary — a lost one costs a week of "is this finding new".
-  # This one is the product: years of training history that exists nowhere else
-  # and that no subsequent run reconstructs. Destroying the rest of this stack
-  # should not take it with it.
-  #
-  # The cost is real and intended: `terraform destroy` fails until this block is
-  # removed by hand. That is the right amount of friction for the one resource
-  # here whose contents are irreplaceable.
+  # prevent_destroy: the log is years of history that exists nowhere else.
+  # `terraform destroy` fails until this is removed by hand, on purpose.
   #
   # checkov:skip=CKV_AZURE_206: LRS on purpose. LRS is already eleven nines of
   #   durability within the region; the realistic risk to this document is a bad
@@ -49,16 +31,11 @@ resource "azurerm_storage_account" "log" {
   allow_nested_items_to_be_public = false
   public_network_access           = "Enabled"
 
-  # **Entra ID only.** Turning off shared keys means no connection string and no
-  # SAS exists to leak, and the managed identity below is the only way in. It
-  # also means `az storage blob` needs `--auth-mode login`.
+  # Entra ID only: no key or SAS to leak. `az storage blob` needs `--auth-mode login`.
   shared_access_key_enabled = false
 
   blob_properties {
-    # Every save becomes a version, which is the undo this application does not
-    # otherwise have: a session logged against the wrong day, or a weight typed
-    # with a misplaced decimal, is recoverable rather than argued with. It costs
-    # a few hundred kilobytes a year.
+    # Every save becomes a version: the undo the app doesn't otherwise have.
     versioning_enabled = true
 
     delete_retention_policy {
@@ -76,12 +53,8 @@ resource "azurerm_storage_account" "log" {
   tags = local.tags
 }
 
-# prevent_destroy only guards against this configuration; the lock also stops a
-# portal click or a CLI delete, and covers everything inside the account. The
-# pipeline can create it (github-repos' Resource Lock Creator role) but not
-# remove it: that is github-repos' manual-remove-lock workflow, run by hand.
-# While it stands, deleting anything in the account through Azure Resource Manager
-# fails too, blob containers included.
+# The lock also stops a portal or CLI delete. The pipeline can create it but not
+# remove it; that is github-repos' manual-remove-lock workflow.
 resource "azurerm_management_lock" "log" {
   name       = "lock-${azurerm_storage_account.log.name}"
   scope      = azurerm_storage_account.log.id
@@ -91,10 +64,7 @@ resource "azurerm_management_lock" "log" {
 
 # tflint-ignore: azurerm_resources_missing_prevent_destroy
 resource "azurerm_storage_container" "log" {
-  # The container itself carries no `prevent_destroy`: the account above already
-  # blocks the destroy, and the container delete retention policy covers the
-  # rest. Duplicating it here would mean two blocks to remove rather than one on
-  # the day this is genuinely being torn down.
+  # No prevent_destroy: the account above already blocks the destroy.
   #
   # checkov:skip=CKV2_AZURE_21: no blob read logging. It would land in the shared
   #   Log Analytics workspace, whose `daily_quota_gb = 0.15` is split across every
@@ -104,25 +74,16 @@ resource "azurerm_storage_container" "log" {
   container_access_type = "private"
 }
 
-# The container app reads and writes the log through this.
-#
-# Scoped to the container rather than the account: the identity has no reason to
-# reach any other container, and this one is the only thing in here.
-#
-# The scope is assembled by hand because `azurerm_storage_container` exports no
-# Resource Manager id — its `id` is the data-plane URL, which a role assignment
-# will not accept.
+# Scoped to the container: the identity has no reason to reach any other.
 resource "azurerm_role_assignment" "identity_log_contributor" {
   scope                = local.log_container_scope
   role_definition_name = "Storage Blob Data Contributor"
   principal_id         = azurerm_user_assigned_identity.this.principal_id
-  # Stated explicitly: without it the provider looks the principal up in the
-  # directory, which fails intermittently on an identity created moments ago.
+  # Stated: looking up a just-created identity fails intermittently.
   principal_type = "ServicePrincipal"
 }
 
-# The administrators can read and edit the log by hand — which is what
-# `health import` and `health show` do, running locally against the real blob.
+# For `health import` and `health show`, run locally against the real blob.
 resource "azurerm_role_assignment" "deployer_log_contributor" {
   for_each = toset(var.key_vault_administrator_object_ids)
 
@@ -130,7 +91,6 @@ resource "azurerm_role_assignment" "deployer_log_contributor" {
   role_definition_name = "Storage Blob Data Contributor"
   principal_id         = each.value
   principal_type       = "User"
-  # Still names the CLI's old name: a role assignment's description can't
-  # change in place.
+  # A role assignment's description can't change in place.
   description = "Reads and edits the training log by hand (gymlog import/show)"
 }

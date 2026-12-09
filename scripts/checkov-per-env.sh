@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# Runs checkov against terraform/ once per environment tfvars file
-# (terraform/environments/*.tfvars) so checks that depend on concrete
-# variable values are evaluated against what each environment actually
-# deploys, not just unresolved variables. Environments are discovered
-# dynamically — add a new one by dropping a new tfvars file in
-# terraform/environments/, no config changes needed here.
+# Runs checkov once per terraform/environments/*.tfvars.
 set -euo pipefail
 
 repo_root=$(git rev-parse --show-toplevel)
@@ -19,9 +14,7 @@ if [ ${#tfvars_files[@]} -eq 0 ]; then
   exit 1
 fi
 
-# Not passing --download-external-modules: the configuration calls no
-# external modules, and the flag costs ~15s per invocation in checkov's own
-# graph building. Add it if a module with resources of its own comes in.
+# No --download-external-modules: there are none, and it costs ~15s.
 
 status=0
 for tfvars in "${tfvars_files[@]}"; do

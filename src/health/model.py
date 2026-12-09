@@ -1,24 +1,8 @@
 """The training log: blocks, sessions and the sets actually performed.
 
-The shape exists to fix the one thing Gym_3.xlsx could not do. That sheet held a
-single achieved-reps and weight cell per exercise, overwritten every session, so
-`Gym_1` and `Gym_2` left nothing behind. Here `sessions` is **append-only** and
-nothing is ever overwritten.
-
-Two ideas carry the design:
-
-- A **slot** (chest, back, legs, ...) is stable across blocks; the *exercise*
-  filling it is not. Keeping the slot on every entry is what lets the chest slot
-  be compared across an exercise change, which is exactly what rotating every
-  eight weeks otherwise destroys.
-- A **block** is the eight-week rotation. It owns the prescription — sets, rep
-  range, rest — and the sessions reference it, so changing next block's
-  prescription cannot retroactively alter what a past session was asked to do.
-
-Everything here is a frozen dataclass with explicit JSON conversion rather than
-pydantic models. The document is written by this app and read by this app; what
-is wanted is a shape that survives being hand-edited in the portal and round
-tripped, which `from_json` tolerating missing fields gives.
+`sessions` is append-only. A slot (chest, back, ...) is stable across blocks
+while its exercise changes, so a slot can be compared across a rotation; a
+block owns the prescription, so editing one can't rewrite a past session.
 """
 
 from __future__ import annotations
@@ -29,25 +13,16 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
-# Zones 1-5. Every `zone_seconds` tuple has exactly this many entries, or is
-# empty when a per-activity detail fetch failed — never a partial length.
+# Every `zone_seconds` has exactly this many entries, or none: never a partial length.
 GARMIN_ZONE_COUNT = 5
 
-# Garmin's own `activityType.typeKey` values for a run, on a treadmill or
-# not — a treadmill session is a distinct type from outdoor running, not a
-# variant field on it, so a plain `== "running"` filter silently drops every
-# treadmill run's distance from a "running" total.
+# Treadmill running is its own type, so `== "running"` alone would drop it.
 RUNNING_ACTIVITY_TYPES = frozenset({"running", "treadmill_running"})
 
-# Bumped when the shape changes incompatibly. A document from the future is left
-# alone rather than overwritten — the alternative is a newer deployment silently
-# discarding a training history it could not read.
+# A document from a newer schema is left alone rather than overwritten.
 SCHEMA_VERSION = 1
 
-# The slots off the spreadsheet, in the order they are performed, plus `core`
-# for manually-logged core work the sheet never tracked. `finisher` is
-# deliberately last and deliberately untracked (see Exercise.tracked): Sled Push
-# and Sandbag Lunges carried no sets, reps or weight in the sheet either.
+# The sheet's slots in the order performed, plus `core`. `finisher` is last and untracked.
 DEFAULT_SLOTS: tuple[str, ...] = (
     "chest",
     "back",
@@ -67,34 +42,20 @@ class Exercise:
     slot: str
     name: str
     sets: int = 0
-    # The range to work within — the sheet's `Reps` beside `Sets`, `8-10` for DB
-    # Step Ups. This is what double progression climbs, and what the session
-    # screen shows above the inputs as the thing to aim at.
+    # The range to work within: what double progression climbs.
     rep_low: int = 0
     rep_high: int = 0
-    # The number to hit on each set in turn — the sheet's `Reps` beside `Weight`,
-    # written `10/12/12` when the sets differ. Held per set rather than reduced
-    # to a range because which set is which is the whole point of writing it
-    # that way. Empty for a movement the sheet gave no per-set numbers.
+    # The number to hit on each set in turn (`10/12/12`); empty if the sheet gave none.
     rep_targets: tuple[int, ...] = ()
     rest_seconds: int = 0
-    # The smallest useful jump *for this movement*. Per-exercise rather than
-    # global because the logged weights are mixed — 7.5, 55, 24 and 5 all came
-    # off the same sheet, and a cable stack, a machine and a dumbbell rack do
-    # not share a step.
+    # Per movement: a cable stack, a machine and a dumbbell rack don't share a step.
     increment: float = 2.5
-    # The weight recorded in the spreadsheet at import, used only until the
-    # first real session supersedes it. Not a log entry: it carries no date, and
-    # inventing one would put a lie at the head of the history.
+    # The sheet's weight at import, used only until the first real session.
     seed_weight: float | None = None
 
     @property
     def rest_label(self) -> str:
-        """`90s` under two minutes, `2:30` or `3 min` from there. Empty if none set.
-
-        Seconds below two minutes because that is how rest is counted between
-        sets; minutes above, where "150s" makes you do the sum.
-        """
+        """`90s` under two minutes, `2:30` or `3 min` from there. Empty if none set."""
         if self.rest_seconds <= 0:
             return ""
         if self.rest_seconds < 120:
@@ -112,24 +73,14 @@ class Exercise:
         return f"{self.rep_low}\u2013{self.rep_high}"
 
     def target_for(self, position: int) -> int:
-        """The rep target for set `position`, 0-based.
-
-        Falls back to `rep_low` rather than raising for a position the sheet did
-        not describe: a block edited by hand in the portal can carry fewer
-        targets than sets, and a session form that renders is better than one
-        that 500s over a placeholder.
-        """
+        """The rep target for set `position`, 0-based; `rep_low` past the last target."""
         if position < len(self.rep_targets):
             return self.rep_targets[position]
         return self.rep_low
 
     @property
     def tracked(self) -> bool:
-        """Whether this movement takes a load and rep target at all.
-
-        The finisher does not. It is performed and ticked off, and asking for
-        three weighted sets of a sled push would be noise in every session.
-        """
+        """Whether this movement takes a load and rep target; the finisher doesn't."""
         return self.sets > 0 and self.rep_high > 0
 
     def to_json(self) -> dict[str, Any]:
@@ -196,12 +147,7 @@ class Block:
     days: dict[str, Day] = field(default_factory=dict)
 
     def week_of(self, today: date) -> int:
-        """Which week of the block `today` falls in, 1-based.
-
-        Runs past `weeks` rather than clamping: being in week 10 of an eight-week
-        block is the signal to rotate, and hiding it behind a clamp would be
-        hiding the one thing this number is for.
-        """
+        """Which week of the block `today` falls in, 1-based. Not clamped: week 10 says rotate."""
         try:
             started = date.fromisoformat(self.started)
         except ValueError:
@@ -254,19 +200,14 @@ class SetLog:
 class Entry:
     """Every set performed on one exercise in one session.
 
-    `exercise` is stored as a name rather than a reference into the block. The
-    block's prescription can be edited afterwards; what was performed cannot, and
-    a log that changes when you fix a typo in a rep range is not a log.
+    `exercise` is a name, not a reference, so editing the block can't rewrite it.
     """
 
     slot: str
     exercise: str
     sets: tuple[SetLog, ...] = ()
     note: str = ""
-    # How long it took, for a movement timed rather than counted — the sled push
-    # and the sandbag lunges. Optional even for those: the finisher is performed
-    # whether or not anyone started a clock, so 0 means untimed, not zero
-    # seconds, and `sets` stays empty because there is no load to record.
+    # For a timed movement; 0 means untimed, not zero seconds.
     seconds: int = 0
 
     def to_json(self) -> dict[str, Any]:
@@ -283,11 +224,7 @@ class Entry:
 
     @property
     def top_set(self) -> SetLog | None:
-        """The heaviest set, or None for a set-less entry like the finisher.
-
-        Reps break a tie, or a 12 at the same weight as an earlier 10 would
-        never show: `max` keeps the first.
-        """
+        """The heaviest set, reps breaking a tie, or None for a set-less entry."""
         return max(self.sets, key=lambda s: (s.weight, s.reps), default=None)
 
     @property
@@ -369,22 +306,14 @@ class Condition:
         )
 
 
-# What a diet item can be, and the section of /diet it is listed under.
 DIET_KINDS: tuple[str, ...] = ("food", "drink")
 
 
 @dataclass(frozen=True)
 class DietItem:
-    """Something eaten or drunk routinely, and on how many days of a week.
+    """Something eaten or drunk routinely, and on how many days of a week (0: less often).
 
-    Not a food diary: the list is the typical week, edited when it changes,
-    so nothing has to be entered day by day. `days_per_week` 0 means less
-    than weekly, still worth listing (a takeaway, a weekend's drinks).
-
-    `since` is when it started being had this way (blank when unknown, as
-    for anything listed before v0.59.0), so the insight can tell a change
-    from a habit. `stopped` is when it was given up: kept rather than
-    deleted, so cutting something out is a change the insight can see.
+    `stopped` is kept rather than deleted, so the insight can see the change.
     """
 
     id: str
@@ -434,13 +363,8 @@ class DietItem:
 
 @dataclass(frozen=True)
 class Diet:
-    """A typical-day description, the shape v0.52.0 recorded the diet in.
-
-    No longer written: the diet is now a list of `DietItem`s. Still read and
-    written back, because the log may hold one and dropping it would lose
-    what was typed (and fail the deploy's round trip). /diet shows any there
-    are, to copy into the list and delete.
-    """
+    """A typical-day description, the diet's old shape. Still read and written
+    back so the round trip doesn't drop it."""
 
     id: str
     since: str
@@ -566,18 +490,9 @@ class Insight:
 class GarminActivity:
     """One Garmin-logged activity, synced by `health.garmin.sync_garmin`.
 
-    `zone_seconds` is time in each heart rate reserve zone, counted by
-    `health.garmin._zones` from the activity's heart rate samples — there is
-    no whole-day equivalent, so heart rate zones are always scoped to a
-    workout. Empty rather than missing when that failed, so a partial sync
-    still keeps the activity itself.
-
-    `zone_low_bpm` is the bpm each of those zones started at for this
-    activity: from Garmin's max heart rate and that day's resting heart rate,
-    so it moves a beat or two with resting heart rate.
-
-    `max_zone_seconds`/`max_zone_low_bpm` are the same, counted against zones
-    as a share of max heart rate instead (the "HR" zones beside the HRR ones).
+    `zone_seconds` is time in each heart rate reserve zone, from `zone_low_bpm`
+    up; `max_zone_*` the same against % of max heart rate. Empty when the
+    detail fetch failed, so the activity itself is still kept.
     """
 
     id: str
@@ -641,20 +556,15 @@ class GarminDay:
     hrv_status: str = ""
     sleep_score: int = 0
     stress_avg: int = 0
-    # Garmin's own daily target, which it moves on its own when auto goal is on,
-    # so it is kept per day rather than once. 0 on days synced before it was.
+    # Kept per day: Garmin moves it on its own when auto goal is on.
     steps_goal: int = 0
-    # The day's Body Battery peak and trough, 0-100.
     body_battery_high: int = 0
     body_battery_low: int = 0
-    # Moderate plus twice vigorous, the way Garmin counts toward its weekly goal.
     intensity_minutes: int = 0
-    # The morning's training readiness score (0-100) and Garmin's word for it.
     training_readiness: int = 0
     training_readiness_level: str = ""
-    # The day's last weigh-in, in grams as Garmin keeps it; 0 on days without one.
+    # Grams, as Garmin keeps it; 0 on days without a weigh-in.
     weight_grams: int = 0
-    # The day's highest heart rate, from the same summary as resting_hr.
     max_hr: int = 0
 
     def to_json(self) -> dict[str, Any]:
@@ -703,21 +613,13 @@ class GarminDay:
 class GarminFitness:
     """VO2max and lactate threshold as Garmin reported them on `date`.
 
-    Unlike `GarminDay`'s steps/resting-HR/sleep/HRV, which Garmin genuinely
-    answers per historical date, these two fields are read as Garmin's latest
-    reading rather than one for a given date — see `health.garmin._fitness`.
-    So this is only ever created once per sync, for the day the sync actually
-    ran, never backfilled for the rest of the trailing window the way a
-    `GarminDay` is. A real trend still builds up over time, just from this
-    app's own daily snapshots rather than from Garmin's history.
+    Garmin only gives the latest reading, so one is made per sync, never backfilled.
     """
 
     date: str
     vo2max: float = 0.0
     lactate_threshold_bpm: int = 0
     lactate_threshold_pace_seconds_per_km: int = 0
-    # Garmin's 7-day (acute) and 28-day (chronic) training load, from the same
-    # training status response as VO2max. Their ratio is the load balance.
     acute_load: int = 0
     chronic_load: int = 0
 
@@ -749,14 +651,7 @@ class GarminFitness:
 class Session:
     """One training session, as performed.
 
-    **Filled in as the session happens, then never touched again.** Each
-    exercise is saved as it is finished, so a session grows an entry at a time
-    over the hour it takes — losing the phone half way costs the exercise in
-    progress rather than the whole morning.
-
-    The append-only rule the log is built on is about *history*, and it still
-    holds: `with_entry` only ever reaches the session for today's date and day.
-    Yesterday's is as immutable as it ever was.
+    Filled in an exercise at a time on the day, then never touched again.
     """
 
     date: str
@@ -765,17 +660,11 @@ class Session:
     entries: tuple[Entry, ...] = ()
 
     def with_entry(self, entry: Entry) -> Session:
-        """Add `entry`, or replace the one already recorded for that exercise.
-
-        Replacing rather than appending is what makes a correction possible: an
-        11 typed where a 1 was meant is noticed on the next set, and the only
-        way to fix it otherwise would be to leave both in the log.
-        """
+        """Add `entry`, or replace the one already recorded for that exercise, to fix a typo."""
         others = tuple(e for e in self.entries if e.exercise != entry.exercise)
         if len(others) == len(self.entries):
             return replace(self, entries=(*self.entries, entry))
-        # Rebuilt in place so re-saving an exercise does not move it to the end,
-        # which would make the log disagree with the order they were performed.
+        # Rebuilt in place, so re-saving keeps the order they were performed.
         return replace(
             self,
             entries=tuple(entry if e.exercise == entry.exercise else e for e in self.entries),
@@ -819,15 +708,9 @@ class Log:
     garmin_days: tuple[GarminDay, ...] = ()
     garmin_fitness: tuple[GarminFitness, ...] = ()
     garmin_synced_at: str = ""
-    # YYYY-MM-DD from the Garmin profile, refreshed by each sync. The date,
-    # not the age, so `age_on` is right the day after a birthday without a
-    # sync in between. "" until a sync has read one.
+    # The date, not the age, so `age_on` stays right after a birthday.
     birth_date: str = ""
-    # One note per exercise name — "seat on 4", "blue handle" — shown on that
-    # exercise's session card until the next save replaces it. The one
-    # deliberately overwritten thing in an append-only document: it is a
-    # reminder for next time, not a record of what happened. Keyed by name,
-    # the same key weight suggestions follow.
+    # One note per exercise name, overwritten on save: a reminder, not a record.
     exercise_notes: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -852,19 +735,13 @@ class Log:
         """The most recent performance of `exercise`, with the date it happened."""
         for session in self.sessions_for(exercise):
             for entry in session.entries:
-                # `or entry.seconds`: the finisher records a time and no sets,
-                # and it is still the last thing that happened on that movement.
+                # `or entry.seconds`: the finisher records a time and no sets.
                 if entry.exercise == exercise and (entry.sets or entry.seconds):
                     return entry, session.date
         return None
 
     def history(self, slot: str) -> tuple[tuple[str, str, SetLog], ...]:
-        """Every logged set for a slot as (date, exercise, heaviest set), oldest first.
-
-        Keyed on the slot rather than the exercise deliberately — that is the
-        whole reason the slot is stored, and it is what makes a rotation
-        comparable rather than a reset.
-        """
+        """Every logged set for a slot as (date, exercise, heaviest set), oldest first."""
         out: list[tuple[str, str, SetLog]] = []
         for session in sorted(self.sessions, key=lambda s: s.date):
             for entry in session.entries:
@@ -878,12 +755,7 @@ class Log:
         return replace(self, sessions=(*self.sessions, session))
 
     def with_entry(self, when: str, block: str, day: str, entry: Entry) -> Log:
-        """Record one exercise into today's session, starting it if need be.
-
-        The session for a date and day is the unit, not the submit: six saves
-        over an hour produce one row in the log, because one training session is
-        what happened.
-        """
+        """Record one exercise into the session for a date and day, starting it if need be."""
         for index, session in enumerate(self.sessions):
             if session.date == when and session.day == day:
                 updated = session.with_entry(entry)
@@ -902,12 +774,7 @@ class Log:
         )
 
     def excluding(self, when: str, day: str) -> Log:
-        """This log without one session.
-
-        Used to work out what to suggest *for* a session while it is being
-        filled in: with today's entries included, every suggestion would chase
-        the set that had just been typed into it.
-        """
+        """This log without one session, so suggestions don't chase the set just typed."""
         return replace(
             self,
             sessions=tuple(s for s in self.sessions if not (s.date == when and s.day == day)),
@@ -923,13 +790,7 @@ class Log:
         return replace(self, blocks=(*others, block))
 
     def ensuring_slot(self, slot: str) -> Log:
-        """Track `slot`, if it isn't already: the chat and weekly-insight
-        prompts read each tracked slot's history, and strength insights order
-        their movements by slot.
-
-        For a slot typed in by hand against a manually-added exercise —
-        "core", say — rather than one of the seven the sheet came with.
-        """
+        """Track `slot` if it isn't already, so prompts and insights see a hand-typed slot."""
         if not slot or slot in self.slots:
             return self
         return replace(self, slots=(*self.slots, slot))
@@ -1026,20 +887,8 @@ class Log:
     ) -> Log:
         """Merge freshly-synced Garmin records and drop anything older than `keep_since`.
 
-        Retention is enforced here, at write time, rather than by filtering on
-        every read: a rolling window this way is a size the document can never
-        outgrow, instead of a display filter over an archive that keeps growing
-        underneath it. `fitness` is keyed and retained the same way as
-        `activities`/`days` even though a sync only ever produces at most one
-        entry for it (see `GarminFitness`) — one merge rule for all three
-        rather than a special case for the one that happens to be sparse.
-
-        `synced_at` is the caller's timestamp, not read from the wall clock
-        here — same reasoning as `keep_since` being passed in rather than
-        derived from `date.today()` inside this method: what "now" means is
-        the caller's decision, this method just records it. Left blank rather
-        than made required so a test can merge records without caring when.
-        A blank `birth_date` (the profile call failed) keeps the one on record.
+        Retention is enforced at write time, so the document can't outgrow the
+        window. A blank `birth_date` keeps the one on record.
         """
         merged_activities = {a.id: a for a in self.garmin_activities} | {
             a.id: a for a in activities
@@ -1083,14 +932,8 @@ class Log:
     def garmin_zone_seconds_since(self, cutoff: str, of_max: bool = False) -> tuple[int, ...]:
         """Total time in each heart rate zone across activities on/after `cutoff`.
 
-        HRR zones, or with `of_max` the zones as a share of max heart rate.
-
-        Zone 1 is excluded (always 0) regardless of activity: it's dominated by
-        the rest between sets in a strength session and by warm-up/cool-down
-        drift elsewhere, so folding it into a "time in zone" figure would
-        skew it toward whichever activity spends the most time barely moving
-        rather than toward real training effort. Zones 2-5 are counted across
-        every activity type, not just runs.
+        HRR zones, or with `of_max` % of max heart rate. Zone 1 is always 0: rest
+        between sets and warm-ups would swamp it.
         """
         totals = [0] * GARMIN_ZONE_COUNT
         for activity in self.garmin_activities:
@@ -1104,13 +947,7 @@ class Log:
         return tuple(totals)
 
     def garmin_running_distance_since(self, cutoff: str) -> tuple[int, int]:
-        """(total metres, run count) for runs on/after `cutoff`.
-
-        Scoped to `RUNNING_ACTIVITY_TYPES` — unlike time-in-zone, which
-        counts every activity type, a "running" distance total mixed with a
-        cycling or swimming session's metres would no longer mean anything
-        as a running figure.
-        """
+        """(total metres, run count) for runs on/after `cutoff`."""
         runs = [
             a
             for a in self.garmin_activities
@@ -1119,13 +956,7 @@ class Log:
         return sum(a.distance_meters for a in runs), len(runs)
 
     def garmin_running_distance_between(self, start: str, end: str) -> tuple[int, int]:
-        """(total metres, run count) for runs in `[start, end]`, both inclusive.
-
-        A separate method from `garmin_running_distance_since` rather than
-        that one plus an unused upper bound: every existing caller wants
-        "since X, through today", and adding a bound only one caller needs
-        would leave the other passing `today` in every time for no reason.
-        """
+        """(total metres, run count) for runs in `[start, end]`, both inclusive."""
         runs = [
             a
             for a in self.garmin_activities
@@ -1134,14 +965,7 @@ class Log:
         return sum(a.distance_meters for a in runs), len(runs)
 
     def latest_garmin_zone_boundaries(self, of_max: bool = False) -> tuple[int, ...]:
-        """The bpm each zone starts at, from the most recent activity that has them.
-
-        HRR zones, or with `of_max` the zones as a share of max heart rate.
-        Boundaries barely move day to day, so the latest activity's figures
-        stand in for "current" rather than needing to be recomputed per
-        activity. `garmin_activities` is sorted ascending by date, so the last
-        match is the most recent.
-        """
+        """The bpm each zone starts at, from the most recent activity that has them."""
         for activity in reversed(self.garmin_activities):
             low_bpm = activity.max_zone_low_bpm if of_max else activity.zone_low_bpm
             if len(low_bpm) == GARMIN_ZONE_COUNT:
@@ -1150,34 +974,16 @@ class Log:
 
     @property
     def latest_garmin_fitness(self) -> GarminFitness | None:
-        """The most recent VO2max/lactate threshold snapshot, or None before the first one.
-
-        `garmin_fitness` is sorted ascending by date (see `with_garmin_sync`),
-        and every entry in it was worth keeping when it was recorded (`_fitness`
-        only ever returns one when at least one of its two readings came back),
-        so the last entry is simply the latest — no further filtering needed.
-        """
+        """The most recent VO2max/lactate threshold snapshot, or None before the first one."""
         return self.garmin_fitness[-1] if self.garmin_fitness else None
 
     @property
     def latest_garmin_day(self) -> GarminDay | None:
-        """The most recently synced day's steps/resting-HR/sleep/stress.
-
-        None before the first sync. Unlike `latest_garmin_fitness`, this
-        doesn't skip entries with zero fields — every synced day is kept in
-        `garmin_days` regardless of
-        which of its sub-fetches succeeded (see `garmin._day`), so the last
-        one really is "today, as far as the last sync got."
-        """
+        """The most recently synced day, or None before the first sync."""
         return self.garmin_days[-1] if self.garmin_days else None
 
     def garmin_hrv_since(self, cutoff: str) -> tuple[GarminDay, ...]:
-        """Days on/after `cutoff` with an overnight HRV reading, oldest first.
-
-        Scoped to `hrv_ms > 0` rather than returning every day in range: a day
-        the sync ran but Garmin had no overnight reading for (no watch worn
-        overnight, say) should not show up as a zero-HRV night.
-        """
+        """Days on/after `cutoff` with an overnight HRV reading, oldest first."""
         return tuple(d for d in self.garmin_days if d.date >= cutoff and d.hrv_ms > 0)
 
     def to_json(self) -> str:
@@ -1220,12 +1026,7 @@ class Log:
 
     @classmethod
     def from_json(cls, raw: str) -> Log:
-        """Parse a log document, tolerating anything but invalid JSON and a future schema.
-
-        Every field is optional and defaulted: a document written by an older
-        version, or edited by hand in the portal, should cost at most the fields
-        it is missing.
-        """
+        """Parse a log document, tolerating anything but invalid JSON and a future schema."""
         payload: dict[str, Any] = json.loads(raw)
         version = int(payload.get("schema", SCHEMA_VERSION))
         if version > SCHEMA_VERSION:
