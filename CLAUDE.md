@@ -46,8 +46,8 @@ the older `.gymlog*.json`, so neither set gets committed.
 - **SIGTERM ends `serve` with exit 0** (`cli.py`). It is how Cloud Run stops an
   idle instance, and a non-zero exit would raise the crash alert. A job
   stopped by it still fails.
-- `ENVIRONMENT`, `GCP_PROJECT` and `STATE_BUCKET` are plain env; there is no
-  `.env` in the image.
+- **No `STATE_BUCKET` on Cloud Run is an error** (`store.py`), not the local
+  file it means elsewhere.
 
 ## The `command` decision — do not undo this
 

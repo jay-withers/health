@@ -316,6 +316,21 @@ def test_load_raw_reads_the_local_files_without_a_bucket():
     assert store.load_raw(store.GARMIN_SESSION_BLOB_NAME) is None
 
 
+@pytest.mark.parametrize("marker", ["K_SERVICE", "CLOUD_RUN_JOB"])
+def test_on_cloud_run_no_bucket_is_an_error_not_a_local_file(monkeypatch, marker):
+    """A file there goes with the instance, and an empty one reads as a first run."""
+    monkeypatch.setenv(marker, "health")
+    for operation in (
+        store.load,
+        lambda: store.save(Log()),
+        lambda: store.load_raw(store.BLOB_NAME),
+        lambda: store.save_chat("{}"),
+    ):
+        with pytest.raises(RuntimeError, match="STATE_BUCKET"):
+            operation()
+    assert not store.local_path().exists()
+
+
 # --- the real client library -------------------------------------------------
 #
 # The conflict check rests on the library reporting the generation it downloaded

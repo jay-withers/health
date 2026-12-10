@@ -3,7 +3,7 @@
 Every error raises: the log is the product, and an empty fallback would be
 saved over a year of training. Only a never-created object reads as empty.
 Writes match the generation read (0 for a create), and `update()` retries once
-on a conflict. With no bucket configured the log is a local file.
+on a conflict. With no bucket configured the log is a local file, except on Cloud Run.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from appkit.integrity import IntegrityError
 
 from . import integrity
 from .model import Log
-from .settings import settings, storage_client
+from .settings import on_cloud_run, settings, storage_client
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +101,9 @@ def _blob(name: str = BLOB_NAME) -> Any:
     """The object `name` in the state bucket, or None when none is configured."""
     bucket = settings().state_bucket
     if not bucket:
+        if on_cloud_run():
+            # A file there goes with the instance, taking whatever was logged.
+            raise RuntimeError("STATE_BUCKET is not set")
         return None
     return storage_client().bucket(bucket).blob(name)
 

@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import sys
 
-from .settings import settings
+from .settings import on_cloud_run, settings
 
 # Chatty at INFO and say nothing useful about a session.
 _NOISY = ("httpx", "httpcore", "google.auth", "urllib3")
@@ -28,7 +27,7 @@ class _CloudFormatter(logging.Formatter):
 def configure() -> None:
     """Send every logger to stdout. A service or job on Cloud Run gets JSON."""
     handler = logging.StreamHandler(sys.stdout)
-    if os.environ.get("K_SERVICE") or os.environ.get("CLOUD_RUN_JOB"):
+    if on_cloud_run():
         handler.setFormatter(_CloudFormatter())
     else:
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s %(message)s"))

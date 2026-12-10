@@ -7,6 +7,7 @@ first.
 
 from __future__ import annotations
 
+import os
 from functools import cache, lru_cache
 from typing import Any
 
@@ -51,6 +52,11 @@ class Settings(BaseSettings):
     backup_r2_endpoint: str = ""
     backup_age_recipient: str = ""
     log_level: str = Field(default="INFO")
+
+
+def on_cloud_run() -> bool:
+    """Whether this process is a Cloud Run service or job."""
+    return bool(os.environ.get("K_SERVICE") or os.environ.get("CLOUD_RUN_JOB"))
 
 
 @lru_cache(maxsize=1)
