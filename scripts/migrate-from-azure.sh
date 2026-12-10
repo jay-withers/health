@@ -2,7 +2,7 @@
 # One-shot: copy the training log, the chat and the secrets from Azure to Google Cloud.
 # Needs `az login` and `gcloud auth login`; run it before the first release is deployed
 # to Cloud Run, or the app starts an empty log. Safe to re-run: it replaces something
-# that differs only with --overwrite.
+# that differs only when named with --overwrite.
 #
 # Values are held in shell variables and piped, so none lands on disk or on a command
 # line, and a download that fails part-way uploads nothing.
@@ -26,19 +26,27 @@ secrets=(
   RESEND-API-KEY
 )
 
-overwrite=0
-case "$*" in
-  "") ;;
-  --overwrite) overwrite=1 ;;
-  *)
-    echo "usage: $0 [--overwrite]" >&2
-    exit 2
-    ;;
-esac
+usage() {
+  echo "usage: $0 [--overwrite <name>]..." >&2
+  echo "names: gymlog.json chat.json ${secrets[*]}" >&2
+  exit 2
+}
+
+overwrite=" "
+while (($#)); do
+  [[ "$1" == --overwrite && $# -ge 2 ]] || usage
+  [[ " gymlog.json chat.json ${secrets[*]} " == *" $2 "* && "$2" != *" "* && -n "$2" ]] || usage
+  overwrite+="$2 "
+  shift 2
+done
 
 die() {
   echo "error: $*" >&2
   exit 1
+}
+
+overwriting() {
+  [[ "$overwrite" == *" $1 "* ]]
 }
 
 blob() {
@@ -57,7 +65,7 @@ copy_blob() {
       echo "$name: already copied"
       return
     fi
-    ((overwrite)) || die "$url differs from Azure's. If Azure's is the one to keep, re-run with --overwrite."
+    overwriting "$name" || die "$url differs from Azure's. If Cloud Run has been used, overwriting it loses everything logged there since. If Azure's is still the one to keep, re-run with --overwrite $name."
     printf %s "${data%x}" | gcloud storage cp - "$url"
   else
     printf %s "${data%x}" | gcloud storage cp - "$url" --if-generation-match=0
@@ -78,7 +86,7 @@ copy_secret() {
       echo "$name: already copied"
       return
     fi
-    ((overwrite)) || die "$name already has a different value. If Key Vault's is the one to keep, re-run with --overwrite."
+    overwriting "$name" || die "$name already has a different value. If Key Vault's is the one to keep, re-run with --overwrite $name."
   fi
   printf %s "$value" | gcloud secrets versions add "$name" --project "$project" --data-file=-
   echo "$name: copied"

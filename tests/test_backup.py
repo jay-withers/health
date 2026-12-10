@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import pathlib
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -19,6 +21,7 @@ from health.model import Log
 OWNER = x25519.Identity.generate()
 DRILL = x25519.Identity.generate()
 BUCKET = "test-backups"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 MID_MONTH = datetime(2026, 11, 15, 2, 30, 5, tzinfo=UTC)
 DAILY = "daily/health/2026-11-15T023005Z/gymlog.json.age"
@@ -94,6 +97,17 @@ def test_copies_the_log_encrypted_and_the_owner_can_decrypt_it(configured, r2, a
     sealed = r2.objects[DAILY]
     assert a_log not in sealed
     assert pyrage.decrypt(sealed, [OWNER]) == a_log
+
+
+def test_the_missed_backup_alert_counts_the_line_a_successful_run_logs(
+    configured, r2, a_log, caplog
+):
+    caplog.set_level(logging.INFO)
+    assert backup.run(client=r2, now=MID_MONTH) == 0
+
+    terraform = (ROOT / "terraform/main.monitoring.tf").read_text()
+    (counted,) = re.findall(r'jsonPayload\.message="([^"]+)"', terraform)
+    assert counted in [r.getMessage() for r in caplog.records if r.name == "appkit.backup"]
 
 
 def test_the_drill_key_decrypts_it_too(configured, r2, a_log):

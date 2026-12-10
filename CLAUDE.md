@@ -130,8 +130,9 @@ versioned. It is the one resource here whose contents cannot be reconstructed.
   script is **shared verbatim** with `market-agent`, `repo-agent`,
   `terraform-root-aks`, `azure-landingzone` and `github-repos` — a change here
   should be re-copied there rather than allowed to diverge.
-- Variables split by whether they must be supplied: `variables.required.tf` (only
-  `environment`) and `variables.optional.tf` (everything with a default).
+- Variables split by whether they must be supplied: `variables.required.tf`
+  (`environment`, `project_id`, `alert_email_address`) and
+  `variables.optional.tf` (everything with a default).
 - Names are `health`, `health-<job>` and `<project_id>-log`. No random suffix.
 - `terraform/tests/` holds `terraform test` runs against a mocked provider,
   which `ci-terraform` runs. A check a plan can make belongs there.
@@ -318,8 +319,10 @@ README's Backups section covers setup and restoring.
 - The R2 keys and the drill key are in `selfcheck.BACKUP_SECRETS`, checked
   only in the job given `BACKUP_BUCKET`. Set them before the first release
   that has the job, or its selfcheck fails the smoke test and rolls back.
-- A backup that never runs is caught by its own alert: no successful
-  `health-backup` execution in 25 hours.
+- A backup that never runs is caught by its own alert: no `backup: all
+  documents copied and verified` line from `health-backup` in 25 hours. Not an
+  execution count, which smoke's runs also reset. Rewording that line in appkit
+  breaks the alert's filter (`tests/test_backup.py` catches it).
 
 ## Decisions not to re-litigate
 

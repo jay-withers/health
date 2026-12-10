@@ -160,12 +160,51 @@ def test_a_different_log_already_there_is_not_replaced(clouds):
     assert clouds.objects()["gymlog.json"] == "logged on Cloud Run"
 
 
-def test_overwrite_replaces_what_differs(clouds):
-    (clouds.root / "objects" / "gymlog.json").write_text("stale")
-    (clouds.root / "secrets" / "APP-PASSCODE").write_text("stale")
-    assert clouds.run("--overwrite").returncode == 0
-    assert clouds.objects()["gymlog.json"] == LOG
-    assert clouds.secrets()["APP-PASSCODE"] == clouds.azure["secrets"]["APP-PASSCODE"]
+def _stale(clouds, *names: str) -> None:
+    for name in names:
+        where = "secrets" if name in SECRETS else "objects"
+        (clouds.root / where / name).write_text("stale")
+
+
+def test_overwrite_replaces_only_what_is_named(clouds):
+    """Fixing one secret must not roll the live log back to Azure's copy."""
+    _stale(clouds, "gymlog.json", "chat.json", "APP-PASSCODE", "RESEND-API-KEY")
+    result = clouds.run("--overwrite", "APP-PASSCODE")
+    assert result.returncode != 0
+    assert clouds.objects()["gymlog.json"] == "stale"
+    assert not any("cp" in c for c in clouds.writes())
+
+
+def test_overwrite_can_be_repeated(clouds):
+    names = ("gymlog.json", "chat.json", "APP-PASSCODE", "RESEND-API-KEY")
+    _stale(clouds, *names)
+    result = clouds.run(*(a for name in names for a in ("--overwrite", name)))
+    assert result.returncode == 0, result.stderr
+    assert clouds.objects() == {"gymlog.json": LOG, "chat.json": CHAT}
+    assert clouds.secrets() == clouds.azure["secrets"]
+
+
+@pytest.mark.parametrize("name", ["gymlog.json", "chat.json"])
+def test_a_differing_document_says_what_overwriting_it_loses(clouds, name):
+    _stale(clouds, name)
+    result = clouds.run()
+    assert f"--overwrite {name}" in result.stderr
+    assert "loses" in result.stderr
+    assert "Cloud Run" in result.stderr
+
+
+def test_a_differing_secret_names_the_flag_for_it_alone(clouds):
+    _stale(clouds, "APP-PASSCODE")
+    assert "--overwrite APP-PASSCODE" in clouds.run().stderr
+
+
+@pytest.mark.parametrize(
+    "args", [("--overwrite",), ("--overwrite", "gymlog"), ("--overwrite", ""), ("gymlog.json",)]
+)
+def test_overwrite_needs_the_name_of_something_it_copies(clouds, args):
+    (clouds.root / "calls.jsonl").touch()
+    assert clouds.run(*args).returncode == 2
+    assert clouds.calls() == []
 
 
 def test_a_failed_download_uploads_nothing(clouds):

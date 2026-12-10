@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 
+from .. import telemetry
 from ..settings import secret, settings
 from . import deps, routes
 
@@ -112,4 +113,6 @@ def create_app() -> FastAPI:
     return app
 
 
+# Here as well as in `main()`: `--reload` serves from a child that only imports this.
+telemetry.configure()
 app = create_app()

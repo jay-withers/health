@@ -16,4 +16,5 @@ variable "project_id" {
 variable "alert_email_address" {
   description = "Where monitoring alerts are emailed. Not committed: CI reads it from the TF_VAR_ALERT_EMAIL_ADDRESS variable on the `dev` environment; a local plan needs TF_VAR_alert_email_address exported."
   type        = string
+  sensitive   = true
 }

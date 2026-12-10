@@ -280,7 +280,7 @@ Everything is in the `jaywithers-health-dev` project, in europe-west1:
 - **Images stay on GHCR**, pulled through gcp-landingzone's Artifact Registry
   proxy.
 - **Monitoring** is Cloud Logging and Cloud Monitoring: email alerts for a
-  failed job run, a crashed container, and no successful backup in 25 hours.
+  failed job run, a crashed container, and no verified backup in 25 hours.
 - **Server-rendered Jinja2**, no build step, no SPA, one image.
 - **A passcode, then a signed cookie** valid for thirty days.
 
@@ -445,8 +445,8 @@ Ordering-sensitive:
    `DEEPSEEK-API-KEY`, `GARMIN-EMAIL`, `GARMIN-PASSWORD`, `RESEND-API-KEY`,
    `INSIGHT-EMAIL-TO`, and the backup's `R2-ACCESS-KEY-ID`,
    `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY` (see
-   [Backups](#backups)). Moving from Azure instead,
-   `scripts/migrate-from-azure.sh` copies them along with the log.
+   [Backups](#backups)). **Moving from Azure, follow
+   [Moving from Azure](#moving-from-azure) instead of steps 4 to 7.**
 5. **The GHCR package must be public**: there is no pull secret.
 6. Run `cd-publish` with a release tag. Until then the service serves the
    placeholder and the jobs do nothing.
@@ -455,18 +455,61 @@ Ordering-sensitive:
 
 ### Moving from Azure
 
-Once, on a machine logged in to both (`az login`, `gcloud auth login`), after
-the apply and **before** the first `cd-publish`, or the app starts an empty log:
+Once, in this order. Setting the secrets by hand and deploying without
+migrating gives an **empty log, and the selfcheck still passes**, so nothing
+says the history is missing.
+
+1. **Apply**: run `cd-terraform` from the Actions tab. Azure keeps serving.
+2. **Stop Azure writing**, so nothing is logged there after the copy. The app is
+   down from here until DNS moves.
+
+   ```bash
+   az containerapp ingress disable -g rg-gymlog-dev -n ca-gymlog-dev
+   for job in insight garmin backup; do
+     # 31 February never comes: scheduled jobs have no off switch.
+     az containerapp job update -g rg-gymlog-dev -n "caj-gymlog-dev-$job" --cron-expression "0 0 31 2 *"
+   done
+   ```
+
+3. **Migrate**, on a machine logged in to both (`az login`, `gcloud auth login`):
+
+   ```bash
+   scripts/migrate-from-azure.sh
+   ```
+
+   It copies `gymlog.json`, `chat.json` and every Key Vault secret by pipe,
+   checks each document byte for byte, and can be re-run. It replaces something
+   that differs only when named, as in `--overwrite APP-PASSCODE` (repeatable).
+   **Overwriting `gymlog.json` or `chat.json` after Cloud Run has been used
+   loses what was logged there.** The Garmin session stays behind.
+4. **Deploy**: make the GHCR package public if it isn't, then run `cd-publish`
+   with the release tag.
+5. **DNS**: point the `health` record at `ghs.googlehosted.com`. TLS errors for
+   up to an hour are expected. Everyone signs in again, because the cookie is
+   now `health_session`, and an unsaved draft on a phone under the old name is
+   lost.
+
+**Rolling back to Azure.** What is already running there keeps running, but once
+this change is merged no tag can be deployed to Azure without reverting it
+first. Anything logged on Cloud Run stays in the Google bucket. Point the DNS
+record back, then:
 
 ```bash
-scripts/migrate-from-azure.sh
+az containerapp ingress enable -g rg-gymlog-dev -n ca-gymlog-dev --type external --target-port 8000 --transport auto
+# Disabling ingress drops the custom domain, so bind it again.
+az containerapp hostname add -g rg-gymlog-dev -n ca-gymlog-dev --hostname health.jaywithers.uk
+az containerapp hostname bind -g rg-gymlog-dev -n ca-gymlog-dev --hostname health.jaywithers.uk \
+  --certificate health-jaywithers-uk \
+  --environment "$(az containerapp show -g rg-gymlog-dev -n ca-gymlog-dev --query properties.environmentId -o tsv)"
+az containerapp job update -g rg-gymlog-dev -n caj-gymlog-dev-insight --cron-expression "0 20 * * SUN"
+az containerapp job update -g rg-gymlog-dev -n caj-gymlog-dev-garmin --cron-expression "0 9 * * *"
+az containerapp job update -g rg-gymlog-dev -n caj-gymlog-dev-backup --cron-expression "30 2 * * *"
 ```
 
-It copies `gymlog.json`, `chat.json` and every Key Vault secret by pipe, checks
-each document byte for byte, and can be re-run; `--overwrite` replaces anything
-that differs (after logging more on Azure, say). The Garmin session stays
-behind. Everyone signs in again afterwards, because the cookie is now
-`health_session`, and an unsaved draft on a phone under the old name is lost.
+**Later, in github-repos:** removing `state_consumers["gym-log"]` also removes
+`TF_VAR_ALERT_EMAIL_ADDRESS`, which `cd-terraform` here needs. Set
+`operator_variables = true` on `pipeline_environments["health"]` in that same
+change.
 
 ## Backups
 

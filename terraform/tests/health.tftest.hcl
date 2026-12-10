@@ -92,3 +92,25 @@ run "each_job_runs_on_its_cron_and_the_placeholder_exits" {
     error_message = "the email links to the custom domain"
   }
 }
+
+run "the_backup_alert_watches_a_line_only_a_real_backup_logs" {
+  command = plan
+
+  assert {
+    condition     = strcontains(google_logging_metric.backup_succeeded.filter, "resource.labels.job_name=\"health-backup\"")
+    error_message = "only the backup job's lines count"
+  }
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.backup_missing.conditions[0].condition_prometheus_query_language[0].query, "logging_googleapis_com:user_${google_logging_metric.backup_succeeded.name}{")
+    error_message = "an execution count is also reset by smoke's selfcheck and placeholder runs"
+  }
+}
+
+run "the_alert_address_stays_out_of_the_plan" {
+  command = plan
+
+  assert {
+    condition     = issensitive(google_monitoring_notification_channel.email.labels["email_address"])
+    error_message = "plans of this public repo are posted on PRs"
+  }
+}

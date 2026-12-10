@@ -9,8 +9,12 @@ IMAGE_TAG_EXPLICIT := $(filter-out file,$(origin IMAGE_TAG))
 TF_OUTPUT = terraform -chdir=$(TF_DIR) output -raw
 TF_INIT = terraform -chdir=$(TF_DIR) init -reconfigure -backend-config=backends/$(ENV).hcl
 GCP_WHERE = --project "$$($(TF_OUTPUT) project_id)" --region "$$($(TF_OUTPUT) region)"
-# The deployed log, for the targets that run the CLI here against it.
-LIVE = GCP_PROJECT="$$($(TF_OUTPUT) project_id)" STATE_BUCKET="$$($(TF_OUTPUT) state_bucket)"
+# The deployed log, for the targets that run the CLI here against it. Without both
+# values the CLI would quietly work on the local file, so the recipe stops.
+LIVE = project="$$($(TF_OUTPUT) project_id)" && bucket="$$($(TF_OUTPUT) state_bucket)" \
+	&& [ -n "$$project" ] && [ -n "$$bucket" ] \
+	|| { echo "error: no project_id and state_bucket from terraform output (make init)" >&2; exit 1; }; \
+	GCP_PROJECT="$$project" STATE_BUCKET="$$bucket"
 
 .DEFAULT_GOAL := help
 

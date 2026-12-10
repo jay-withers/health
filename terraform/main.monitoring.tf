@@ -56,6 +56,22 @@ resource "google_monitoring_alert_policy" "service_crashed" {
   }
 }
 
+# The line only a real backup logs. An execution count is also reset by smoke's selfcheck
+# and by the placeholder image, which succeed without copying anything.
+resource "google_logging_metric" "backup_succeeded" {
+  name   = "health_backup_succeeded"
+  filter = <<-EOT
+    resource.type="cloud_run_job"
+    resource.labels.job_name="${local.job_names.backup}"
+    jsonPayload.message="backup: all documents copied and verified"
+  EOT
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+  }
+}
+
 # A job that never runs fails nothing, so the backup is also watched for silence.
 # PromQL because a metric-absence condition can't look back more than 23.5 hours.
 resource "google_monitoring_alert_policy" "backup_missing" {
@@ -67,8 +83,11 @@ resource "google_monitoring_alert_policy" "backup_missing" {
     display_name = "No successful ${local.job_names.backup} run"
 
     condition_prometheus_query_language {
-      query               = "absent_over_time(run_googleapis_com:job_completed_execution_count{monitored_resource=\"cloud_run_job\",job_name=\"${local.job_names.backup}\",result=\"succeeded\"}[25h])"
+      # `or vector(0)` covers no series at all, which is how a dead job looks.
+      query               = "(max(max_over_time(logging_googleapis_com:user_${google_logging_metric.backup_succeeded.name}{monitored_resource=\"cloud_run_job\"}[25h])) or vector(0)) < 1"
       evaluation_interval = "900s"
+      # A new log-based metric isn't known to Monitoring until it has counted something.
+      disable_metric_validation = true
     }
   }
 }

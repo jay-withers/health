@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -91,3 +94,24 @@ def test_the_chatty_loggers_are_quietened(configure, monkeypatch):
     configure()
     for name in ("httpx", "httpcore", "google.auth", "urllib3"):
         assert logging.getLogger(name).level == logging.WARNING
+
+
+def test_a_process_that_only_imports_the_app_logs_as_json(tmp_path):
+    """`--reload` serves from a child that never runs `main()`."""
+    code = (
+        "import logging, health.api.main;"
+        "logging.getLogger('health').info('from the app');"
+        "logging.getLogger('uvicorn.error').info('from the server')"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**os.environ, "K_SERVICE": "health", "LOG_LEVEL": "INFO"},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=60,
+        check=True,
+    )
+    lines = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [line["message"] for line in lines] == ["from the app", "from the server"]

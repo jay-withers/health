@@ -78,7 +78,15 @@ OUTPUTS = {
 STUBS = {
     "terraform": """
 if "output" in sys.argv:
-    sys.stdout.write(OUTPUTS[sys.argv[-1]])
+    if sys.argv[-1] == os.environ.get("STUB_FAIL_OUTPUT"):
+        sys.exit("Error: Output not found")
+    if sys.argv[-1] != os.environ.get("STUB_EMPTY_OUTPUT"):
+        sys.stdout.write(OUTPUTS[sys.argv[-1]])
+""",
+    "uv": """
+record()
+with open(os.environ["STUB_UV_ENV"], "w") as f:
+    json.dump({k: os.environ.get(k) for k in ("GCP_PROJECT", "STATE_BUCKET")}, f)
 """,
     "gcloud": """
 record()
@@ -101,6 +109,7 @@ def stubs(tmp_path: pathlib.Path):
     """`make` with terraform, gcloud and curl stubbed; `.calls()` is what they were run as."""
     log = tmp_path / "calls.jsonl"
     smoke_args = tmp_path / "smoke-args"
+    uv_env = tmp_path / "uv-env.json"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     prelude = (
@@ -117,9 +126,15 @@ def stubs(tmp_path: pathlib.Path):
 
     class Stubs:
         smoke = smoke_args
+        uv = uv_env
 
         def make(
-            self, *args: str, live_image: str = "", check: bool = True
+            self,
+            *args: str,
+            live_image: str = "",
+            check: bool = True,
+            fail_output: str = "",
+            empty_output: str = "",
         ) -> subprocess.CompletedProcess[str]:
             env = {
                 k: v
@@ -129,6 +144,9 @@ def stubs(tmp_path: pathlib.Path):
             env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
             env["STUB_LIVE_IMAGE"] = live_image
             env["STUB_SMOKE_ARGS"] = str(smoke_args)
+            env["STUB_UV_ENV"] = str(uv_env)
+            env["STUB_FAIL_OUTPUT"] = fail_output
+            env["STUB_EMPTY_OUTPUT"] = empty_output
             return subprocess.run(
                 ["make", "--no-print-directory", *args],
                 cwd=ROOT,
@@ -252,6 +270,29 @@ def test_the_workflows_that_sign_in_to_a_cloud_choose_gcp(workflow: str) -> None
     callers = re.findall(r"(?:terraform-deploy|terraform-unlock|container-apps-deploy)\.yml@", text)
     assert callers
     assert text.count("cloud: gcp") == len(callers)
+
+
+# --- the targets that run the CLI against the deployed log --------------------
+
+LIVE = (("import", "FILE=log.xlsx"), ("show",), ("insight",), ("garmin-sync",))
+
+
+@pytest.mark.parametrize("args", LIVE, ids=lambda a: a[0])
+def test_a_live_target_runs_against_the_deployed_bucket(stubs, args) -> None:
+    stubs.make(*args)
+    assert json.loads(stubs.uv.read_text()) == {
+        "GCP_PROJECT": "stub-project",
+        "STATE_BUCKET": "stub-bucket",
+    }
+
+
+@pytest.mark.parametrize("args", LIVE, ids=lambda a: a[0])
+@pytest.mark.parametrize("how", ["fail_output", "empty_output"])
+@pytest.mark.parametrize("output", ["project_id", "state_bucket"])
+def test_a_live_target_never_falls_back_to_the_local_file(stubs, args, how, output) -> None:
+    result = stubs.make(*args, check=False, **{how: output})
+    assert result.returncode != 0
+    assert stubs.calls() == []
 
 
 # --- the secrets -------------------------------------------------------------
