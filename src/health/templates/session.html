@@ -42,13 +42,14 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   {% endif %}
 
   {% if card.suggestion %}
+    {% set hold = (card.suggestion.stalled or card.suggestion.struggled) and not rec %}
     {% if e.rep_range_label %}
-    <div class="target {% if card.suggestion.stalled and not rec %}stalled{% endif %}">
+    <div class="target {% if hold %}stalled{% endif %}">
       Target <b>{{ e.rep_range_label }} reps</b>
       {% if e.rest_label %}<span class="aside">· {{ e.rest_label }} rest</span>{% endif %}
     </div>
     {% endif %}
-    {% if card.suggestion.stalled and not rec %}
+    {% if hold %}
     <div class="reason stalled">{{ card.suggestion.reason }}</div>
     {% endif %}
 
@@ -79,6 +80,16 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
       </div>
       {% endfor %}
     </div>
+    <label class="tick">
+      <input type="checkbox" name="struggled_{{ card.index }}" value="1"
+             {% if card.refused %}data-saved="{{ 1 if rec and rec.struggled else '' }}"{% endif %}
+             {% if (card.typed.get('struggled_%d' % card.index) if card.refused else rec and rec.struggled) %}checked{% endif %}> Struggled with this
+    </label>
+    {% if e.is_cable %}
+    <label class="slot" for="height_{{ card.index }}" style="display:block;margin-top:10px">Rope height</label>
+    <input type="text" id="height_{{ card.index }}"
+           {{ box(card, 'height_%d' % card.index, card.height) }} autocomplete="off">
+    {% endif %}
     {# Prefilled with the current note, so saving the card re-posts it as-is,
        and editing or clearing it replaces it - it lasts until overwritten. #}
     <label class="slot" for="note_{{ card.index }}" style="display:block;margin-top:10px">Note for next time</label>

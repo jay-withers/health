@@ -164,3 +164,11 @@ def test_a_seeded_log_loads_back_through_the_store():
     assert loaded == sample_log(date.today())
     # A local file has no ETag; that is the signal `store.save` keys off.
     assert etag is None
+
+
+def test_it_shows_a_rope_height_and_a_struggled_lift(log):
+    block = log.current_block
+    assert log.cable_heights
+    day = block.days["B"]
+    last = [log.last_entry(e.name) for e in day.exercises]
+    assert any(found and found[0].struggled for found in last)

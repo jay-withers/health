@@ -5,6 +5,7 @@ and drop back to the bottom of it.
 
     every set at or above the top of the range   -> add `increment`, back to rep_low
     any set below the bottom of the range        -> hold, and say so
+    marked as a struggle                         -> hold, no extra rep
     otherwise                                    -> hold, one more rep
 
 The weakest set decides (`min()`), so a strong first set can't hide two short ones.
@@ -28,6 +29,7 @@ class Suggestion:
     last: Entry | None = None
     last_date: str = ""
     stalled: bool = False
+    struggled: bool = False
 
     @property
     def weight_label(self) -> str:
@@ -51,6 +53,19 @@ def suggest(
     weight = max(s.weight for s in last.sets)
     weakest = min(reps)
 
+    load = f"{weight:g}kg" if weight else "bodyweight"
+
+    # Below the range it is a stall either way, handled further down.
+    if last.struggled and weakest >= exercise.rep_low:
+        return Suggestion(
+            weight=weight,
+            reps=min(weakest, exercise.rep_high),
+            reason=f"You struggled last time \u2014 stay at {load}",
+            last=last,
+            last_date=last_date,
+            struggled=True,
+        )
+
     if weakest >= exercise.rep_high:
         # To the gram, or 7.6 + 0.1 comes out as 7.699999...
         heavier = round(weight + exercise.increment, 3)
@@ -63,14 +78,16 @@ def suggest(
         )
 
     if weakest < exercise.rep_low:
-        load = f"{weight:g}kg" if weight else "bodyweight"
+        short = f"dropped to {weakest}"
+        why = f"You struggled last time and {short}" if last.struggled else f"{short} last time"
         return Suggestion(
             weight=weight,
             reps=exercise.rep_low,
-            reason=f"dropped to {weakest} last time, below {exercise.rep_low} — stay at {load}",
+            reason=f"{why}, below {exercise.rep_low} — stay at {load}",
             last=last,
             last_date=last_date,
             stalled=True,
+            struggled=last.struggled,
         )
 
     target = min(weakest + 1, exercise.rep_high)

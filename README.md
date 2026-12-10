@@ -30,6 +30,7 @@ without acting on:
 | --- | --- |
 | every set at or above the top of the range | add the exercise's increment, back to the bottom of the range |
 | any set below the bottom of the range | hold the weight, and say so |
+| you ticked **Struggled with this** | hold the weight, no extra rep |
 | anything else | hold the weight, one more rep |
 
 The **weakest** set decides, not the average — a strong first set hiding two that
@@ -69,7 +70,7 @@ The other tiles on `/strength`:
 
 - **The training days** (`/session/<day>`), the next one first and highlighted,
   then **Manual**. On a session's card, a stalled exercise says why, in the same
-  words as Strength insights.
+  words as Strength insights, and one you struggled with last time says so.
 - **Recent sessions** (`/sessions`): the last eight sessions, newest first,
   with their day, muscles trained, exercises and sets. Each date opens
   `/sessions/view?date=<date>&day=<day>`: every exercise in the order logged,
@@ -90,8 +91,8 @@ are gone: `/history?slot=<slot>` and `/history/<slot>` redirect to that
 muscle's list, and a bare `/history` to `/exercises`.
 
 The current block can be edited in place at `/block/edit`: its name, start
-date and length, and each exercise's name, sets, rep range, rest, increment
-and starting weight. It keeps its id, which is what logged sessions reference,
+date and length, and each exercise's name, sets, rep range, rest, increment,
+starting weight and Cable tick. It keeps its id, which is what logged sessions reference,
 so editing never touches what was lifted. Renaming a movement restarts its
 weight suggestions, the same as swapping it in a new block, because
 suggestions follow the exercise name. Adding or removing exercises or days is
@@ -104,6 +105,18 @@ thing in an otherwise append-only log (`Log.exercise_notes`), because it's a
 reminder, not a record of what happened. It's keyed by exercise name, like
 weight suggestions, so a renamed exercise starts without one. A note can be
 saved on its own, before any sets, without starting a session.
+
+A cable exercise's card also has a **Rope height** box, which works like the
+note: keyed by exercise name, prefilled until a save changes it, removed when
+cleared, and savable before any sets (`Log.cable_heights`). Which exercises
+are cable ones is the **Cable** tick in **Edit block**; until you change it,
+a name containing "cable" or "rope" is ticked. A new block keeps the choice
+for an exercise whose name stays the same.
+
+**Struggled with this** marks that exercise in that session only. The next
+card for it says to stay at that weight, even in a new block, and neither
+weight nor reps go up. It needs sets to go with it, and doesn't by itself make
+a lift stalled in Strength insights.
 
 Each set is a row of two boxes, reps then weight, and each box shows its
 unit (`reps`, `kg`) inside it on the right, so a block's first session,
@@ -342,7 +355,7 @@ make run          # http://localhost:8000 (PORT=8001 for another), passcode "loc
 no block, and therefore no session screen, no suggestions and no history — the
 one state with least to look at. The sample carries a block part-way through and
 five sessions chosen to put every card into a different state (climbing inside
-the range, ready to add weight, stalled below it, and never logged), so a change
+the range, ready to add weight, stalled below it, struggled with, and never logged), so a change
 to the session screen can be seen rather than imagined. The same sample also
 seeds an achievement, a goal in each of active/achieved, a condition in each of
 active/resolved, food and drinks at several frequencies (one with a start

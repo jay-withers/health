@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from health.model import Exercise
+from health.model import Entry, Exercise
 from health.progression import suggest
 
 from .factories import entry, exercise
@@ -105,6 +108,29 @@ def test_weight_label_does_not_show_a_trailing_zero():
     assert got.weight_label == "55"
 
 
+def struggled(*reps_weights: tuple[int, float]) -> Entry:
+    return replace(entry("Cable Flyes", "chest", *reps_weights), struggled=True)
+
+
+@pytest.mark.parametrize(("reps", "target"), [(12, 12), (14, 12), (11, 11), (10, 10)])
+def test_a_struggled_session_earns_no_more_weight_or_reps(reps: int, target: int):
+    got = suggest(exercise(), struggled((reps, 40.0), (reps, 40.0)))
+    assert got is not None
+    assert (got.weight, got.reps) == (40.0, target)
+    assert got.struggled
+    assert not got.stalled
+    assert got.reason == "You struggled last time \u2014 stay at 40kg"
+
+
+def test_a_struggle_below_the_range_is_still_a_stall():
+    got = suggest(exercise(), struggled((8, 0.0)))
+    assert got is not None
+    assert got.stalled and got.struggled
+    assert got.reason == (
+        "You struggled last time and dropped to 8, below 10 \u2014 stay at bodyweight"
+    )
+
+
 # --- properties -----------------------------------------------------------------
 
 
@@ -155,6 +181,16 @@ def test_load_goes_up_exactly_when_every_set_tops_the_range(
     assert got is not None
     assert (got.weight > max(w for _, w in sets)) == (weakest >= ex.rep_high)
     assert got.stalled == (weakest < ex.rep_low)
+
+
+@given(exercises(), SETS)
+def test_a_struggle_never_raises_the_weight_or_the_reps(
+    ex: Exercise, sets: list[tuple[int, float]]
+):
+    got = suggest(ex, struggled(*sets))
+    assert got is not None
+    assert got.weight == max(w for _, w in sets)
+    assert ex.rep_low <= got.reps <= max(ex.rep_low, min(r for r, _ in sets))
 
 
 @given(exercises(), SETS, st.data())
