@@ -5,13 +5,16 @@ IMAGE_REGISTRY ?= ghcr.io/jay-withers/health
 IMAGE_TAG ?= $(shell git rev-parse --short HEAD)
 # `file` means the ?= default fired rather than the caller passing one.
 IMAGE_TAG_EXPLICIT := $(filter-out file,$(origin IMAGE_TAG))
-# Release images up to v0.51.2 predate the rename and live under the old name.
-LEGACY_IMAGE := ghcr.io/jay-withers/gym-log/gymlog
-LAST_LEGACY_TAG := v0.51.2
-IS_LEGACY_TAG = $(shell echo '$(IMAGE_TAG)' | grep -qE '^v[0-9]' \
-	&& [ "$$(printf '%s\n' $(LAST_LEGACY_TAG) '$(IMAGE_TAG)' | sort -V | tail -n 1)" = $(LAST_LEGACY_TAG) ] \
-	&& echo yes)
-IMAGE = $(if $(IS_LEGACY_TAG),$(LEGACY_IMAGE),$(IMAGE_REGISTRY)/health)
+
+TF_OUTPUT = terraform -chdir=$(TF_DIR) output -raw
+TF_INIT = terraform -chdir=$(TF_DIR) init -reconfigure -backend-config=backends/$(ENV).hcl
+GCP_WHERE = --project "$$($(TF_OUTPUT) project_id)" --region "$$($(TF_OUTPUT) region)"
+# The deployed log, for the targets that run the CLI here against it. Without both
+# values the CLI would quietly work on the local file, so the recipe stops.
+LIVE = project="$$($(TF_OUTPUT) project_id)" && bucket="$$($(TF_OUTPUT) state_bucket)" \
+	&& [ -n "$$project" ] && [ -n "$$bucket" ] \
+	|| { echo "error: no project_id and state_bucket from terraform output (make init)" >&2; exit 1; }; \
+	GCP_PROJECT="$$project" STATE_BUCKET="$$bucket"
 
 .DEFAULT_GOAL := help
 
@@ -46,23 +49,21 @@ lint: ## Run every pre-commit hook against every file
 run: ## Serve locally on PORT (default 8000) against a local log file
 	APP_PASSCODE=$${APP_PASSCODE:-local} uv run health serve --reload --port "$(or $(PORT),8000)"
 
-# STATE_CONTAINER_URL is cleared so this never overwrites the real log.
+# STATE_BUCKET is cleared so this never overwrites the real log.
 seed: ## Write a sample log to the local file (FORCE=1 replaces an existing one)
-	@STATE_CONTAINER_URL= uv run health seed $(if $(FORCE),--force,) || { \
+	@STATE_BUCKET= uv run health seed $(if $(FORCE),--force,) || { \
 		echo "hint: make seed FORCE=1   # replaces the existing local log" >&2; \
 		exit 1; }
 
-# Against the real blob: needs Storage Blob Data Contributor on the container.
+# Against the real bucket, as your own `gcloud auth application-default login`.
 import: ## Import a block from an .xlsx (FILE=path, NAME=label)
 	@if [ -z "$(FILE)" ]; then echo "error: pass FILE=/path/to/Gym_3.xlsx" >&2; exit 1; fi
-	STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)" \
-		uv run health import "$(FILE)" --name "$(NAME)"
+	$(LIVE) uv run health import "$(FILE)" --name "$(NAME)"
 
 show: ## Print the deployed training log as JSON
-	STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)" \
-		uv run health show
+	$(LIVE) uv run health show
 
-# Container Apps runs amd64 only; an arm64 image crash-loops with exec format error.
+# Cloud Run runs amd64 only; an arm64 image fails with exec format error.
 build: ## Build the image for linux/amd64 (set IMAGE_TAG, defaults to the git SHA)
 	docker buildx build --platform linux/amd64 --load \
 		-t $(IMAGE_REGISTRY)/health:$(IMAGE_TAG) .
@@ -72,104 +73,81 @@ push: ## Push the image to ghcr.io (needs write:packages)
 	docker push $(IMAGE_REGISTRY)/health:$(IMAGE_TAG)
 
 # No default tag: the local SHA may never have been pushed.
-deploy: ## Roll an image tag onto the app and every job (IMAGE_TAG required)
+deploy: ## Roll an image tag onto the service and every job (IMAGE_TAG required)
 	@if [ -z "$(IMAGE_TAG_EXPLICIT)" ]; then \
 		echo "error: pass a tag explicitly, e.g. make deploy IMAGE_TAG=v0.1.0" >&2; exit 1; fi
 	@case "$(IMAGE_TAG)" in latest|main|unset) \
-		echo "error: $(IMAGE_TAG) is a moving tag. Container Apps only creates a revision when the template changes, so re-pushing one deploys nothing and reports success." >&2; exit 1;; esac
-	terraform -chdir=$(TF_DIR) init -reconfigure -backend-config=backends/$(ENV).hcl
-	az containerapp update \
-		--name "$$(terraform -chdir=$(TF_DIR) output -raw container_app_name)" \
-		--resource-group "$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)" \
-		--image $(IMAGE):$(IMAGE_TAG) \
-		--set-env-vars IMAGE_TAG=$(IMAGE_TAG) \
-		STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)"
-	az containerapp job update \
-		--name "$$(terraform -chdir=$(TF_DIR) output -raw container_app_job_name)" \
-		--resource-group "$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)" \
-		--image $(IMAGE):$(IMAGE_TAG) \
-		--set-env-vars IMAGE_TAG=$(IMAGE_TAG) \
-		STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)" \
-		INSIGHT_EMAIL_FROM="$$(terraform -chdir=$(TF_DIR) output -raw insight_email_from)" \
-		PUBLIC_URL="$$(terraform -chdir=$(TF_DIR) output -raw public_url)"
-	az containerapp job update \
-		--name "$$(terraform -chdir=$(TF_DIR) output -raw container_app_job_garmin_name)" \
-		--resource-group "$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)" \
-		--image $(IMAGE):$(IMAGE_TAG) \
-		--set-env-vars IMAGE_TAG=$(IMAGE_TAG) \
-		STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)"
-	az containerapp job update \
-		--name "$$(terraform -chdir=$(TF_DIR) output -raw container_app_job_backup_name)" \
-		--resource-group "$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)" \
-		--image $(IMAGE):$(IMAGE_TAG) \
-		--set-env-vars IMAGE_TAG=$(IMAGE_TAG) \
-		STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)" \
-		BACKUP_BUCKET="$$(terraform -chdir=$(TF_DIR) output -raw backup_bucket)" \
-		BACKUP_R2_ENDPOINT="$$(terraform -chdir=$(TF_DIR) output -raw backup_r2_endpoint)" \
-		BACKUP_AGE_RECIPIENT="$$(terraform -chdir=$(TF_DIR) output -raw backup_age_recipient)"
+		echo "error: $(IMAGE_TAG) is a moving tag, so a rollback couldn't say what was live." >&2; exit 1;; esac
+	$(TF_INIT)
+	gcloud run services update "$$($(TF_OUTPUT) service_name)" $(GCP_WHERE) \
+		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
+		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket)"
+	gcloud run jobs update "$$($(TF_OUTPUT) job_insight_name)" $(GCP_WHERE) \
+		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
+		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),INSIGHT_EMAIL_FROM=$$($(TF_OUTPUT) insight_email_from),PUBLIC_URL=$$($(TF_OUTPUT) public_url)"
+	gcloud run jobs update "$$($(TF_OUTPUT) job_garmin_name)" $(GCP_WHERE) \
+		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
+		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket)"
+	gcloud run jobs update "$$($(TF_OUTPUT) job_backup_name)" $(GCP_WHERE) \
+		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
+		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),BACKUP_BUCKET=$$($(TF_OUTPUT) backup_bucket),BACKUP_R2_ENDPOINT=$$($(TF_OUTPUT) backup_r2_endpoint),BACKUP_AGE_RECIPIENT=$$($(TF_OUTPUT) backup_age_recipient)"
 
-# Empty while the app still runs Terraform's placeholder image.
-deployed-tag: ## Print the image tag live on the app
-	@terraform -chdir=$(TF_DIR) init -reconfigure -backend-config=backends/$(ENV).hcl >/dev/null
-	@az containerapp show \
-		--name "$$(terraform -chdir=$(TF_DIR) output -raw container_app_name)" \
-		--resource-group "$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)" \
-		--query 'properties.template.containers[0].image' -o tsv \
-		| sed -n -e 's|^$(IMAGE_REGISTRY)/health:||p' -e 's|^$(LEGACY_IMAGE):||p'
+# Empty while the service still runs Terraform's placeholder image.
+deployed-tag: ## Print the image tag live on the service
+	@$(TF_INIT) >/dev/null
+	@gcloud run services describe "$$($(TF_OUTPUT) service_name)" $(GCP_WHERE) \
+		--format='value(spec.template.spec.containers[0].image)' \
+		| sed -n "s|^$$($(TF_OUTPUT) image_repository):||p"
 
-# The shared smoke.sh, at the commit cd-publish pins the deploy workflow to.
+# The shared script, at the commit cd-publish pins the deploy workflow to.
 WORKFLOWS_SHA = $(shell sed -n 's|.*container-apps-deploy\.yml@\([0-9a-f]\{40\}\).*|\1|p' .github/workflows/cd-publish.yml | head -n 1)
-SMOKE_SH_URL = https://raw.githubusercontent.com/jay-withers/workflows/$(WORKFLOWS_SHA)/scripts/smoke.sh
+SMOKE_SH_URL = https://raw.githubusercontent.com/jay-withers/workflows/$(WORKFLOWS_SHA)/scripts/smoke-cloud-run.sh
 
-smoke: ## Check IMAGE_TAG is live and ready on the app, and selfcheck every job (IMAGE_TAG required)
+# Not /healthz and /readyz: Cloud Run's front end may answer those itself.
+smoke: ## Check IMAGE_TAG is live and ready, and selfcheck every job (IMAGE_TAG required)
 	@if [ -z "$(IMAGE_TAG_EXPLICIT)" ]; then \
 		echo "error: pass the tag to check, e.g. make smoke IMAGE_TAG=v0.1.0" >&2; exit 1; fi
-	@terraform -chdir=$(TF_DIR) init -reconfigure -backend-config=backends/$(ENV).hcl >/dev/null
+	@$(TF_INIT) >/dev/null
 	@[ -n "$(WORKFLOWS_SHA)" ] || { echo "smoke: no container-apps-deploy.yml@<sha> pin in .github/workflows/cd-publish.yml" >&2; exit 1; }
 	@script="$$(mktemp)"; trap 'rm -f "$$script"' EXIT; \
 	curl -fsSL --retry 3 -o "$$script" "$(SMOKE_SH_URL)" || { echo "smoke: can't fetch $(SMOKE_SH_URL)" >&2; exit 1; }; \
-	bash "$$script" $(IMAGE_TAG) \
-		"$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)" \
-		$(IMAGE) \
-		app:"$$(terraform -chdir=$(TF_DIR) output -raw container_app_name)" \
-		job:"$$(terraform -chdir=$(TF_DIR) output -raw container_app_job_name)" \
-		job:"$$(terraform -chdir=$(TF_DIR) output -raw container_app_job_garmin_name)" \
-		job:"$$(terraform -chdir=$(TF_DIR) output -raw container_app_job_backup_name)"
+	SMOKE_HEALTH_PATH=/health SMOKE_READY_PATH=/ready bash "$$script" $(IMAGE_TAG) \
+		"$$($(TF_OUTPUT) project_id)" \
+		"$$($(TF_OUTPUT) region)" \
+		"$$($(TF_OUTPUT) image_repository)" \
+		service:"$$($(TF_OUTPUT) service_name)" \
+		job:"$$($(TF_OUTPUT) job_insight_name)" \
+		job:"$$($(TF_OUTPUT) job_garmin_name)" \
+		job:"$$($(TF_OUTPUT) job_backup_name)"
 
 url: ## Print the application's URL
-	@terraform -chdir=$(TF_DIR) output -raw app_url; echo
+	@$(TF_OUTPUT) app_url; echo
 
-logs: ## Tail the deployed app's logs
-	az containerapp logs show \
-		--name "$$(terraform -chdir=$(TF_DIR) output -raw container_app_name)" \
-		--resource-group "$$(terraform -chdir=$(TF_DIR) output -raw resource_group_name)" \
-		--container gymlog --follow
+logs: ## Tail the deployed service's logs
+	gcloud beta run services logs tail "$$($(TF_OUTPUT) service_name)" $(GCP_WHERE)
 
-secrets: ## Print the az commands that populate this project's Key Vault
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name APP-PASSCODE --value <passcode>"
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name DEEPSEEK-API-KEY --value <api-key>"
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name GARMIN-EMAIL --value <email>"
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name GARMIN-PASSWORD --value <password>"
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name RESEND-API-KEY --value <api-key>"
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name INSIGHT-EMAIL-TO --value <email>"
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name R2-ACCESS-KEY-ID --value <r2 access key id>"
-	@echo "az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name R2-SECRET-ACCESS-KEY --value <r2 secret access key>"
-	@echo "uv run python -c 'from pyrage import x25519; print(x25519.Identity.generate())' | az keyvault secret set --vault-name $$(terraform -chdir=$(TF_DIR) output -raw key_vault_name) --name BACKUP-AGE-DRILL-KEY --file /dev/stdin -o none"
+# `$(cat)` takes the value from the keyboard (end with Ctrl-D) without the newline,
+# so it is never part of a command line.
+secrets: ## Print the commands that populate this project's secrets
+	@project="$$($(TF_OUTPUT) project_id)"; \
+	for name in APP-PASSCODE DEEPSEEK-API-KEY GARMIN-EMAIL GARMIN-PASSWORD RESEND-API-KEY \
+		INSIGHT-EMAIL-TO R2-ACCESS-KEY-ID R2-SECRET-ACCESS-KEY; do \
+		echo "printf %s \"\$$(cat)\" | gcloud secrets versions add $$name --project $$project --data-file=-"; \
+	done; \
+	echo "uv run python -c 'import sys; from pyrage import x25519; sys.stdout.write(str(x25519.Identity.generate()))' | gcloud secrets versions add BACKUP-AGE-DRILL-KEY --project $$project --data-file=-"
 
-insight: ## Generate a weekly insight against the real blob (needs DEEPSEEK-API-KEY in Key Vault)
-	STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)" \
-		uv run health insight
+insight: ## Generate a weekly insight against the real log (needs DEEPSEEK-API-KEY set)
+	$(LIVE) uv run health insight
 
 insight-local: ## Generate a weekly insight against the local log (needs DEEPSEEK_API_KEY)
-	STATE_CONTAINER_URL= uv run health insight
+	STATE_BUCKET= uv run health insight
 
 # DAYS= backfills: the daily job's window never re-fetches older records.
-garmin-sync: ## Sync the trailing GARMIN_SYNC_DAYS from Garmin against the real blob (DAYS=N to widen, needs GARMIN-EMAIL/PASSWORD in Key Vault)
-	STATE_CONTAINER_URL="$$(terraform -chdir=$(TF_DIR) output -raw state_container_url)" \
-		uv run health garmin-sync $(if $(DAYS),--days $(DAYS))
+garmin-sync: ## Sync the trailing GARMIN_SYNC_DAYS from Garmin against the real log (DAYS=N to widen, needs GARMIN-EMAIL/PASSWORD set)
+	$(LIVE) uv run health garmin-sync $(if $(DAYS),--days $(DAYS))
 
 garmin-sync-local: ## Sync the trailing GARMIN_SYNC_DAYS from Garmin against the local log (DAYS=N to widen, needs GARMIN_EMAIL/GARMIN_PASSWORD)
-	STATE_CONTAINER_URL= uv run health garmin-sync $(if $(DAYS),--days $(DAYS))
+	STATE_BUCKET= uv run health garmin-sync $(if $(DAYS),--days $(DAYS))
 
 init: ## terraform init, without configuring the state backend
 	terraform -chdir=$(TF_DIR) init -backend=false

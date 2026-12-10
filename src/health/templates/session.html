@@ -313,7 +313,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   }
 
   function setUp(form) {
-  var key = 'gymlog:draft:' + form.getAttribute('action');
+  var key = 'health:draft:' + form.getAttribute('action');
   var dateField = form.querySelector('input[name="date"]');
 
   // Every localStorage call is wrapped: Safari throws rather than returning

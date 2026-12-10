@@ -5,7 +5,7 @@ description = "Twice-weekly full-body training log, with progression suggestions
 requires-python = ">=3.12"
 
 dependencies = [
-  "appkit[azure,backup,web]",
+  "appkit[gcp,backup,web]",
   "pydantic>=2.9",
   "pydantic-settings>=2.5",
   "python-dotenv>=1.0",
@@ -15,10 +15,7 @@ dependencies = [
   # FastAPI's Form() parsing needs it, and the failure without it is a 500 at
   # the first login rather than anything at import time.
   "python-multipart>=0.0.20",
-  "azure-identity>=1.19",
-  "azure-keyvault-secrets>=4.9",
-  "azure-storage-blob>=12.24",
-  "azure-monitor-opentelemetry>=1.6",
+  "google-cloud-storage>=3.0",
   # Garmin has no public API for personal accounts; this wraps its web endpoints.
   "garminconnect>=0.2.12",
   "pyrage>=1.4",
@@ -47,7 +44,7 @@ build-backend = "hatchling.build"
 
 # A uv git source, not a direct reference: Renovate only bumps the former.
 [tool.uv.sources]
-appkit = { git = "https://github.com/jay-withers/appkit", tag = "v0.8.18" }
+appkit = { git = "https://github.com/jay-withers/appkit", tag = "v0.9.0" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/health"]
@@ -78,9 +75,9 @@ plugins = ["pydantic.mypy"]
 init_forbid_extra = true
 init_typed = true
 
-# pyrage ships no type information.
+# Neither ships type information.
 [[tool.mypy.overrides]]
-module = ["pyrage", "pyrage.*"]
+module = ["google.cloud.storage", "pyrage", "pyrage.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

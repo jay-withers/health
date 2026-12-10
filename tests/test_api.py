@@ -80,8 +80,8 @@ def login(client: TestClient) -> None:
 
 
 def test_healthz_does_not_touch_storage(client, monkeypatch):
-    """Liveness must not depend on the blob."""
-    monkeypatch.setattr(store, "load", lambda: (_ for _ in ()).throw(RuntimeError("blob down")))
+    """Liveness must not depend on the bucket."""
+    monkeypatch.setattr(store, "load", lambda: (_ for _ in ()).throw(RuntimeError("bucket down")))
     assert client.get("/healthz").status_code == 200
 
 
@@ -89,6 +89,29 @@ def test_healthz_reports_the_deployed_image_tag(client, monkeypatch):
     """`make smoke` reads this to prove the new revision is the one serving."""
     monkeypatch.setenv("IMAGE_TAG", "v1.2.3")
     assert client.get("/healthz").json()["version"] == "v1.2.3"
+
+
+# Cloud Run's front end may answer a public path ending in `z` itself.
+
+
+def test_the_session_cookie_is_named_for_the_app(client):
+    login(client)
+    assert client.cookies.get("health_session")
+
+
+def test_health_answers_as_healthz_does_without_signing_in_or_reading_storage(client, monkeypatch):
+    monkeypatch.setenv("IMAGE_TAG", "v1.2.3")
+    monkeypatch.setattr(store, "load", lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == client.get("/healthz").json()
+    assert response.json()["version"] == "v1.2.3"
+
+
+def test_ready_reports_storage_without_signing_in(client, monkeypatch):
+    assert client.get("/ready").json() == {"status": "ok", "storage": True}
+    monkeypatch.setattr(store, "load", lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    assert client.get("/ready").status_code == 503
 
 
 def test_a_signed_in_page_shows_the_release_beside_the_name(client, monkeypatch):
@@ -121,7 +144,7 @@ def test_no_release_is_shown_when_none_is_deployed(client, monkeypatch, tag):
 
 
 def test_readyz_does_touch_storage(client, monkeypatch):
-    monkeypatch.setattr(store, "load", lambda: (_ for _ in ()).throw(RuntimeError("blob down")))
+    monkeypatch.setattr(store, "load", lambda: (_ for _ in ()).throw(RuntimeError("bucket down")))
     assert client.get("/readyz").status_code == 503
 
 
@@ -812,7 +835,7 @@ def test_a_finisher_time_is_recorded(client, seeded):
     login(client)
     client.post("/session/A/1", data={"date": "2026-09-15", "seconds_1": "1:30"})
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     finisher = log.sessions[-1].entries[-1]
     assert finisher.exercise == "Sled Push"
     assert finisher.sets == ()
@@ -826,7 +849,7 @@ def test_a_finisher_time_alone_counts_as_having_done_it(client, seeded):
     response = client.post("/session/A/1", data={"date": "2026-09-15", "seconds_1": "45"})
     assert response.status_code == 303
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     assert log.sessions[-1].entries[-1].seconds == 45
 
 
@@ -835,7 +858,7 @@ def test_a_ticked_finisher_with_no_time_is_still_recorded(client, seeded):
     login(client)
     client.post("/session/A/1", data={"date": "2026-09-15", "done_1": "1"})
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     finisher = log.sessions[-1].entries[-1]
     assert finisher.note == "done"
     assert finisher.seconds == 0
@@ -1015,11 +1038,11 @@ def test_falling_short_still_shows_on_the_stripped_card(client, seeded):
 # --- the draft held on the phone ---------------------------------------------
 
 
-def test_the_draft_keeps_its_key_from_before_the_rename(client, seeded):
-    """A draft keeps the pre-rename key, `gymlog:draft:<form action>`, so none is lost."""
+def test_the_draft_is_kept_under_the_apps_name(client, seeded):
+    """`health:draft:<form action>`, one per form."""
     login(client)
     assert (
-        "var key = 'gymlog:draft:' + form.getAttribute('action');" in client.get("/session/A").text
+        "var key = 'health:draft:' + form.getAttribute('action');" in client.get("/session/A").text
     )
 
 
@@ -3100,7 +3123,7 @@ def test_a_block_with_no_days_still_renders(client):
 
 
 def test_readiness_passes_when_the_log_can_be_read(client):
-    """The probe Container Apps uses to decide whether to send traffic."""
+    """What the smoke test checks before a release is kept."""
     response = client.get("/readyz")
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "storage": True}
@@ -3145,7 +3168,7 @@ def test_a_cookie_this_process_did_not_issue_is_refused(client, seeded, cookie):
     # Cleared, not added beside: with two cookies of one name the valid one can
     # win, and an attacker only has the forged one.
     client.cookies.clear()
-    client.cookies.set("gymlog_session", cookie)
+    client.cookies.set("health_session", cookie)
     assert client.get("/").status_code == 303
 
 
@@ -4174,7 +4197,7 @@ def test_delete_insight_removes_it_and_redirects_back(client, seeded):
 
     assert response.status_code == 303
     assert response.headers["location"] == "/insights/ai"
-    log, _etag = store.load()
+    log, _generation = store.load()
     assert log.insights == ()
 
 
@@ -4874,7 +4897,7 @@ def test_sync_garmin_now_reports_a_friendly_error_when_garmin_is_unreachable(
     assert response.status_code == 502
     assert "could not reach Garmin" in response.json()["detail"]
     # Nothing was recorded, so an unrelated read is unaffected.
-    log, _etag = store.load()
+    log, _generation = store.load()
     assert log.garmin_synced_at == ""
 
 

@@ -1,11 +1,14 @@
-"""The Makefile's recipes, checked with `make -n`."""
+"""The Makefile's recipes: `run` read with `make -n`, the gcloud ones run against stubs."""
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -27,6 +30,8 @@ def _run_recipe(*args: str, port_env: str | None = None) -> str:
         env=env,
         capture_output=True,
         text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=60,
         check=True,
     )
     return result.stdout
@@ -49,44 +54,273 @@ def test_an_empty_port_falls_back_to_8000() -> None:
     assert '--port "8000"' in _run_recipe(port_env="")
 
 
-# --- the image a tag deploys -------------------------------------------------
-#
-# Releases up to v0.51.2 were published under the repo's old name.
+# --- the gcloud targets ------------------------------------------------------
 
-OLD_IMAGE = "ghcr.io/jay-withers/gym-log/gymlog"
-NEW_IMAGE = "ghcr.io/jay-withers/health/health"
+IMAGE = "europe-west1-docker.pkg.dev/stub-platform/ghcr/jay-withers/health/health"
+
+OUTPUTS = {
+    "project_id": "stub-project",
+    "region": "europe-west1",
+    "image_repository": IMAGE,
+    "service_name": "health",
+    "job_insight_name": "health-insight",
+    "job_garmin_name": "health-garmin",
+    "job_backup_name": "health-backup",
+    "state_bucket": "stub-bucket",
+    "insight_email_from": "Health <insights@example.com>",
+    "public_url": "https://health.example.com",
+    "backup_bucket": "stub-backups",
+    "backup_r2_endpoint": "https://r2.example.com",
+    "backup_age_recipient": "age1stub",
+}
+
+# Each records its argv; none reads stdin.
+STUBS = {
+    "terraform": """
+if "output" in sys.argv:
+    if sys.argv[-1] == os.environ.get("STUB_FAIL_OUTPUT"):
+        sys.exit("Error: Output not found")
+    if sys.argv[-1] != os.environ.get("STUB_EMPTY_OUTPUT"):
+        sys.stdout.write(OUTPUTS[sys.argv[-1]])
+""",
+    "uv": """
+record()
+with open(os.environ["STUB_UV_ENV"], "w") as f:
+    json.dump({k: os.environ.get(k) for k in ("GCP_PROJECT", "STATE_BUCKET")}, f)
+""",
+    "gcloud": """
+record()
+if "describe" in sys.argv:
+    print(os.environ["STUB_LIVE_IMAGE"])
+""",
+    # Stands in for the fetched smoke script with one that records how it was run.
+    "curl": """
+record()
+out = sys.argv[sys.argv.index("-o") + 1]
+pathlib.Path(out).write_text(
+    'printf "%s\\n" "$SMOKE_HEALTH_PATH" "$SMOKE_READY_PATH" "$@" > "$STUB_SMOKE_ARGS"\\n'
+)
+""",
+}
 
 
-def _make_n(target: str, tag: str) -> str:
-    env = {k: v for k, v in os.environ.items() if k not in {"MAKEFLAGS", "MFLAGS", "MAKELEVEL"}}
-    result = subprocess.run(
-        ["make", "-n", target, f"IMAGE_TAG={tag}"],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
+@pytest.fixture
+def stubs(tmp_path: pathlib.Path):
+    """`make` with terraform, gcloud and curl stubbed; `.calls()` is what they were run as."""
+    log = tmp_path / "calls.jsonl"
+    smoke_args = tmp_path / "smoke-args"
+    uv_env = tmp_path / "uv-env.json"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    prelude = (
+        f"#!{sys.executable}\n"
+        "import json, os, pathlib, sys\n"
+        f"OUTPUTS = {OUTPUTS!r}\n"
+        "def record():\n"
+        f"    with open({str(log)!r}, 'a') as f:\n"
+        "        f.write(json.dumps([pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]) + '\\n')\n"
     )
-    return result.stdout
+    for name, body in STUBS.items():
+        (bin_dir / name).write_text(prelude + body, encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+
+    class Stubs:
+        smoke = smoke_args
+        uv = uv_env
+
+        def make(
+            self,
+            *args: str,
+            live_image: str = "",
+            check: bool = True,
+            fail_output: str = "",
+            empty_output: str = "",
+        ) -> subprocess.CompletedProcess[str]:
+            env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in {"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "IMAGE_TAG", "ENV"}
+            }
+            env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+            env["STUB_LIVE_IMAGE"] = live_image
+            env["STUB_SMOKE_ARGS"] = str(smoke_args)
+            env["STUB_UV_ENV"] = str(uv_env)
+            env["STUB_FAIL_OUTPUT"] = fail_output
+            env["STUB_EMPTY_OUTPUT"] = empty_output
+            return subprocess.run(
+                ["make", "--no-print-directory", *args],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=60,
+                check=check,
+            )
+
+        def calls(self) -> list[list[str]]:
+            if not log.exists():
+                return []
+            return [json.loads(line) for line in log.read_text().splitlines()]
+
+    return Stubs()
 
 
-@pytest.mark.parametrize("tag", ["v0.51.2", "v0.51.1", "v0.9.0"])
-def test_a_release_from_before_the_rename_deploys_its_old_image(tag: str) -> None:
-    deploy = _make_n("deploy", tag)
-    assert deploy.count(f"--image {OLD_IMAGE}:{tag}") == 4
-    assert NEW_IMAGE not in deploy
-    assert f"{OLD_IMAGE} " in _make_n("smoke", tag)
+def _flag(call: list[str], name: str) -> str:
+    return call[call.index(name) + 1]
 
 
-@pytest.mark.parametrize("tag", ["v0.51.3", "v0.51.10", "v0.52.0", "v1.0.0", "abc1234"])
-def test_a_later_release_or_a_commit_deploys_the_new_image(tag: str) -> None:
-    deploy = _make_n("deploy", tag)
-    assert deploy.count(f"--image {NEW_IMAGE}:{tag}") == 4
-    assert OLD_IMAGE not in deploy
-    assert f"{NEW_IMAGE} " in _make_n("smoke", tag)
+def _env_vars(call: list[str]) -> dict[str, str]:
+    pairs = _flag(call, "--update-env-vars").split(",")
+    return dict(pair.split("=", 1) for pair in pairs)
 
 
-def test_deployed_tag_reads_either_image() -> None:
-    recipe = _make_n("deployed-tag", "v0.52.0")
-    assert f"s|^{NEW_IMAGE}:||p" in recipe
-    assert f"s|^{OLD_IMAGE}:||p" in recipe
+def test_deploy_rolls_the_tag_onto_the_service_and_every_job(stubs) -> None:
+    stubs.make("deploy", "IMAGE_TAG=v1.2.3")
+    calls = stubs.calls()
+    assert [c[1:5] for c in calls] == [
+        ["run", "services", "update", "health"],
+        ["run", "jobs", "update", "health-insight"],
+        ["run", "jobs", "update", "health-garmin"],
+        ["run", "jobs", "update", "health-backup"],
+    ]
+    for call in calls:
+        assert _flag(call, "--project") == "stub-project"
+        assert _flag(call, "--region") == "europe-west1"
+        assert _flag(call, "--image") == f"{IMAGE}:v1.2.3"
+        assert _env_vars(call)["IMAGE_TAG"] == "v1.2.3"
+        assert _env_vars(call)["STATE_BUCKET"] == "stub-bucket"
+
+
+def test_deploy_gives_each_job_its_own_settings(stubs) -> None:
+    """Terraform ignores `env` after the first apply, so a deploy is what lands a change."""
+    stubs.make("deploy", "IMAGE_TAG=v1.2.3")
+    env = {c[4]: _env_vars(c) for c in stubs.calls()}
+    assert env["health-insight"]["INSIGHT_EMAIL_FROM"] == "Health <insights@example.com>"
+    assert env["health-insight"]["PUBLIC_URL"] == "https://health.example.com"
+    assert env["health-backup"]["BACKUP_BUCKET"] == "stub-backups"
+    assert env["health-backup"]["BACKUP_R2_ENDPOINT"] == "https://r2.example.com"
+    assert env["health-backup"]["BACKUP_AGE_RECIPIENT"] == "age1stub"
+    # The bucket is what marks a job as the backup job to the selfcheck.
+    assert [n for n, e in env.items() if "BACKUP_BUCKET" in e] == ["health-backup"]
+
+
+@pytest.mark.parametrize("args", [(), ("IMAGE_TAG=latest",), ("IMAGE_TAG=main",)])
+def test_deploy_refuses_a_missing_or_moving_tag(stubs, args: tuple[str, ...]) -> None:
+    assert stubs.make("deploy", *args, check=False).returncode != 0
+    assert stubs.calls() == []
+
+
+def test_deployed_tag_prints_the_live_release(stubs) -> None:
+    out = stubs.make("deployed-tag", live_image=f"{IMAGE}:v1.2.3").stdout
+    assert out.strip() == "v1.2.3"
+
+
+def test_deployed_tag_is_empty_on_the_placeholder(stubs) -> None:
+    """The deploy workflow then has nothing to roll back to."""
+    out = stubs.make(
+        "deployed-tag",
+        live_image="europe-west1-docker.pkg.dev/p/ghcr/jay-withers/dev-containers/placeholder:latest",
+    ).stdout
+    assert out.strip() == ""
+
+
+def _workflow_shas() -> set[str]:
+    return {
+        sha
+        for path in (ROOT / ".github/workflows").glob("*.yml")
+        for sha in re.findall(r"jay-withers/workflows/\S+@([0-9a-f]{40})", path.read_text())
+    }
+
+
+def test_smoke_runs_the_cloud_run_script_the_deploy_workflow_pins(stubs) -> None:
+    stubs.make("smoke", "IMAGE_TAG=v1.2.3")
+    (sha,) = _workflow_shas()
+    (curl,) = stubs.calls()
+    assert curl[-1] == (
+        f"https://raw.githubusercontent.com/jay-withers/workflows/{sha}/scripts/smoke-cloud-run.sh"
+    )
+    assert stubs.smoke.read_text().splitlines() == [
+        "/health",
+        "/ready",
+        "v1.2.3",
+        "stub-project",
+        "europe-west1",
+        IMAGE,
+        "service:health",
+        "job:health-insight",
+        "job:health-garmin",
+        "job:health-backup",
+    ]
+
+
+SIGNING_IN = (
+    "cd-publish",
+    "cd-terraform",
+    "ci-terraform",
+    "manual-terraform-unlock",
+    "schedule-drift",
+)
+
+
+@pytest.mark.parametrize("workflow", SIGNING_IN)
+def test_the_workflows_that_sign_in_to_a_cloud_choose_gcp(workflow: str) -> None:
+    """Left at its default, a shared workflow looks for Azure variables that are gone."""
+    text = (ROOT / f".github/workflows/{workflow}.yml").read_text()
+    callers = re.findall(r"(?:terraform-deploy|terraform-unlock|container-apps-deploy)\.yml@", text)
+    assert callers
+    assert text.count("cloud: gcp") == len(callers)
+
+
+# --- the targets that run the CLI against the deployed log --------------------
+
+LIVE = (("import", "FILE=log.xlsx"), ("show",), ("insight",), ("garmin-sync",))
+
+
+@pytest.mark.parametrize("args", LIVE, ids=lambda a: a[0])
+def test_a_live_target_runs_against_the_deployed_bucket(stubs, args) -> None:
+    stubs.make(*args)
+    assert json.loads(stubs.uv.read_text()) == {
+        "GCP_PROJECT": "stub-project",
+        "STATE_BUCKET": "stub-bucket",
+    }
+
+
+@pytest.mark.parametrize("args", LIVE, ids=lambda a: a[0])
+@pytest.mark.parametrize("how", ["fail_output", "empty_output"])
+@pytest.mark.parametrize("output", ["project_id", "state_bucket"])
+def test_a_live_target_never_falls_back_to_the_local_file(stubs, args, how, output) -> None:
+    result = stubs.make(*args, check=False, **{how: output})
+    assert result.returncode != 0
+    assert stubs.calls() == []
+
+
+# --- the secrets -------------------------------------------------------------
+
+
+def _terraform_secrets() -> set[str]:
+    text = (ROOT / "terraform/locals.tf").read_text()
+    block = re.search(r"secret_ids\s*=\s*toset\(\[(.*?)\]\)", text, re.DOTALL)
+    assert block
+    return set(re.findall(r'"([A-Z0-9-]+)"', block.group(1)))
+
+
+def _secrets_the_code_reads() -> set[str]:
+    from appkit.passcode import PASSCODE_SECRET
+
+    from health import selfcheck
+
+    return {PASSCODE_SECRET, *selfcheck.SECRETS, *selfcheck.BACKUP_SECRETS}
+
+
+def test_terraform_creates_every_secret_the_code_reads() -> None:
+    """A missing one reads as PermissionDenied, which raises even for an optional secret."""
+    assert _terraform_secrets() == _secrets_the_code_reads()
+
+
+def test_secrets_prints_a_command_for_every_secret_and_no_value(stubs) -> None:
+    out = stubs.make("secrets").stdout
+    named = re.findall(
+        r"gcloud secrets versions add (\S+) --project stub-project --data-file=-", out
+    )
+    assert sorted(named) == sorted(_secrets_the_code_reads())

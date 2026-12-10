@@ -1,4 +1,4 @@
-"""The app. /healthz never touches storage, so a blob blip can't restart it."""
+"""The app. /health never touches storage, so a bucket blip can't restart it."""
 
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ from appkit import csrf, headers, health
 from appkit.integrity import IntegrityError
 from fastapi import Depends, FastAPI, status
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 
+from .. import telemetry
 from ..settings import secret, settings
 from . import deps, routes
 
@@ -21,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Resolve the passcode at startup; a changed Key Vault value needs a restart."""
+    """Resolve the passcode at startup; a changed secret needs a restart."""
     if settings().require_passcode:
         secret("APP-PASSCODE")
     yield
@@ -32,6 +34,13 @@ def _ready() -> None:
     from .. import store
 
     store.load()
+
+
+def _alias_probes(app: FastAPI) -> None:
+    """Serve appkit's probes without the `z`: Cloud Run's front end reserves some such paths."""
+    probes = {r.path: r.endpoint for r in app.routes if isinstance(r, APIRoute)}
+    for name in ("health", "ready"):
+        app.add_api_route(f"/{name}", probes[f"/{name}z"], include_in_schema=False)
 
 
 def create_app() -> FastAPI:
@@ -52,6 +61,7 @@ def create_app() -> FastAPI:
     headers.install(app)
 
     health.install(app, environment=cfg.environment, ready=_ready)
+    _alias_probes(app)
 
     app.include_router(routes.public)
     app.include_router(routes.router, dependencies=[Depends(deps.require_session)])
@@ -103,4 +113,6 @@ def create_app() -> FastAPI:
     return app
 
 
+# Here as well as in `main()`: `--reload` serves from a child that only imports this.
+telemetry.configure()
 app = create_app()

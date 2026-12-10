@@ -1,67 +1,38 @@
-variable "project_name" {
-  description = "Short name for this project, in every resource name (locals.naming.tf)."
+variable "region" {
+  description = "Region of everything. Domain mappings need one that supports them, as europe-west1 does."
   type        = string
-  default     = "gymlog"
-
-  validation {
-    # Lowercase (container apps reject uppercase) and short enough for 32-character
-    # names. Changing it recreates every resource, the log's storage account included.
-    condition     = can(regex("^[a-z][a-z0-9]{1,14}$", var.project_name))
-    error_message = "project_name must be 2-15 lowercase alphanumerics starting with a letter."
-  }
+  default     = "europe-west1"
 }
 
-variable "tags" {
-  description = "Tags merged over the defaults in locals.tf."
-  type        = map(string)
-  default     = {}
+variable "image_proxy" {
+  description = "gcp-landingzone's Artifact Registry proxy of ghcr.io (its `repository` output): Cloud Run can't pull from ghcr.io itself."
+  type        = string
+  default     = "europe-west1-docker.pkg.dev/jaywithers-platform/ghcr"
 }
 
-# --- the shared platform ------------------------------------------------------
-#
-# Defaults match jay-withers/azure-container-apps at its own defaults.
-
-variable "platform_resource_group_name" {
-  description = "Resource group holding the shared Container Apps environment."
-  type        = string
-  default     = "rg-platform-dev"
-}
-
-variable "platform_environment_name" {
-  description = "Name of the shared Container Apps environment this app runs on."
-  type        = string
-  default     = "cae-platform-dev"
-}
-
-variable "platform_app_insights_name" {
-  description = "Name of the shared Application Insights instance the app reports telemetry to."
-  type        = string
-  default     = "appi-platform-dev"
+variable "administrators" {
+  description = "IAM members (e.g. `user:someone@example.com`) granted read and write on the log bucket's objects, for `make import`, `make show` and the migration."
+  type        = set(string)
+  default     = []
 }
 
 # --- the custom domain --------------------------------------------------------
 
 variable "custom_domain_name" {
-  description = "Hostname to bind to the app with a free Azure-managed certificate, e.g. `health.jaywithers.uk`. Empty creates neither the certificate nor the binding; the default `*.azurecontainerapps.io` URL always works either way. The CNAME (to that default FQDN, from `terraform output app_url`) and the `asuid.<label>` TXT record (holding `custom_domain_verification_id`, from that output) must already resolve before apply, because Azure validates both during issuance."
+  description = "Hostname mapped to the service with a Google-managed certificate. Empty creates no mapping. The pipeline identity must be a verified owner of the domain in Search Console before the apply, and the name must be a CNAME to `ghs.googlehosted.com` before the certificate is issued."
   type        = string
   default     = ""
-
-  validation {
-    # An apex domain can't be a CNAME, the only validation method these resources use.
-    condition     = var.custom_domain_name == "" || length(split(".", var.custom_domain_name)) > 2
-    error_message = "custom_domain_name must be a subdomain, not an apex domain: validation is by CNAME, which an apex record cannot hold."
-  }
 }
 
 # --- the weekly insight email -------------------------------------------------
 
 variable "insight_email_from" {
-  description = "Sender of the weekly insight email, e.g. `Health <insights@jaywithers.uk>`. Must be on a domain verified in Resend. The recipient is the Key Vault secret `INSIGHT-EMAIL-TO`, not a variable, so the address stays out of the repository and the state."
+  description = "Sender of the weekly insight email, e.g. `Health <insights@jaywithers.uk>`. Must be on a domain verified in Resend. The recipient is the secret `INSIGHT-EMAIL-TO`, not a variable, so the address stays out of the repository and the state."
   type        = string
   default     = ""
 }
 
-# --- the nightly off-Azure backup ---------------------------------------------
+# --- the nightly off-site backup ----------------------------------------------
 
 variable "backup_bucket" {
   description = "The R2 bucket the backup job writes to (the cloudflare repo's `jw-app-backups`). Empty turns the backup job's selfcheck checks off, and its runs fail as not configured."

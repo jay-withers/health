@@ -10,8 +10,8 @@ crash.log
 crash.*.log
 
 # *.tfvars files are committed intentionally (dev/stg/prd environment inputs —
-# see terraform/environments/*.tfvars). Do not put secrets in them; use Azure
-# Key Vault, GitHub Actions secrets, or ARM_* environment variables instead.
+# see terraform/environments/*.tfvars). Do not put secrets in them; use Secret
+# Manager or GitHub Actions secrets instead.
 # gitleaks (pre-commit and CI) scans every commit as a backstop.
 
 # CLI configuration and override files
@@ -47,6 +47,9 @@ __pycache__/
 node_modules/
 dist/
 
+# Written into the workspace by google-github-actions/auth.
+gha-creds-*.json
+
 # Local environment files. Every secret is read from an env var first (see
 # src/health/settings.py), so these hold real values.
 .env
@@ -58,7 +61,7 @@ dist/
 # Vite build output and its cache
 apps/dashboard/dist/
 
-# The local training log, when running without a storage account.
+# The local training log, when running without a bucket.
 .health.json
 # The cached Garmin login session that goes with it locally — see store.py.
 .health.garmin-session.json

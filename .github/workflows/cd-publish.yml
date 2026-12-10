@@ -2,8 +2,7 @@ name: cd-publish
 run-name: ${{ inputs.version }}
 
 # Publishes the image for a tag and deploys it to dev; run by hand to re-publish
-# an existing tag. Neither tag is ever moved: Container Apps only creates a
-# revision when the template changes, so a moved tag would deploy nothing.
+# an existing tag. Neither tag is ever moved: a rollback names the one that was live.
 on:
   workflow_call:
     inputs:
@@ -31,7 +30,7 @@ jobs:
       id-token: write # provenance and SBOM attestations
       attestations: write
       security-events: write # Trivy findings to code scanning
-    uses: jay-withers/workflows/.github/workflows/docker.yml@dab8cf8faed524f443a38fcd0d35a9623add1e81 # v1.43.1
+    uses: jay-withers/workflows/.github/workflows/docker.yml@04ecc8f81da17c5d57ec7e63e367308a74b0bb94 # v1.44.0
     with:
       images: |
         [{"name": "health", "context": "."}]
@@ -49,9 +48,10 @@ jobs:
       id-token: write
       contents: read
       issues: write # the deploy-failed issue
-    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@dab8cf8faed524f443a38fcd0d35a9623add1e81 # v1.43.1
+    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@04ecc8f81da17c5d57ec7e63e367308a74b0bb94 # v1.44.0
     with:
       version: ${{ inputs.version }}
+      cloud: gcp
       # Load the home page (the login page) in Chromium during the smoke
       # test: a broken template or a CSP block rolls the release back.
       browser-check: true

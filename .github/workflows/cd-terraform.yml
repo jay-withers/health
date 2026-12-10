@@ -1,7 +1,7 @@
 name: cd-terraform
 
-# Plans dev on merge; applies only when run by hand. The identity can't assign
-# roles outside rg-gymlog-dev: apply such a change with `make apply ENV=dev`.
+# Plans dev on merge; applies only when run by hand. The identity has no project
+# IAM: a grant that needs it belongs in gcp-landingzone.
 on:
   push:
     branches: [main]
@@ -21,7 +21,8 @@ jobs:
       id-token: write
       contents: read
       issues: write # the deploy-failed issue
-    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@dab8cf8faed524f443a38fcd0d35a9623add1e81 # v1.43.1
+    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@04ecc8f81da17c5d57ec7e63e367308a74b0bb94 # v1.44.0
     with:
       environment: dev
+      cloud: gcp
       apply: ${{ github.event_name == 'workflow_dispatch' }}

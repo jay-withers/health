@@ -1,9 +1,9 @@
-"""`health backup`: copy the log off Azure, encrypted, and prove the copy restores.
+"""`health backup`: copy the log off Google Cloud, encrypted, and prove the copy restores.
 
-Each copy is encrypted to the owner's offline key and to a drill key in Key
-Vault, so every run can decrypt what it uploaded and check it round-trips. A
+Each copy is encrypted to the owner's offline key and to a drill key in Secret
+Manager, so every run can decrypt what it uploaded and check it round-trips. A
 document that fails to parse is still uploaded, then fails the run. The Garmin
-session blob is not copied: it is a login token, and the next sync makes a new one.
+session is not copied: it is a login token, and the next sync makes a new one.
 """
 
 from __future__ import annotations
@@ -19,11 +19,10 @@ from appkit.backup import Backup, Document
 from . import integrity, store
 from .settings import secret, settings
 
-# Kept from before the rename: every earlier copy is under gym-log/.
-APP = "gym-log"
+APP = "health"
 
 
-# The bytes the last copy read, so `run` judges what is in R2, not the blob since.
+# The bytes the last copy read, so `run` judges what is in R2, not the log since.
 _copied: list[bytes] = []
 
 
