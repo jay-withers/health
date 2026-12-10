@@ -7317,3 +7317,13 @@ def test_a_new_block_decides_a_swapped_exercise_by_its_name(client, cabled):
         data={"started": "2026-09-09", "name_A_0": "Rope Curls", "name_A_1": "Hack Squat"},
     )
     assert _cables() == [True, False, False]
+
+
+def test_a_struggle_carried_over_is_not_judged_against_the_new_rep_range(client, cabled):
+    """Regression: "dropped to 11, below 15" for a range that was never attempted."""
+    login(client)
+    client.post("/session/A/0", data={**_done(), "date": "2026-09-08", "struggled_0": "1"})
+    client.post("/block", data={"started": "2026-09-09", "rep_low_A_0": "15", "rep_high_A_0": "20"})
+    card = _card(client.get("/session/A").text, "Cable Flyes")
+    assert "You struggled last time — stay at 40kg" in card
+    assert "dropped" not in card

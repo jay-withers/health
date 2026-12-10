@@ -382,7 +382,8 @@ def _session_page(
             # A struggle carries into a new block; the placeholders don't.
             earlier = log.excluding(today, day).last_entry(exercise.name)
             if earlier and earlier[0].struggled:
-                suggestion = suggest(exercise, *earlier)
+                # No floor: this block's range isn't the one that was struggled with.
+                suggestion = suggest(replace(exercise, rep_low=0), *earlier)
         cards.append(
             {
                 "index": index,
