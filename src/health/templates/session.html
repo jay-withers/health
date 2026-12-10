@@ -102,7 +102,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   {% else %}
     {# The finisher: no load and no reps, but it is timed when remembered. #}
     <div class="sets">
-      <div class="set">
+      <div class="set timed">
         <span>time</span>
         <input type="text" {{ box(card, 'seconds_%d' % card.index, rec.time_label if rec and rec.seconds else '') }}
                aria-label="Time"
@@ -110,7 +110,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
                inputmode="numeric" autocomplete="off">
       </div>
     </div>
-    <label class="last">
+    <label class="tick">
       <input type="checkbox" name="done_{{ card.index }}" value="1"
              {% if card.refused %}data-saved="{{ 1 if rec else '' }}"{% endif %}
              {% if (card.typed.get('done_%d' % card.index) if card.refused else rec) %}checked{% endif %}> Done

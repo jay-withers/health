@@ -72,6 +72,8 @@
   .sets { display: grid; gap: 8px; }
   .set { display: grid; grid-template-columns: 28px 1fr 1fr; gap: 8px; align-items: center; }
   .set span { color: var(--dim); font-size: 13px; }
+  /* "time" is wider than a set number. */
+  .set.timed { grid-template-columns: auto 1fr 1fr; }
   /* A set's reps and weight boxes are otherwise two identical number boxes:
      the unit sits inside each, on the right, typed beside rather than over.
      The spinner goes, or desktop draws it on top of the unit. Typed in full,

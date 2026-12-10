@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import date
 
@@ -694,3 +695,22 @@ def test_a_log_from_before_cables_and_struggles_gains_nothing():
     assert "struggled" not in written
     assert Log.from_json('{"schema": 1}').cable_heights == {}
     assert Log.from_json(written).blocks[0].days["A"].exercises[0].cable is None
+
+
+def test_a_rope_height_of_only_spaces_removes_it():
+    log = Log().with_cable_height("Cable Flyes", "7").with_cable_height("Cable Flyes", "   ")
+    assert log.cable_heights == {}
+
+
+def test_a_whole_log_from_before_this_writes_back_with_only_empty_heights_added():
+    old = Log(
+        blocks=(block(),),
+        sessions=(session("2026-09-15", "2026-09-01", "A", entry("x", "chest", (12, 10.0))),),
+    )
+    payload = json.loads(old.to_json())
+    del payload["cable_heights"]
+
+    written = json.loads(Log.from_json(json.dumps(payload)).to_json())
+
+    assert written.pop("cable_heights") == {}
+    assert written == payload

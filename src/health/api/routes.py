@@ -494,10 +494,15 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
     entry = Entry(
         slot=slot, exercise=name, sets=tuple(sets), note=str(form.get("note") or "").strip()
     )
+
+    def apply(current: Log) -> Log:
+        # This form has no struggled tick, so it must not clear the card's.
+        recorded = _recorded(current.session_on(when, day), name)
+        kept = replace(entry, struggled=recorded is not None and recorded.struggled)
+        return current.with_entry(when, block.id, day, kept).ensuring_slot(slot)
+
     try:
-        store.update(
-            lambda current: current.with_entry(when, block.id, day, entry).ensuring_slot(slot)
-        )
+        store.update(apply)
     except store.ConflictError as exc:
         raise ConflictResponse(
             f"the log was changed elsewhere while {name} was being saved; it was not recorded"
@@ -975,11 +980,7 @@ async def rotate(request: Request) -> Any:
                     # A changed movement starts from what gets logged; an unchanged
                     # one has real history to progress from.
                     seed_weight=None,
-                    cable=(
-                        exercise.cable
-                        if _exercise_key(chosen or exercise.name) == _exercise_key(exercise.name)
-                        else None
-                    ),
+                    cable=_cable_choice(previous, exercise, chosen or exercise.name),
                 )
             )
         days[key] = Day(label=day.label, exercises=tuple(exercises))
@@ -1057,7 +1058,7 @@ async def edit_block(request: Request) -> Any:
             key: Day(
                 label=day.label,
                 exercises=tuple(
-                    _edited_exercise(form, key, index, exercise)
+                    _edited_exercise(form, block, key, index, exercise)
                     for index, exercise in enumerate(day.exercises)
                 ),
             )
@@ -1080,7 +1081,26 @@ async def edit_block(request: Request) -> Any:
     return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
 
 
-def _edited_exercise(form: Any, key: str, index: int, exercise: Exercise) -> Exercise:
+def _cable_choice(block: Block, exercise: Exercise, name: str) -> bool | None:
+    """The Cable tick for `name`, now where `exercise` was in `block`.
+
+    It follows the movement by name, never the position it is typed into.
+    """
+    wanted = _exercise_key(name)
+    if _exercise_key(exercise.name) == wanted:
+        return exercise.cable
+    return next(
+        (
+            e.cable
+            for day in block.days.values()
+            for e in day.exercises
+            if e.cable is not None and _exercise_key(e.name) == wanted
+        ),
+        None,
+    )
+
+
+def _edited_exercise(form: Any, block: Block, key: str, index: int, exercise: Exercise) -> Exercise:
     """One exercise as typed into the edit form, falling back per field."""
     name = str(form.get(f"name_{key}_{index}") or "").strip() or exercise.name
     if not exercise.tracked:
@@ -1091,7 +1111,7 @@ def _edited_exercise(form: Any, key: str, index: int, exercise: Exercise) -> Exe
     rest = _int(form.get(f"rest_{key}_{index}"))
     # A tick left as it was shown isn't a choice, so a rename can still decide it.
     ticked = form.get(f"cable_{key}_{index}")
-    cable = exercise.cable
+    cable = _cable_choice(block, exercise, name)
     if ticked is not None and (ticked == "1") != exercise.is_cable:
         cable = ticked == "1"
     increment = _float(form.get(f"increment_{key}_{index}"))

@@ -110,13 +110,15 @@ A cable exercise's card also has a **Rope height** box, which works like the
 note: keyed by exercise name, prefilled until a save changes it, removed when
 cleared, and savable before any sets (`Log.cable_heights`). Which exercises
 are cable ones is the **Cable** tick in **Edit block**; until you change it,
-a name containing "cable" or "rope" is ticked. A new block keeps the choice
-for an exercise whose name stays the same.
+a name containing "cable" or "rope" is ticked. The choice follows the
+exercise's name, in a new block or an edit: moved, it is kept; renamed to
+something else, the new name decides, unless you change the tick as you save.
 
 **Struggled with this** marks that exercise in that session only. The next
 card for it says to stay at that weight, even in a new block, and neither
 weight nor reps go up. It needs sets to go with it, and doesn't by itself make
-a lift stalled in Strength insights.
+a lift stalled in Strength insights. Re-logging the exercise through **Add an
+exercise** leaves the tick as it was.
 
 Each set is a row of two boxes, reps then weight, and each box shows its
 unit (`reps`, `kg`) inside it on the right, so a block's first session,
