@@ -7441,3 +7441,13 @@ def test_unticking_a_past_struggle_takes_the_warning_away(client, cabled):
     client.post("/session/A/0", data={**_done(), "date": "2026-09-08", "struggled_0": "1"})
     client.post("/session/A/0", data={**_done(), "date": "2026-09-08"})
     assert "struggled last time" not in _card(client.get("/session/A").text, "Cable Flyes")
+
+
+@pytest.mark.parametrize("day", ["A", "B"])
+def test_a_changed_cable_tick_applies_to_that_exercise_on_every_day(client, cabled, day):
+    """Regression: the other day kept the old value."""
+    login(client)
+    # The other day's box is posted as it was drawn.
+    other = "B" if day == "A" else "A"
+    _edit(client, **{f"cable_{day}_0": "0", f"cable_{other}_0": "1"})
+    assert (_cables("A")[0], _cables("B")[0]) == (False, False)

@@ -1070,7 +1070,7 @@ async def edit_block(request: Request) -> Any:
                 name=str(form.get("name") or "").strip() or block.name,
                 started=started,
                 weeks=weeks if weeks is not None and 0 < weeks <= 52 else block.weeks,
-                days=days,
+                days=_with_changed_ticks(form, block, days),
             )
         )
 
@@ -1079,6 +1079,30 @@ async def edit_block(request: Request) -> Any:
     except store.ConflictError as exc:
         raise ConflictResponse("the log was changed elsewhere; the block was not saved") from exc
     return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
+
+
+def _with_changed_ticks(form: Any, block: Block, days: dict[str, Day]) -> dict[str, Day]:
+    """`days` with each changed Cable tick on every exercise of that name.
+
+    A tick left as it was shown isn't a choice, so a rename can still decide it.
+    """
+    changed: dict[str, bool] = {}
+    for key, day in block.days.items():
+        for index, shown in enumerate(day.exercises):
+            ticked = form.get(f"cable_{key}_{index}")
+            if ticked is not None and (ticked == "1") != shown.is_cable:
+                changed[_exercise_key(days[key].exercises[index].name)] = ticked == "1"
+
+    def with_tick(exercise: Exercise) -> Exercise:
+        name = _exercise_key(exercise.name)
+        if exercise.tracked and name in changed:
+            return replace(exercise, cable=changed[name])
+        return exercise
+
+    return {
+        key: replace(day, exercises=tuple(map(with_tick, day.exercises)))
+        for key, day in days.items()
+    }
 
 
 def _cable_choice(block: Block, exercise: Exercise, name: str) -> bool | None:
@@ -1109,11 +1133,6 @@ def _edited_exercise(form: Any, block: Block, key: str, index: int, exercise: Ex
     rep_low, rep_high = _chosen_range(form, key, index, exercise)
     sets = _int(form.get(f"sets_{key}_{index}"))
     rest = _int(form.get(f"rest_{key}_{index}"))
-    # A tick left as it was shown isn't a choice, so a rename can still decide it.
-    ticked = form.get(f"cable_{key}_{index}")
-    cable = _cable_choice(block, exercise, name)
-    if ticked is not None and (ticked == "1") != exercise.is_cable:
-        cable = ticked == "1"
     increment = _float(form.get(f"increment_{key}_{index}"))
     # Blank clears the starting weight: the box is prefilled, so emptying it is deliberate.
     typed_seed = str(form.get(f"seed_{key}_{index}") or "").strip()
@@ -1132,7 +1151,7 @@ def _edited_exercise(form: Any, block: Block, key: str, index: int, exercise: Ex
         rest_seconds=rest if rest is not None and rest >= 0 else exercise.rest_seconds,
         increment=increment if increment is not None and increment > 0 else exercise.increment,
         seed_weight=seed if seed is None or seed >= 0 else exercise.seed_weight,
-        cable=cable,
+        cable=_cable_choice(block, exercise, name),
     )
 
 
