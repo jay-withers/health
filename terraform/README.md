@@ -22,7 +22,6 @@ No modules.
 
 | Name | Type |
 | ---- | ---- |
-| [google_cloud_run_domain_mapping.this](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/cloud_run_domain_mapping) | resource |
 | [google_cloud_run_v2_job.backup](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/cloud_run_v2_job) | resource |
 | [google_cloud_run_v2_job.garmin](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/cloud_run_v2_job) | resource |
 | [google_cloud_run_v2_job.insight](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/cloud_run_v2_job) | resource |
@@ -56,7 +55,7 @@ No modules.
 | <a name="input_backup_age_recipient"></a> [backup\_age\_recipient](#input\_backup\_age\_recipient) | The owner's age public key (`age1...`). Every backup is encrypted to it, and its private half stays offline. Empty leaves the backup job failing until it is set. | `string` | `""` | no |
 | <a name="input_backup_bucket"></a> [backup\_bucket](#input\_backup\_bucket) | The R2 bucket the backup job writes to (the cloudflare repo's `jw-app-backups`). Empty turns the backup job's selfcheck checks off, and its runs fail as not configured. | `string` | `""` | no |
 | <a name="input_backup_r2_endpoint"></a> [backup\_r2\_endpoint](#input\_backup\_r2\_endpoint) | The bucket's S3 endpoint, `https://<account id>.eu.r2.cloudflarestorage.com` (the cloudflare repo's `backup_bucket` output). Empty leaves the backup job failing until it is set. | `string` | `""` | no |
-| <a name="input_custom_domain_name"></a> [custom\_domain\_name](#input\_custom\_domain\_name) | Hostname mapped to the service with a Google-managed certificate. Empty creates no mapping. The pipeline identity must be a verified owner of the domain in Search Console before the apply, and the name must be a CNAME to `ghs.googlehosted.com` before the certificate is issued. | `string` | `""` | no |
+| <a name="input_custom_domain_name"></a> [custom\_domain\_name](#input\_custom\_domain\_name) | Hostname of the service's hand-made domain mapping, used in the links it emails. Empty uses the `run.app` address. | `string` | `""` | no |
 | <a name="input_environment"></a> [environment](#input\_environment) | Deployment environment. | `string` | n/a | yes |
 | <a name="input_image_proxy"></a> [image\_proxy](#input\_image\_proxy) | gcp-landingzone's Artifact Registry proxy of ghcr.io (its `repository` output): Cloud Run can't pull from ghcr.io itself. | `string` | `"europe-west1-docker.pkg.dev/jaywithers-platform/ghcr"` | no |
 | <a name="input_insight_email_from"></a> [insight\_email\_from](#input\_insight\_email\_from) | Sender of the weekly insight email, e.g. `Health <insights@jaywithers.uk>`. Must be on a domain verified in Resend. The recipient is the secret `INSIGHT-EMAIL-TO`, not a variable, so the address stays out of the repository and the state. | `string` | `""` | no |

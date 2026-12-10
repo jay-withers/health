@@ -300,7 +300,8 @@ everything else together.
 ## Using it
 
 The app is at `https://health.jaywithers.uk`, a Cloud Run domain mapping with a
-Google-managed certificate (`custom_domain_name` in `environments/dev.tfvars`).
+Google-managed certificate. The mapping is [made by hand](#first-time-setup), and
+`custom_domain_name` in `environments/dev.tfvars` is the name the emails link to.
 Its CNAME to `ghs.googlehosted.com` is the `health` entry in
 [jay-withers/cloudflare](https://github.com/jay-withers/cloudflare), DNS only.
 `make url` prints the service's `run.app` address, which works whatever DNS
@@ -438,9 +439,15 @@ Ordering-sensitive:
    [jay-withers/github-repos](https://github.com/jay-withers/github-repos),
    which puts `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` on the
    `dev` environment.
-2. In Google Search Console, add `health-deploy@jaywithers-health-dev.iam.gserviceaccount.com`
-   as an owner of `jaywithers.uk`, or the domain mapping can't be created.
-3. Run `cd-terraform` from the Actions tab.
+2. Run `cd-terraform` from the Actions tab.
+3. Create the domain mapping once, signed into `gcloud` as an owner of
+   `jaywithers.uk` in Search Console. Terraform doesn't manage it, because the
+   pipeline identity isn't an owner.
+
+   ```bash
+   gcloud beta run domain-mappings create --service=health --domain=health.jaywithers.uk \
+     --region=europe-west1 --project=jaywithers-health-dev
+   ```
 4. Set the secrets: `make secrets` prints the commands for `APP-PASSCODE`,
    `DEEPSEEK-API-KEY`, `GARMIN-EMAIL`, `GARMIN-PASSWORD`, `RESEND-API-KEY`,
    `INSIGHT-EMAIL-TO`, and the backup's `R2-ACCESS-KEY-ID`,
@@ -459,7 +466,8 @@ Once, in this order. Setting the secrets by hand and deploying without
 migrating gives an **empty log, and the selfcheck still passes**, so nothing
 says the history is missing.
 
-1. **Apply**: run `cd-terraform` from the Actions tab. Azure keeps serving.
+1. **Apply**: run `cd-terraform` from the Actions tab, then create the domain
+   mapping (step 3 above). Azure keeps serving.
 2. **Stop Azure writing**, so nothing is logged there after the copy. The app is
    down from here until DNS moves.
 

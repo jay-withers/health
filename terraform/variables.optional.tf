@@ -19,7 +19,7 @@ variable "administrators" {
 # --- the custom domain --------------------------------------------------------
 
 variable "custom_domain_name" {
-  description = "Hostname mapped to the service with a Google-managed certificate. Empty creates no mapping. The pipeline identity must be a verified owner of the domain in Search Console before the apply, and the name must be a CNAME to `ghs.googlehosted.com` before the certificate is issued."
+  description = "Hostname of the service's hand-made domain mapping, used in the links it emails. Empty uses the `run.app` address."
   type        = string
   default     = ""
 }
