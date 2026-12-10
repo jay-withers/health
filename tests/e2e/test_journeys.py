@@ -904,3 +904,44 @@ def test_a_refused_form_can_be_reloaded(signed_in: Page, console_errors: list[st
         response = page.reload()
         assert response is not None and response.status == 200
         expect(page.locator(f'input[name="{box}"]')).to_be_visible()
+
+
+def test_the_height_box_and_struggled_tick_are_drafted_warned_about_and_saved(
+    signed_in: Page,
+) -> None:
+    page = signed_in
+    page.goto("/session/B")
+    # Slot 0 is the seed's cable flyes.
+    height = page.locator('input[name="height_0"]')
+    tick = page.locator('input[name="struggled_0"]')
+    before = height.input_value()
+    height.fill(f"{before}7")
+    tick.check()
+    page.get_by_role("link", name="Finish").click()
+    expect(page.locator("#unsaved")).to_contain_text("1 exercise isn't saved")
+
+    page.reload()
+    expect(height).to_have_value(f"{before}7")
+    expect(tick).to_be_checked()
+
+    _fill(page, 0, "11", "12.5")
+    page.locator('#e0 [type="submit"]').click()
+    page.wait_for_url("**/session/B#e0")
+    expect(height).to_have_value(f"{before}7")
+    expect(tick).to_be_checked()
+    expect(page.locator("#e0 .state")).to_have_text("· saved")
+
+    tick.uncheck()
+    expect(page.locator("#e0 .state")).to_have_text("· changes not saved")
+    page.locator('#e0 [type="submit"]').click()
+    page.wait_for_url("**/session/B#e0")
+    expect(tick).not_to_be_checked()
+
+
+def test_the_finishers_time_label_stays_on_one_line(signed_in: Page) -> None:
+    """Regression: the narrow set-number column broke it into "tim" and "e"."""
+    page = signed_in
+    page.set_viewport_size({"width": 320, "height": 700})
+    page.goto("/session/A")
+    label = page.locator(".set span", has_text="time")
+    assert label.evaluate("el => el.getClientRects().length && el.offsetHeight") < 30

@@ -7106,3 +7106,348 @@ def test_a_lift_short_of_both_days_ranges_is_one_stall_with_both_reasons(client)
     page = client.get("/insights/strength/stalled").text
     assert _stalled_words(page) == cards
     assert page.count("<div>Cable Flyes</div>") == 1
+
+
+# --- cable rope height and the struggled tick ----------------------------------
+
+
+@pytest.fixture
+def cabled():
+    """A cable movement by name, one that isn't, and a finisher."""
+    flyes = exercise(slot="chest", name="Cable Flyes")
+    press = exercise(slot="legs", name="Leg Press")
+    sled = exercise(slot="finisher", name="Sled Push", sets=0, rep_low=0, rep_high=0)
+    store.save(
+        Log(
+            blocks=(
+                Block(
+                    id="2026-09-01",
+                    name="Test block",
+                    started="2026-09-01",
+                    days={
+                        "A": Day(label="Tues", exercises=(flyes, press, sled)),
+                        "B": Day(label="Thur", exercises=(flyes,)),
+                    },
+                ),
+            )
+        )
+    )
+
+
+def _done(index: int = 0, reps: str = "11", weight: str = "40", **extra: str) -> dict[str, str]:
+    sets = {f"reps_{index}_{n}": reps for n in range(3)}
+    return {**sets, **{f"weight_{index}_{n}": weight for n in range(3)}, **extra}
+
+
+def test_only_a_cable_card_has_a_rope_height_box(client, cabled):
+    login(client)
+    page = client.get("/session/A").text
+    card = _card(page, "Cable Flyes")
+    assert _box(card, "height_0")["value"] == ""
+    assert _box(card, "note_0")["value"] == ""
+    assert "Rope height" in card
+    assert "Rope height" not in _card(page, "Leg Press")
+    assert 'name="height_' not in _card(page, "Sled Push")
+
+
+def test_a_rope_height_follows_the_exercise_until_changed_or_cleared(client, cabled):
+    login(client)
+    client.post("/session/A/0", data={**_done(), "date": "2026-09-08", "height_0": " 12 "})
+    for day in ("A", "B"):
+        card = _card(client.get(f"/session/{day}").text, "Cable Flyes")
+        assert _box(card, "height_0")["value"] == "12"
+    assert store.load()[0].exercise_notes == {}
+
+    client.post("/session/B/0", data={**_done(), "height_0": "14"})
+    assert store.load()[0].cable_heights == {"Cable Flyes": "14"}
+    client.post("/session/B/0", data={**_done(), "height_0": ""})
+    assert store.load()[0].cable_heights == {}
+
+
+def test_a_rope_height_can_be_saved_before_any_sets(client, cabled):
+    login(client)
+    response = client.post("/session/A/0", data={"height_0": "9", "note_0": ""})
+    assert "noted=0" in response.headers["location"]
+    log, _ = store.load()
+    assert log.cable_heights == {"Cable Flyes": "9"}
+    assert log.sessions == ()
+
+
+def test_a_page_without_the_height_box_keeps_the_height(client, cabled):
+    login(client)
+    client.post("/session/A/0", data={"height_0": "9"})
+    client.post("/session/A/0", data=_done())
+    assert store.load()[0].cable_heights == {"Cable Flyes": "9"}
+
+
+def test_a_refused_save_keeps_the_typed_height_and_struggled_tick(client, cabled):
+    login(client)
+    client.post("/session/A/0", data={"height_0": "9"})
+    response = client.post(
+        "/session/A/0", data={"reps_0_0": "12", "height_0": "11", "struggled_0": "1"}
+    )
+    assert response.status_code == 422
+    card = _card(response.text, "Cable Flyes")
+    assert _box(card, "height_0")["value"] == "11"
+    assert _box(card, "height_0")["data-saved"] == "9"
+    assert "checked" in _box(card, "struggled_0")
+    assert _box(card, "struggled_0")["data-saved"] == ""
+    assert store.load()[0].cable_heights == {"Cable Flyes": "9"}
+
+
+def test_struggled_is_recorded_on_that_session_shown_ticked_and_removable(client, cabled):
+    login(client)
+    when = date.today().isoformat()
+    card = _card(client.get("/session/A").text, "Cable Flyes")
+    assert "checked" not in _box(card, "struggled_0")
+
+    client.post("/session/A/0", data={**_done(), "date": when, "struggled_0": "1"})
+    assert store.load()[0].sessions[0].entries[0].struggled
+    card = _card(client.get("/session/A").text, "Cable Flyes")
+    assert "checked" in _box(card, "struggled_0")
+    # Said about next time, not about the session being logged.
+    assert "struggled last time" not in card
+
+    client.post("/session/A/0", data={**_done(), "date": when})
+    assert not store.load()[0].sessions[0].entries[0].struggled
+    assert b"struggled" not in (store.load_raw(store.BLOB_NAME) or b"")
+
+
+def test_a_struggled_tick_with_no_sets_is_refused_rather_than_dropped(client, cabled):
+    login(client)
+    response = client.post("/session/A/0", data={"struggled_0": "1", "height_0": "9"})
+    assert response.status_code == 422
+    assert store.load()[0].cable_heights == {}
+    assert "checked" in _box(_card(response.text, "Cable Flyes"), "struggled_0")
+
+
+def test_after_a_struggle_the_next_card_says_to_stay_at_that_weight(client, cabled):
+    login(client)
+    client.post(
+        "/session/A/0",
+        data={**_done(reps="12"), "date": "2026-09-08", "struggled_0": "1"},
+    )
+    page = client.get("/session/A").text
+    card = _card(page, "Cable Flyes")
+    assert "You struggled last time — stay at 40kg" in card
+    assert "checked" not in _box(card, "struggled_0")
+    assert "struggled last time" not in _card(page, "Leg Press")
+
+    # Done again without the tick, the warning goes.
+    client.post("/session/A/0", data={**_done(), "date": "2026-09-09"})
+    assert "struggled last time" not in _card(client.get("/session/A").text, "Cable Flyes")
+
+
+def test_a_struggle_is_still_said_in_the_next_block(client, cabled):
+    login(client)
+    client.post("/session/A/0", data={**_done(), "date": "2026-09-08", "struggled_0": "1"})
+    client.post("/block", data={"started": "2026-09-09", "name": "Next"})
+    card = _card(client.get("/session/A").text, "Cable Flyes")
+    assert "You struggled last time — stay at 40kg" in card
+    # A new block's boxes still start without last block's numbers.
+    assert _box(card, "weight_0_0")["placeholder"] == ""
+
+
+def test_a_struggled_lift_is_not_listed_as_stalled(client, cabled):
+    login(client)
+    client.post("/session/A/0", data={**_done(), "date": "2026-09-08", "struggled_0": "1"})
+    assert "Nothing stalled" in client.get("/insights/strength/stalled").text
+
+
+def _cable_tick(page: str, key: str, index: int) -> bool:
+    tag = re.search(rf'<input type="checkbox" name="cable_{key}_{index}"[^>]*>', page)
+    assert tag, f"no cable tick for {key} {index}"
+    return "checked" in tag[0]
+
+
+def _edit(client: TestClient, **fields: str) -> None:
+    assert client.post("/block/edit", data=fields).status_code == 303
+
+
+def _cables(day: str = "A") -> list[bool]:
+    block_ = store.load()[0].current_block
+    assert block_ is not None
+    return [e.is_cable for e in block_.days[day].exercises]
+
+
+def test_edit_block_pre_ticks_cable_by_name_for_tracked_exercises(client, cabled):
+    login(client)
+    page = client.get("/block/edit").text
+    assert _cable_tick(page, "A", 0)
+    assert not _cable_tick(page, "A", 1)
+    assert 'name="cable_A_2"' not in page
+
+
+def test_edit_block_keeps_the_cable_choice_both_ways(client, cabled):
+    login(client)
+    # What the browser sends: the hidden "0", then "1" only when ticked.
+    response = client.post(
+        "/block/edit",
+        content="cable_A_0=0&cable_A_1=0&cable_A_1=1",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    assert response.status_code == 303
+    assert _cables() == [False, True, False]
+    page = client.get("/block/edit").text
+    assert not _cable_tick(page, "A", 0)
+    assert _cable_tick(page, "A", 1)
+    page = client.get("/session/A").text
+    assert "Rope height" not in _card(page, "Cable Flyes")
+    assert "Rope height" in _card(page, "Leg Press")
+
+
+def test_an_untouched_cable_tick_follows_a_new_name(client, cabled):
+    login(client)
+    _edit(client, name_A_0="DB Flyes", cable_A_0="1", name_A_1="Rope Pushdowns", cable_A_1="0")
+    assert _cables() == [False, True, False]
+
+
+def test_a_new_block_keeps_the_cable_choice_of_an_unchanged_exercise(client, cabled):
+    login(client)
+    _edit(client, cable_A_0="0", cable_A_1="1")
+    client.post("/block", data={"started": "2026-09-09"})
+    assert _cables() == [False, True, False]
+
+
+def test_a_new_block_decides_a_swapped_exercise_by_its_name(client, cabled):
+    login(client)
+    _edit(client, cable_A_0="0", cable_A_1="1")
+    client.post(
+        "/block",
+        data={"started": "2026-09-09", "name_A_0": "Rope Curls", "name_A_1": "Hack Squat"},
+    )
+    assert _cables() == [True, False, False]
+
+
+def test_a_struggle_carried_over_is_not_judged_against_the_new_rep_range(client, cabled):
+    """Regression: "dropped to 11, below 15" for a range that was never attempted."""
+    login(client)
+    client.post("/session/A/0", data={**_done(), "date": "2026-09-08", "struggled_0": "1"})
+    client.post("/block", data={"started": "2026-09-09", "rep_low_A_0": "15", "rep_high_A_0": "20"})
+    card = _card(client.get("/session/A").text, "Cable Flyes")
+    assert "You struggled last time — stay at 40kg" in card
+    assert "dropped" not in card
+
+
+def test_adding_an_exercise_already_saved_today_keeps_its_struggled_tick(client, cabled):
+    """Regression: "Add an exercise" replaced the entry and cleared the tick."""
+    login(client)
+    client.post("/session/A/0", data={**_done(), "struggled_0": "1"})
+    client.post(
+        "/session/A/extra",
+        data={"name": "Cable Flyes", "slot": "chest", "reps_0": "8", "weight_0": "40"},
+    )
+    entry_ = store.load()[0].sessions[0].entries[0]
+    assert entry_.sets == (SetLog(8, 40.0),)
+    assert entry_.struggled
+
+
+def test_a_new_block_keeps_the_cable_choice_of_an_exercise_that_moves(client, cabled):
+    """Regression: the choice was matched by position, so reordering lost it."""
+    login(client)
+    _edit(client, cable_A_0="0", cable_A_1="1")
+    client.post(
+        "/block",
+        data={"started": "2026-09-09", "name_A_0": "Leg Press", "name_A_1": "cable flyes"},
+    )
+    assert _cables() == [True, False, False]
+
+
+def test_renaming_in_edit_block_drops_the_old_movements_cable_choice(client, cabled):
+    """Regression: the choice stayed with the position."""
+    login(client)
+    _edit(client, cable_A_0="0", cable_A_1="1")
+    # The boxes posted as the page drew them; only the names are retyped.
+    _edit(client, name_A_0="Rope Curls", cable_A_0="0", name_A_1="DB Press", cable_A_1="1")
+    assert _cables() == [True, False, False]
+
+
+def test_a_tick_changed_along_with_a_rename_is_the_new_choice(client, cabled):
+    login(client)
+    _edit(client, name_A_0="Rope Curls", cable_A_0="0", name_A_1="Hack Squat", cable_A_1="1")
+    assert _cables() == [False, True, False]
+
+
+def test_swapping_two_names_in_edit_block_keeps_each_choice(client, cabled):
+    login(client)
+    _edit(client, cable_A_0="0", cable_A_1="1")
+    _edit(client, name_A_0="Leg Press", cable_A_0="0", name_A_1="Cable Flyes", cable_A_1="1")
+    assert _cables() == [True, False, False]
+
+
+def test_a_save_without_the_cable_boxes_leaves_the_choices(client, cabled):
+    login(client)
+    _edit(client, cable_A_0="0", cable_A_1="1")
+    _edit(client, name="Renamed block")
+    assert _cables() == [False, True, False]
+
+
+def test_the_edit_block_tick_says_what_it_adds(client, cabled):
+    login(client)
+    assert "Cable (adds a rope height box)" in client.get("/block/edit").text
+
+
+def test_a_timed_finisher_named_for_a_rope_has_no_height_box_or_ticks(client):
+    skipping = exercise(slot="finisher", name="Rope Skipping", sets=0, rep_low=0, rep_high=0)
+    store.save(Log(blocks=(block("2026-09-01", skipping),)))
+    login(client)
+    card = _card(client.get("/session/A").text, "Rope Skipping")
+    assert 'name="height_' not in card
+    assert 'name="struggled_' not in card
+    assert 'name="cable_' not in client.get("/block/edit").text
+
+
+def test_a_rope_height_carries_into_a_later_block_by_name(client, cabled):
+    login(client)
+    client.post("/session/A/0", data={"height_0": "7"})
+    client.post("/block", data={"started": "2026-09-09", "name_A_1": "Cable Row"})
+    page = client.get("/session/A").text
+    assert _box(_card(page, "Cable Flyes"), "height_0")["value"] == "7"
+    assert _box(_card(page, "Cable Row"), "height_1")["value"] == ""
+
+
+def test_changing_only_the_height_leaves_the_recorded_sets(client, cabled):
+    login(client)
+    client.post("/session/A/0", data={**_done(), "height_0": "7"})
+    before = store.load()[0].sessions
+    client.post("/session/A/0", data={**_done(), "height_0": "8"})
+    log, _ = store.load()
+    assert log.sessions == before
+    assert log.cable_heights == {"Cable Flyes": "8"}
+
+
+def test_a_rope_height_is_escaped_on_the_card(client, cabled):
+    login(client)
+    client.post("/session/A/0", data={"height_0": '3rd "notch" <b>'})
+    page = client.get("/session/A").text
+    assert '"notch" <b>' not in page
+    assert "3rd &#34;notch&#34; &lt;b&gt;" in page
+
+
+def test_the_struggled_tick_belongs_to_its_session_only(client, cabled):
+    login(client)
+    client.post("/session/A/0", data={**_done(), "date": "2026-09-08"})
+    client.post("/session/A/0", data={**_done(), "date": "2026-09-15", "struggled_0": "1"})
+    log, _ = store.load()
+    assert {s.date: s.entries[0].struggled for s in log.sessions} == {
+        "2026-09-08": False,
+        "2026-09-15": True,
+    }
+    assert "checked" not in _box(_card(client.get("/session/A").text, "Cable Flyes"), "struggled_0")
+
+
+def test_unticking_a_past_struggle_takes_the_warning_away(client, cabled):
+    login(client)
+    client.post("/session/A/0", data={**_done(), "date": "2026-09-08", "struggled_0": "1"})
+    client.post("/session/A/0", data={**_done(), "date": "2026-09-08"})
+    assert "struggled last time" not in _card(client.get("/session/A").text, "Cable Flyes")
+
+
+@pytest.mark.parametrize("day", ["A", "B"])
+def test_a_changed_cable_tick_applies_to_that_exercise_on_every_day(client, cabled, day):
+    """Regression: the other day kept the old value."""
+    login(client)
+    # The other day's box is posted as it was drawn.
+    other = "B" if day == "A" else "A"
+    _edit(client, **{f"cable_{day}_0": "0", f"cable_{other}_0": "1"})
+    assert (_cables("A")[0], _cables("B")[0]) == (False, False)

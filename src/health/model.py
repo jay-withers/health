@@ -35,6 +35,18 @@ DEFAULT_SLOTS: tuple[str, ...] = (
 )
 
 
+def _with_text(texts: dict[str, str], key: str, text: str) -> dict[str, str]:
+    """A copy of `texts` with `key` set to `text`, or without it when blank."""
+    kept = {k: v for k, v in texts.items() if k != key}
+    if text.strip():
+        kept[key] = text.strip()
+    return kept
+
+
+def _texts(payload: Any) -> dict[str, str]:
+    return {str(k): str(v) for k, v in (payload or {}).items() if str(v).strip()}
+
+
 @dataclass(frozen=True)
 class Exercise:
     """One prescribed movement within a block: what to do, not what was done."""
@@ -52,6 +64,14 @@ class Exercise:
     increment: float = 2.5
     # The sheet's weight at import, used only until the first real session.
     seed_weight: float | None = None
+    # None until chosen in Edit block, so the name decides.
+    cable: bool | None = None
+
+    @property
+    def is_cable(self) -> bool:
+        if self.cable is not None:
+            return self.cable
+        return any(word in self.name.lower() for word in ("cable", "rope"))
 
     @property
     def rest_label(self) -> str:
@@ -97,6 +117,8 @@ class Exercise:
             payload["rep_targets"] = list(self.rep_targets)
         if self.seed_weight is not None:
             payload["seed_weight"] = self.seed_weight
+        if self.cable is not None:
+            payload["cable"] = self.cable
         return payload
 
     @classmethod
@@ -113,6 +135,7 @@ class Exercise:
             seed_weight=(
                 float(payload["seed_weight"]) if payload.get("seed_weight") is not None else None
             ),
+            cable=bool(payload["cable"]) if payload.get("cable") is not None else None,
         )
 
 
@@ -209,6 +232,8 @@ class Entry:
     note: str = ""
     # For a timed movement; 0 means untimed, not zero seconds.
     seconds: int = 0
+    # The reps and weight were hard going, so don't go up next time.
+    struggled: bool = False
 
     def to_json(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -220,6 +245,8 @@ class Entry:
             payload["note"] = self.note
         if self.seconds:
             payload["seconds"] = self.seconds
+        if self.struggled:
+            payload["struggled"] = True
         return payload
 
     @property
@@ -242,6 +269,7 @@ class Entry:
             sets=tuple(SetLog.from_json(s) for s in payload.get("sets", []) if isinstance(s, dict)),
             note=str(payload.get("note", "")),
             seconds=int(payload.get("seconds", 0) or 0),
+            struggled=bool(payload.get("struggled", False)),
         )
 
 
@@ -712,6 +740,8 @@ class Log:
     birth_date: str = ""
     # One note per exercise name, overwritten on save: a reminder, not a record.
     exercise_notes: dict[str, str] = field(default_factory=dict)
+    # The cable stack's rope height by exercise name, kept like the notes.
+    cable_heights: dict[str, str] = field(default_factory=dict)
 
     @property
     def current_block(self) -> Block | None:
@@ -864,10 +894,11 @@ class Log:
 
     def with_exercise_note(self, exercise: str, note: str) -> Log:
         """Set `exercise`'s note, replacing any previous one; blank removes it."""
-        notes = {k: v for k, v in self.exercise_notes.items() if k != exercise}
-        if note.strip():
-            notes[exercise] = note.strip()
-        return replace(self, exercise_notes=notes)
+        return replace(self, exercise_notes=_with_text(self.exercise_notes, exercise, note))
+
+    def with_cable_height(self, exercise: str, height: str) -> Log:
+        """Set `exercise`'s rope height; blank removes it."""
+        return replace(self, cable_heights=_with_text(self.cable_heights, exercise, height))
 
     def with_insight(self, insight: Insight) -> Log:
         """Append an insight."""
@@ -1020,6 +1051,7 @@ class Log:
                 "garmin_synced_at": self.garmin_synced_at,
                 "birth_date": self.birth_date,
                 "exercise_notes": dict(sorted(self.exercise_notes.items())),
+                "cable_heights": dict(sorted(self.cable_heights.items())),
             },
             indent=2,
         )
@@ -1091,9 +1123,6 @@ class Log:
             ),
             garmin_synced_at=str(payload.get("garmin_synced_at", "") or ""),
             birth_date=str(payload.get("birth_date", "") or ""),
-            exercise_notes={
-                str(k): str(v)
-                for k, v in (payload.get("exercise_notes") or {}).items()
-                if str(v).strip()
-            },
+            exercise_notes=_texts(payload.get("exercise_notes")),
+            cable_heights=_texts(payload.get("cable_heights")),
         )

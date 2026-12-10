@@ -7,6 +7,7 @@ adding weight, stalled, one session, none, and a finisher timed and untimed.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 
 from .model import (
@@ -64,6 +65,7 @@ def sample_log(today: date | None = None) -> Log:
     return Log(
         blocks=(block,),
         sessions=_sessions(block, started),
+        cable_heights={"Low-to-High Cable Flyes": "3", "High-to-Low Cable Flyes": "18"},
         achievements=_achievements(now),
         conditions=_conditions(now),
         diet_items=_diet_items(now),
@@ -111,7 +113,9 @@ def _sessions(block: Block, started: date) -> tuple[Session, ...]:
                 day="B",
                 entries=(
                     _even("chest", "High-to-Low Cable Flyes", 11, 12.5),
-                    _even("back", "Wide Lat Pulldown", 9 + week, 60.0),
+                    replace(
+                        _even("back", "Wide Lat Pulldown", 9 + week, 60.0), struggled=week == 1
+                    ),
                     Entry(slot="finisher", exercise="Sandbag Lunges", note="done", seconds=120),
                 ),
             )

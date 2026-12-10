@@ -43,6 +43,12 @@
       <input type="text" name="name_{{ key }}_{{ index }}" value="{{ e.name }}"
              aria-label="{{ e.slot }} exercise">
       {% if e.tracked %}
+      {# The hidden 0 tells an untick from a page without the box. #}
+      <label class="tick">
+        <input type="hidden" name="cable_{{ key }}_{{ index }}" value="0">
+        <input type="checkbox" name="cable_{{ key }}_{{ index }}" value="1"
+               {% if e.is_cable %}checked{% endif %} aria-label="{{ e.slot }} Cable (adds a rope height box)"> Cable (adds a rope height box)
+      </label>
       <div class="range">
         <span>Target reps</span>
         <input type="number" name="rep_low_{{ key }}_{{ index }}" value="{{ e.rep_low }}"

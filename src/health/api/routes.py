@@ -377,16 +377,24 @@ def _session_page(
     for index, exercise in enumerate(prescribed):
         previous = history.last_entry(exercise.name)
         last_entry, last_date = previous if previous else (None, "")
+        suggestion = suggest(exercise, last_entry, last_date)
+        if previous is None:
+            # A struggle carries into a new block; the placeholders don't.
+            earlier = log.excluding(today, day).last_entry(exercise.name)
+            if earlier and earlier[0].struggled:
+                # No floor: this block's range isn't the one that was struggled with.
+                suggestion = suggest(replace(exercise, rep_low=0), *earlier)
         cards.append(
             {
                 "index": index,
                 "exercise": exercise,
-                "suggestion": suggest(exercise, last_entry, last_date),
+                "suggestion": suggestion,
                 "last": last_entry,
                 "last_date": last_date,
                 # Shown as values, so re-saving is an edit, not a fresh guess.
                 "recorded": _recorded(started, exercise.name),
                 "note": log.exercise_notes.get(exercise.name, ""),
+                "height": log.cable_heights.get(exercise.name, ""),
                 "refused": None,
                 "typed": {},
             }
@@ -486,10 +494,15 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
     entry = Entry(
         slot=slot, exercise=name, sets=tuple(sets), note=str(form.get("note") or "").strip()
     )
+
+    def apply(current: Log) -> Log:
+        # This form has no struggled tick, so it must not clear the card's.
+        recorded = _recorded(current.session_on(when, day), name)
+        kept = replace(entry, struggled=recorded is not None and recorded.struggled)
+        return current.with_entry(when, block.id, day, kept).ensuring_slot(slot)
+
     try:
-        store.update(
-            lambda current: current.with_entry(when, block.id, day, entry).ensuring_slot(slot)
-        )
+        store.update(apply)
     except store.ConflictError as exc:
         raise ConflictResponse(
             f"the log was changed elsewhere while {name} was being saved; it was not recorded"
@@ -516,16 +529,19 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
     exercise = exercises[index]
     form = await request.form()
     when = _session_date(form.get("date"))
-    # The note box is always posted, so blank clears it; absent only from an old page.
+    # These boxes are always posted, so blank clears; absent from a card without one.
     note = form.get(f"note_{index}")
-    note_changed = note is not None and str(note).strip() != log.exercise_notes.get(
-        exercise.name, ""
+    height = form.get(f"height_{index}")
+    changed = any(
+        typed is not None and str(typed).strip() != kept.get(exercise.name, "")
+        for typed, kept in ((note, log.exercise_notes), (height, log.cable_heights))
     )
 
     try:
         recorded = _recorded(log.session_on(when, day), exercise.name)
         entry = _entry(exercise, index, form, recorded)
-        if entry is None and (recorded or not note_changed):
+        # A tick with no sets has nowhere to be kept, so it isn't quietly dropped.
+        if entry is None and (recorded or form.get(f"struggled_{index}") or not changed):
             # A zero-rep entry would drag every later suggestion down.
             first = f"reps_{index}_0" if exercise.tracked else f"seconds_{index}"
             if recorded and exercise.tracked:
@@ -546,6 +562,8 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
             current = current.with_entry(when, block.id, day, entry)
         if note is not None:
             current = current.with_exercise_note(exercise.name, str(note))
+        if height is not None:
+            current = current.with_cable_height(exercise.name, str(height))
         return current
 
     try:
@@ -633,7 +651,12 @@ def _entry(exercise: Exercise, index: int, form: Any, recorded: Entry | None) ->
         )
     if not sets:
         return None
-    return Entry(slot=exercise.slot, exercise=exercise.name, sets=tuple(sets))
+    return Entry(
+        slot=exercise.slot,
+        exercise=exercise.name,
+        sets=tuple(sets),
+        struggled=bool(form.get(f"struggled_{index}")),
+    )
 
 
 # Old history-by-slot links, which may be bookmarked.
@@ -957,6 +980,7 @@ async def rotate(request: Request) -> Any:
                     # A changed movement starts from what gets logged; an unchanged
                     # one has real history to progress from.
                     seed_weight=None,
+                    cable=_cable_choice(previous, exercise, chosen or exercise.name),
                 )
             )
         days[key] = Day(label=day.label, exercises=tuple(exercises))
@@ -1034,7 +1058,7 @@ async def edit_block(request: Request) -> Any:
             key: Day(
                 label=day.label,
                 exercises=tuple(
-                    _edited_exercise(form, key, index, exercise)
+                    _edited_exercise(form, block, key, index, exercise)
                     for index, exercise in enumerate(day.exercises)
                 ),
             )
@@ -1046,7 +1070,7 @@ async def edit_block(request: Request) -> Any:
                 name=str(form.get("name") or "").strip() or block.name,
                 started=started,
                 weeks=weeks if weeks is not None and 0 < weeks <= 52 else block.weeks,
-                days=days,
+                days=_with_changed_ticks(form, block, days),
             )
         )
 
@@ -1057,7 +1081,50 @@ async def edit_block(request: Request) -> Any:
     return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
 
 
-def _edited_exercise(form: Any, key: str, index: int, exercise: Exercise) -> Exercise:
+def _with_changed_ticks(form: Any, block: Block, days: dict[str, Day]) -> dict[str, Day]:
+    """`days` with each changed Cable tick on every exercise of that name.
+
+    A tick left as it was shown isn't a choice, so a rename can still decide it.
+    """
+    changed: dict[str, bool] = {}
+    for key, day in block.days.items():
+        for index, shown in enumerate(day.exercises):
+            ticked = form.get(f"cable_{key}_{index}")
+            if ticked is not None and (ticked == "1") != shown.is_cable:
+                changed[_exercise_key(days[key].exercises[index].name)] = ticked == "1"
+
+    def with_tick(exercise: Exercise) -> Exercise:
+        name = _exercise_key(exercise.name)
+        if exercise.tracked and name in changed:
+            return replace(exercise, cable=changed[name])
+        return exercise
+
+    return {
+        key: replace(day, exercises=tuple(map(with_tick, day.exercises)))
+        for key, day in days.items()
+    }
+
+
+def _cable_choice(block: Block, exercise: Exercise, name: str) -> bool | None:
+    """The Cable tick for `name`, now where `exercise` was in `block`.
+
+    It follows the movement by name, never the position it is typed into.
+    """
+    wanted = _exercise_key(name)
+    if _exercise_key(exercise.name) == wanted:
+        return exercise.cable
+    return next(
+        (
+            e.cable
+            for day in block.days.values()
+            for e in day.exercises
+            if e.cable is not None and _exercise_key(e.name) == wanted
+        ),
+        None,
+    )
+
+
+def _edited_exercise(form: Any, block: Block, key: str, index: int, exercise: Exercise) -> Exercise:
     """One exercise as typed into the edit form, falling back per field."""
     name = str(form.get(f"name_{key}_{index}") or "").strip() or exercise.name
     if not exercise.tracked:
@@ -1084,6 +1151,7 @@ def _edited_exercise(form: Any, key: str, index: int, exercise: Exercise) -> Exe
         rest_seconds=rest if rest is not None and rest >= 0 else exercise.rest_seconds,
         increment=increment if increment is not None and increment > 0 else exercise.increment,
         seed_weight=seed if seed is None or seed >= 0 else exercise.seed_weight,
+        cable=_cable_choice(block, exercise, name),
     )
 
 

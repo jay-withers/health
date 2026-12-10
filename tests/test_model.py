@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -657,3 +659,58 @@ def test_with_garmin_sync_records_the_birth_date_and_keeps_it_when_none_came_bac
     assert log.with_garmin_sync(activities=[], days=[], keep_since="2026-08-01").birth_date == (
         "1986-03-14"
     )
+
+
+# --- cable exercises and struggled sessions ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "cable"),
+    [("Lean CABLE Raises", True), ("Rope Pushdowns", True), ("Leg Press", False)],
+)
+def test_an_exercise_never_marked_is_a_cable_one_by_its_name(name, cable):
+    assert exercise(name=name).is_cable is cable
+
+
+@pytest.mark.parametrize("choice", [True, False])
+def test_a_cable_choice_wins_over_the_name_and_round_trips(choice):
+    marked = replace(exercise(name="Leg Press" if choice else "Cable Flyes"), cable=choice)
+    log = Log(blocks=(block("2026-09-01", marked),))
+    stored = Log.from_json(log.to_json())
+    assert stored.blocks[0].days["A"].exercises[0].is_cable is choice
+
+
+def test_struggled_and_rope_heights_round_trip():
+    log = Log(sessions=(session("2026-09-15", "b", "A", replace(entry(), struggled=True)),))
+    log = log.with_cable_height("Cable Flyes", " 12 ")
+    stored = Log.from_json(log.to_json())
+    assert stored.sessions[0].entries[0].struggled
+    assert stored.cable_heights == {"Cable Flyes": "12"}
+
+
+def test_a_log_from_before_cables_and_struggles_gains_nothing():
+    log = Log(blocks=(block(),), sessions=(session("2026-09-15", "b", "A", entry()),))
+    written = log.to_json()
+    assert '"cable"' not in written
+    assert "struggled" not in written
+    assert Log.from_json('{"schema": 1}').cable_heights == {}
+    assert Log.from_json(written).blocks[0].days["A"].exercises[0].cable is None
+
+
+def test_a_rope_height_of_only_spaces_removes_it():
+    log = Log().with_cable_height("Cable Flyes", "7").with_cable_height("Cable Flyes", "   ")
+    assert log.cable_heights == {}
+
+
+def test_a_whole_log_from_before_this_writes_back_with_only_empty_heights_added():
+    old = Log(
+        blocks=(block(),),
+        sessions=(session("2026-09-15", "2026-09-01", "A", entry("x", "chest", (12, 10.0))),),
+    )
+    payload = json.loads(old.to_json())
+    del payload["cable_heights"]
+
+    written = json.loads(Log.from_json(json.dumps(payload)).to_json())
+
+    assert written.pop("cable_heights") == {}
+    assert written == payload
