@@ -33,10 +33,10 @@ def base_url(browser_type: BrowserType, tmp_path_factory: pytest.TempPathFactory
         "LOCAL_STATE_PATH": str(tmp_path_factory.mktemp("e2e") / "log.json"),
         # Set here: the server starts before `fake_secrets`. Empty, not removed,
         # or Settings would read a developer's `.env`.
-        "STATE_CONTAINER_URL": "",
-        "KEY_VAULT_URI": "",
-        "AZURE_CLIENT_ID": "",
-        "APPLICATIONINSIGHTS_CONNECTION_STRING": "",
+        "STATE_BUCKET": "",
+        "GCP_PROJECT": "",
+        "K_SERVICE": "",
+        "CLOUD_RUN_JOB": "",
         "CSP_FORM_ACTION": "",
         # Shown beside the app's name, so the header is as wide as when deployed.
         "IMAGE_TAG": "v0.100.0",

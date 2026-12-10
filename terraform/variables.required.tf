@@ -1,5 +1,5 @@
 variable "environment" {
-  description = "Deployment environment. Drives resource naming, and selects which shared platform environment this project deploys onto."
+  description = "Deployment environment."
   type        = string
 
   validation {
@@ -8,7 +8,12 @@ variable "environment" {
   }
 }
 
-variable "key_vault_administrator_object_ids" {
-  description = "Entra user object IDs (not groups or service principals: the grants set `principal_type = \"User\"`) granted Key Vault Secrets Officer and Storage Blob Data Contributor. Listed explicitly rather than taken from whoever runs `terraform apply`, because cd-terraform applies as the pipeline identity. Not committed: CI reads it from the TF_VAR_KEY_VAULT_ADMINISTRATOR_OBJECT_IDS variable github-repos sets on the `dev` environment; a local plan needs TF_VAR_key_vault_administrator_object_ids exported."
-  type        = list(string)
+variable "project_id" {
+  description = "The Google Cloud project, created by gcp-landingzone. The log bucket is named after it."
+  type        = string
+}
+
+variable "alert_email_address" {
+  description = "Where monitoring alerts are emailed. Not committed: CI reads it from the TF_VAR_ALERT_EMAIL_ADDRESS variable on the `dev` environment; a local plan needs TF_VAR_alert_email_address exported."
+  type        = string
 }

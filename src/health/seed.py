@@ -1,6 +1,6 @@
-"""A realistic local log, for working on the app without Azure.
+"""A realistic local log, for working on the app without Google Cloud.
 
-Written through `store.save`, so it round-trips exactly as the blob does. The
+Written through `store.save`, so it round-trips exactly as the stored log does. The
 sessions are invented to put each screen into every state it has: climbing,
 adding weight, stalled, one session, none, and a finisher timed and untimed.
 """

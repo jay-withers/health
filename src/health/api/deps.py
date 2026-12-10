@@ -6,7 +6,7 @@ from appkit.passcode import PasscodeGate
 
 from ..settings import secret, settings
 
-COOKIE_NAME = "gymlog_session"
+COOKIE_NAME = "health_session"
 
 gate = PasscodeGate(COOKIE_NAME, settings=settings, secret=secret)
 

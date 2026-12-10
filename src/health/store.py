@@ -1,9 +1,9 @@
-"""Where the training log lives: one JSON blob, read whole and written whole.
+"""Where the training log lives: one JSON object in a bucket, read and written whole.
 
 Every error raises: the log is the product, and an empty fallback would be
-saved over a year of training. Only a never-created blob reads as empty.
-Writes carry `If-Match`, and `update()` retries once on a conflict. With no
-container configured the log is a local file.
+saved over a year of training. Only a never-created object reads as empty.
+Writes match the generation read (0 for a create), and `update()` retries once
+on a conflict. With no bucket configured the log is a local file.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from appkit.integrity import IntegrityError
 
 from . import integrity
 from .model import Log
-from .settings import credential, settings
+from .settings import settings, storage_client
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ BLOB_NAME = "gymlog.json"
 # A cached Garmin login session, so the job needn't re-authenticate with a password.
 GARMIN_SESSION_BLOB_NAME = "garmin-session.json"
 
-# Kept out of the log, so it neither grows that document nor races its ETag.
+# Kept out of the log, so it neither grows that document nor races its generation.
 CHAT_BLOB_NAME = "chat.json"
 
 
@@ -34,30 +34,24 @@ class ConflictError(RuntimeError):
     """The document changed between being read and being written."""
 
 
-def load() -> tuple[Log, str | None]:
-    """Read the log and its ETag; a never-created blob is an empty log, not a failure."""
+def load() -> tuple[Log, int | None]:
+    """Read the log and its generation; a never-created object is an empty log, not a failure."""
     blob = _blob()
     if blob is None:
         return _load_local()
 
-    from azure.core.exceptions import ResourceNotFoundError
-
-    try:
-        stream = blob.download_blob()
-        raw = stream.readall()
-    except ResourceNotFoundError:
+    raw = _download(blob)
+    if raw is None:
         logger.info("no log document yet; starting an empty one")
         return Log(), None
-
-    etag = stream.properties.etag
-    return Log.from_json(raw.decode("utf-8")), etag
+    return Log.from_json(raw.decode("utf-8")), blob.generation
 
 
-def save(log: Log, etag: str | None = None, *, tolerated: Collection[str] = ()) -> str | None:
+def save(log: Log, generation: int | None = None, *, tolerated: Collection[str] = ()) -> int | None:
     """Write the log, refusing to clobber a document that moved underneath us.
 
-    `etag` None means "must be a create". `tolerated` are integrity problems
-    the stored log already had, so an old violation can't block every save.
+    `generation` None means "must be a create". `tolerated` are integrity
+    problems the stored log already had, so an old violation can't block every save.
     """
     problems = [p for p in integrity.check(log) if p not in tolerated]
     if problems:
@@ -66,26 +60,21 @@ def save(log: Log, etag: str | None = None, *, tolerated: Collection[str] = ()) 
     blob = _blob()
     if blob is None:
         _save_local(log)
-        return None  # a local file has no etag
+        return None  # a local file has no generation
 
-    from azure.core import MatchConditions
-    from azure.core.exceptions import ResourceExistsError, ResourceModifiedError
+    from google.api_core.exceptions import PreconditionFailed
 
-    body = log.to_json().encode("utf-8")
     try:
-        if etag is None:
-            result = blob.upload_blob(body, overwrite=False)
-        else:
-            result = blob.upload_blob(
-                body,
-                overwrite=True,
-                etag=etag,
-                match_condition=MatchConditions.IfNotModified,
-            )
-    except (ResourceModifiedError, ResourceExistsError) as exc:
+        blob.upload_from_string(
+            log.to_json().encode("utf-8"),
+            content_type="application/json",
+            if_generation_match=0 if generation is None else generation,
+        )
+    except PreconditionFailed as exc:
         raise ConflictError("the log changed while this session was being written") from exc
 
-    return result.get("etag") if isinstance(result, dict) else None
+    written: int | None = blob.generation
+    return written
 
 
 def update(change: Callable[[Log], Log]) -> Log:
@@ -94,11 +83,11 @@ def update(change: Callable[[Log], Log]) -> Log:
     `change` must be pure: on a conflict it runs a second time.
     """
     for attempt in (1, 2):
-        log, etag = load()
+        log, generation = load()
         already = integrity.check(log)
         updated = change(log)
         try:
-            save(updated, etag, tolerated=already)
+            save(updated, generation, tolerated=already)
         except ConflictError:
             if attempt == 2:
                 raise
@@ -109,14 +98,24 @@ def update(change: Callable[[Log], Log]) -> Log:
 
 
 def _blob(name: str = BLOB_NAME) -> Any:
-    """A client for `name` in the state container, or None when none is configured."""
-    url = settings().state_container_url
-    if not url:
+    """The object `name` in the state bucket, or None when none is configured."""
+    bucket = settings().state_bucket
+    if not bucket:
         return None
+    return storage_client().bucket(bucket).blob(name)
 
-    from azure.storage.blob import BlobClient
 
-    return BlobClient.from_blob_url(f"{url.rstrip('/')}/{name}", credential=credential())
+def _download(blob: Any) -> bytes | None:
+    """The object's bytes, or None if it has never been written."""
+    from google.api_core.exceptions import NotFound
+
+    try:
+        data: bytes = blob.download_as_bytes()
+    except NotFound:
+        # A missing bucket is a 404 too, and must not read as a first run: listing raises for it.
+        list(storage_client().list_blobs(settings().state_bucket, prefix=blob.name, max_results=1))
+        return None
+    return data
 
 
 def local_path() -> pathlib.Path:
@@ -139,7 +138,7 @@ def load_chat() -> str | None:
 
 
 def save_chat(conversation_json: str) -> None:
-    """Persist the chat, overwriting it. No ETag: a lost race costs one exchange."""
+    """Persist the chat, overwriting it. No precondition: a lost race costs one exchange."""
     _save_side(CHAT_BLOB_NAME, conversation_json)
 
 
@@ -152,14 +151,7 @@ def load_raw(name: str) -> bytes | None:
     if blob is None:
         path = local_path() if name == BLOB_NAME else _local_side_path(name)
         return path.read_bytes() if path.exists() else None
-
-    from azure.core.exceptions import ResourceNotFoundError
-
-    try:
-        data: bytes = blob.download_blob().readall()
-    except ResourceNotFoundError:
-        return None
-    return data
+    return _download(blob)
 
 
 def _local_side_path(name: str) -> pathlib.Path:
@@ -167,7 +159,7 @@ def _local_side_path(name: str) -> pathlib.Path:
 
 
 def _load_side(name: str) -> str | None:
-    """A small blob beside the log, or None if it has never been written."""
+    """A small document beside the log, or None if it has never been written."""
     raw = load_raw(name)
     return None if raw is None else raw.decode("utf-8")
 
@@ -181,10 +173,10 @@ def _save_side(name: str, text: str) -> None:
         tmp.replace(path)
         return
 
-    blob.upload_blob(text.encode("utf-8"), overwrite=True)
+    blob.upload_from_string(text.encode("utf-8"), content_type="application/json")
 
 
-def _load_local() -> tuple[Log, str | None]:
+def _load_local() -> tuple[Log, int | None]:
     path = local_path()
     if not path.exists():
         logger.info("no local log at %s; starting an empty one", path)

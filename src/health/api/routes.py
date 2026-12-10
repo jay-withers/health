@@ -230,7 +230,7 @@ def home(request: Request) -> Any:
 
 @router.get("/strength", response_class=HTMLResponse, include_in_schema=False)
 def strength_index(request: Request) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     block = log.current_block
     today = _today()
 
@@ -254,7 +254,7 @@ def strength_index(request: Request) -> Any:
 
 @router.get("/sessions", response_class=HTMLResponse, include_in_schema=False)
 def recent_sessions(request: Request) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     if log.current_block is None and not log.sessions:
         return templates.TemplateResponse(request, "empty.html", {})
     return templates.TemplateResponse(
@@ -320,7 +320,7 @@ def _vs_last_time(before: Iterable[Session], entry: Entry) -> tuple[str, str] | 
 def session_view(
     request: Request, when: str = Query("", alias="date"), day: str = "", block: str = ""
 ) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     found = log.session_on(when, day)
     before = _sessions_before(log, found) if found else ()
     from_block = log.block(block) if block else None
@@ -350,7 +350,7 @@ def session_view(
 
 @router.get("/session/{day}", response_class=HTMLResponse, include_in_schema=False)
 def session_form(request: Request, day: str) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     block = log.current_block
     if block is None or (day not in block.days and day not in LOOSE_DAYS):
         return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
@@ -438,7 +438,7 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
     Registered before `/session/{day}/{index}`: a non-int index fails
     validation, not routing, so this route would otherwise 422.
     """
-    log, _etag = store.load()
+    log, _generation = store.load()
     block = log.current_block
     # The day as the block spells it, so no redirect carries a posted value.
     known = next((d for d in (*block.days, *LOOSE_DAYS) if d == day), None) if block else None
@@ -504,7 +504,7 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
 @router.post("/session/{day}/{index}", include_in_schema=False)
 async def log_exercise(request: Request, day: str, index: int) -> Any:
     """Bank one exercise into today's session, so a lost tab costs only that one."""
-    log, _etag = store.load()
+    log, _generation = store.load()
     block = log.current_block
     if block is None or day not in block.days:
         return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
@@ -739,7 +739,7 @@ def _muscle(log: Log, slot: str) -> tuple[str, frozenset[str]] | None:
 # `?all=` rather than a reserved slot name, which a typed slot could collide with.
 @router.get("/exercises", response_class=HTMLResponse, include_in_schema=False)
 def exercises(request: Request, slot: str = "", every: str = Query("", alias="all")) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     slot = slot.strip()
     if not slot and not every:
         return templates.TemplateResponse(
@@ -782,7 +782,7 @@ def exercises(request: Request, slot: str = "", every: str = Query("", alias="al
 def exercise_history(
     request: Request, name: str = "", slot: str = "", every: str = Query("", alias="all")
 ) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     muscle = _muscle(log, slot) if slot.strip() else None
     if muscle is not None:
         back = (f"/exercises?slot={quote(muscle[0], safe='')}", _label(muscle[0]))
@@ -824,7 +824,7 @@ def exercise_history(
 
 @router.get("/blocks", response_class=HTMLResponse, include_in_schema=False)
 def previous_blocks(request: Request) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     current = log.current_block
     return templates.TemplateResponse(
         request,
@@ -860,7 +860,7 @@ def _parsed_date(text: str) -> date | None:
 
 @router.get("/blocks/view", response_class=HTMLResponse, include_in_schema=False)
 def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     found = log.block(block_id)
     trained = {_exercise_key(name) for name, _rows in _every_exercise(log)}
     sessions = (
@@ -893,7 +893,7 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
 
 @router.get("/block", response_class=HTMLResponse, include_in_schema=False)
 def block_form(request: Request) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     block = log.current_block
     if block is None:
         return templates.TemplateResponse(request, "empty.html", {})
@@ -924,7 +924,7 @@ class BlockDateRefused(Exception):
 @router.post("/block", include_in_schema=False)
 async def rotate(request: Request) -> Any:
     """Start a new block, carrying the slot structure and prescriptions forward."""
-    log, _etag = store.load()
+    log, _generation = store.load()
     previous = log.current_block
     if previous is None:
         return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
@@ -997,7 +997,7 @@ async def rotate(request: Request) -> Any:
 
 @router.get("/block/edit", response_class=HTMLResponse, include_in_schema=False)
 def edit_block_form(request: Request) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     block = log.current_block
     if block is None:
         return templates.TemplateResponse(request, "empty.html", {})
@@ -1134,7 +1134,7 @@ ITEM_FORMS = {
 @router.get("/achievements", response_class=HTMLResponse, include_in_schema=False)
 def achievements_list(request: Request) -> Any:
     """Read-only, newest first. Adding or editing happens on its own page."""
-    log, _etag = store.load()
+    log, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "achievements.html",
@@ -1153,7 +1153,7 @@ def new_achievement_form(request: Request, title: str = "", when: str = "") -> A
     "/achievements/{achievement_id}/edit", response_class=HTMLResponse, include_in_schema=False
 )
 def edit_achievement_form(request: Request, achievement_id: str) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     return _item_form(request, "achievements", _by_id(log.achievements, achievement_id))
 
 
@@ -1182,7 +1182,7 @@ async def add_achievement(request: Request) -> Any:
 async def edit_achievement(request: Request, achievement_id: str) -> Any:
     fields = _typed(await request.form(), "date", "title", "note")
     if not fields["title"]:
-        log, _etag = store.load()
+        log, _generation = store.load()
         return _item_form(request, "achievements", _by_id(log.achievements, achievement_id), fields)
 
     def apply_edit(current: Log) -> Log:
@@ -1218,7 +1218,7 @@ def delete_achievement(achievement_id: str) -> Any:
 @router.get("/goals", response_class=HTMLResponse, include_in_schema=False)
 def goals_list(request: Request) -> Any:
     """Read-only, soonest target date first. Adding or editing has its own page."""
-    log, _etag = store.load()
+    log, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "goals.html",
@@ -1241,7 +1241,7 @@ def new_goal_form(request: Request) -> Any:
 
 @router.get("/goals/{goal_id}/edit", response_class=HTMLResponse, include_in_schema=False)
 def edit_goal_form(request: Request, goal_id: str) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     return _item_form(request, "goals", _by_id(log.goals, goal_id))
 
 
@@ -1279,7 +1279,7 @@ def achieve_goal(goal_id: str) -> Any:
 async def edit_goal(request: Request, goal_id: str) -> Any:
     fields = _typed(await request.form(), "title", "target_date", "note")
     if not fields["title"]:
-        log, _etag = store.load()
+        log, _generation = store.load()
         return _item_form(request, "goals", _by_id(log.goals, goal_id), fields)
 
     def apply_edit(current: Log) -> Log:
@@ -1310,7 +1310,7 @@ def delete_goal(goal_id: str) -> Any:
 @router.get("/conditions", response_class=HTMLResponse, include_in_schema=False)
 def conditions_list(request: Request) -> Any:
     """Read-only, most recently started first. Adding or editing has its own page."""
-    log, _etag = store.load()
+    log, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "conditions.html",
@@ -1337,7 +1337,7 @@ def new_condition_form(request: Request) -> Any:
 
 @router.get("/conditions/{condition_id}/edit", response_class=HTMLResponse, include_in_schema=False)
 def edit_condition_form(request: Request, condition_id: str) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     return _item_form(request, "conditions", _by_id(log.conditions, condition_id))
 
 
@@ -1385,7 +1385,7 @@ def resolve_condition(condition_id: str) -> Any:
 async def edit_condition(request: Request, condition_id: str) -> Any:
     fields = _typed(await request.form(), "body_part", "started", "note")
     if not fields["body_part"]:
-        log, _etag = store.load()
+        log, _generation = store.load()
         return _item_form(request, "conditions", _by_id(log.conditions, condition_id), fields)
 
     def apply_edit(current: Log) -> Log:
@@ -1449,7 +1449,7 @@ def _diet_item_fields(form: Any) -> dict[str, Any]:
 @router.get("/diet", response_class=HTMLResponse, include_in_schema=False)
 def diet_page(request: Request) -> Any:
     """Food, then drinks, each most often first. Adding or editing has its own page."""
-    log, _etag = store.load()
+    log, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "diet.html",
@@ -1472,7 +1472,7 @@ def new_diet_item_form(request: Request, kind: str = "food") -> Any:
 
 @router.get("/diet/{item_id}/edit", response_class=HTMLResponse, include_in_schema=False)
 def edit_diet_item_form(request: Request, item_id: str) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     return _item_form(request, "diet", _by_id(log.diet_items, item_id))
 
 
@@ -1494,7 +1494,7 @@ async def add_diet_item(request: Request) -> Any:
 async def edit_diet_item(request: Request, item_id: str) -> Any:
     fields = _diet_item_fields(await request.form())
     if not fields["name"]:
-        log, _etag = store.load()
+        log, _generation = store.load()
         return _item_form(request, "diet", _by_id(log.diet_items, item_id), fields)
 
     def apply_edit(current: Log) -> Log:
@@ -1580,7 +1580,7 @@ def delete_diet_description(diet_id: str) -> Any:
 @router.get("/medications", response_class=HTMLResponse, include_in_schema=False)
 def medications_list(request: Request) -> Any:
     """Read-only: what is being taken, then what was stopped, most recent first."""
-    log, _etag = store.load()
+    log, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "medications.html",
@@ -1613,7 +1613,7 @@ def new_medication_form(request: Request) -> Any:
     "/medications/{medication_id}/edit", response_class=HTMLResponse, include_in_schema=False
 )
 def edit_medication_form(request: Request, medication_id: str) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     return _item_form(request, "medications", _by_id(log.medications, medication_id))
 
 
@@ -1669,7 +1669,7 @@ def stop_medication(medication_id: str) -> Any:
 async def edit_medication(request: Request, medication_id: str) -> Any:
     fields = _medication_fields(await request.form())
     if not fields["name"]:
-        log, _etag = store.load()
+        log, _generation = store.load()
         return _item_form(request, "medications", _by_id(log.medications, medication_id), fields)
 
     def apply_edit(current: Log) -> Log:
@@ -1715,7 +1715,7 @@ def running_index(request: Request) -> Any:
 @router.get("/running/runs", response_class=HTMLResponse, include_in_schema=False)
 def runs_list(request: Request) -> Any:
     """Every synced run, newest first, treadmill runs included."""
-    log, _etag = store.load()
+    log, _generation = store.load()
     runs = sorted(
         (a for a in log.garmin_activities if a.activity_type in RUNNING_ACTIVITY_TYPES),
         key=lambda a: a.date,
@@ -1753,7 +1753,7 @@ def _run_card(run: GarminActivity) -> dict[str, Any]:
 @router.get("/fitness", response_class=HTMLResponse, include_in_schema=False)
 def fitness_index(request: Request) -> Any:
     """Tiles, under last night's recovery card (hidden without a reading)."""
-    log, _etag = store.load()
+    log, _generation = store.load()
     return templates.TemplateResponse(
         request, "fitness.html", {"recovery": _recovery(log, _today())}
     )
@@ -1762,7 +1762,7 @@ def fitness_index(request: Request) -> Any:
 @router.get("/fitness/days", response_class=HTMLResponse, include_in_schema=False)
 def fitness_days(request: Request) -> Any:
     """Garmin's day-by-day summaries, read-only; /garmin?view=days redirects here."""
-    log, _etag = store.load()
+    log, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "days.html",
@@ -1778,7 +1778,7 @@ def fitness_days(request: Request) -> Any:
 
 @router.get("/insights/ai", response_class=HTMLResponse, include_in_schema=False)
 def ai_insights_list(request: Request) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "insights_ai.html",
@@ -1791,7 +1791,7 @@ def generate_insight_now() -> Any:
     """The same generation the scheduled job runs, blocking on the DeepSeek call."""
     from ..insights import generate_insight
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     new_insight = generate_insight(log)
     try:
         store.update(lambda current: current.with_insight(new_insight))
@@ -1830,7 +1830,7 @@ def chat_send(message: str = Form(default="")) -> Any:
     if not text:
         return RedirectResponse("/chat", status_code=status.HTTP_303_SEE_OTHER)
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     try:
         conversation = chat.send(log, chat.load(), text)
     except Exception as exc:
@@ -1852,7 +1852,7 @@ def chat_clear() -> Any:
 
 @router.get("/insights/hr-zones", response_class=HTMLResponse, include_in_schema=False)
 def hr_zone_insights(request: Request) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "insights_hr_zones.html",
@@ -1913,7 +1913,7 @@ def _bpm_label(boundaries: tuple[int, ...], zone: int) -> str:
 
 @router.get("/insights/running", response_class=HTMLResponse, include_in_schema=False)
 def running_insights(request: Request) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "insights_running.html",
@@ -2007,7 +2007,7 @@ def _strength_context(log: Any, today: date) -> dict[str, Any]:
 
 @router.get("/insights/strength", response_class=HTMLResponse, include_in_schema=False)
 def strength_insights(request: Request) -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     return templates.TemplateResponse(
         request,
         "insights_strength.html",
@@ -2019,7 +2019,7 @@ def strength_insights(request: Request) -> Any:
 def strength_insight(request: Request, section: str, exercise: str = "") -> Any:
     if section not in STRENGTH_SECTIONS:
         return Response(status_code=status.HTTP_404_NOT_FOUND)
-    log, _etag = store.load()
+    log, _generation = store.load()
     context = _strength_context(log, _today())
     e1rm = context["e1rm"]
     if exercise not in e1rm:
@@ -2214,7 +2214,7 @@ def _recent_prs(log: Any, today: date) -> list[dict[str, Any]]:
 
 @router.get("/insights/fitness", response_class=HTMLResponse, include_in_schema=False)
 def fitness_insights(request: Request, span: str = "week") -> Any:
-    log, _etag = store.load()
+    log, _generation = store.load()
     if span not in FITNESS_SPANS:
         span = "week"
     today = _today()
@@ -2784,7 +2784,7 @@ def garmin_list(request: Request, view: str = "", activity_type: str = "") -> An
     """
     if view == "days":
         return RedirectResponse("/fitness/days", status_code=status.HTTP_303_SEE_OTHER)
-    log, _etag = store.load()
+    log, _generation = store.load()
     activities = sorted(log.garmin_activities, key=lambda a: a.date, reverse=True)
     activity_types = sorted({a.activity_type for a in activities if a.activity_type})
     if activity_type:

@@ -1,4 +1,4 @@
-"""The sample log, which must be shaped exactly like what the blob holds."""
+"""The sample log, which must be shaped exactly like what the bucket holds."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def log():
 
 
 def test_it_survives_the_round_trip_the_blob_puts_it_through(log):
-    """Written and read back through the same conversion the blob uses."""
+    """Written and read back through the same conversion the bucket uses."""
     assert Log.from_json(log.to_json()) == log
 
 
@@ -138,16 +138,16 @@ def test_per_set_targets_are_present_and_not_uniform(log):
 # --- the guards --------------------------------------------------------------
 
 
-def test_it_refuses_to_run_against_a_real_container(monkeypatch, caplog):
+def test_it_refuses_to_run_against_a_real_bucket(monkeypatch, caplog):
     """The one thing this must never do is replace a real log with invented sessions."""
-    monkeypatch.setenv("STATE_CONTAINER_URL", "https://example.blob.core.windows.net/state")
+    monkeypatch.setenv("STATE_BUCKET", "the-real-log")
     from health import settings as settings_module
 
     settings_module.settings.cache_clear()
 
     assert main(["seed"]) == 1
     assert "refusing to seed" in caplog.text
-    assert "STATE_CONTAINER_URL" in caplog.text
+    assert "STATE_BUCKET" in caplog.text
 
 
 def test_it_refuses_to_replace_an_existing_local_log_without_force(caplog):

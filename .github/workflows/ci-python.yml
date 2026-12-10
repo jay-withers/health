@@ -11,7 +11,7 @@ jobs:
   test:
     # `extras: dev`: pytest is an extra, and `uv run` doesn't install extras.
     # Not path filtered: a required check that never reports blocks the PR.
-    uses: jay-withers/workflows/.github/workflows/python.yml@dab8cf8faed524f443a38fcd0d35a9623add1e81 # v1.43.1
+    uses: jay-withers/workflows/.github/workflows/python.yml@04ecc8f81da17c5d57ec7e63e367308a74b0bb94 # v1.44.0
     with:
       working-directory: .
       extras: dev

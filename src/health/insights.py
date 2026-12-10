@@ -1,4 +1,4 @@
-"""AI training insight, weekly from a Container App Job or on request."""
+"""AI training insight, weekly from a Cloud Run job or on request."""
 
 from __future__ import annotations
 

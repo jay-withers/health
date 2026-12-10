@@ -2,21 +2,20 @@
 
 from __future__ import annotations
 
-import logging
 import signal
 from datetime import date
 
 import pytest
 
 from health import store, telemetry
-from health.cli import _configure_logging, _terminate, main
+from health.cli import _terminate, main
 from health.model import Insight, Log
 
 from .factories import block, garmin_activity, garmin_day, garmin_fitness, insight
 
 
 def test_serve_runs_the_app_with_the_access_log_off(monkeypatch):
-    """Access logs are noise against a shared cap, and the probes would dominate them."""
+    """Access logs are noise, and the probes would dominate them."""
     import uvicorn
 
     calls: list[tuple] = []
@@ -31,9 +30,11 @@ def test_serve_runs_the_app_with_the_access_log_off(monkeypatch):
     assert kwargs["port"] == 9000
     assert kwargs["host"] == "0.0.0.0"
     assert kwargs["access_log"] is False
+    # uvicorn's own handlers would bypass the JSON ones.
+    assert kwargs["log_config"] is None
 
 
-def test_show_prints_the_document_as_the_blob_holds_it(capsys):
+def test_show_prints_the_document_as_the_bucket_holds_it(capsys):
     """`health show` is the operator's read of the real log, so it must be the real shape."""
     original = Log(blocks=(block(),))
     store.save(original)
@@ -65,7 +66,7 @@ def test_import_takes_a_start_date_and_a_name(monkeypatch):
 
     assert main(["import", "Gym_3.xlsx", "--started", "2026-09-01", "--name", "Block 3"]) == 0
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     assert log.current_block is not None
     assert log.current_block.id == "2026-09-01"
 
@@ -80,7 +81,7 @@ def test_import_adds_a_block_rather_than_replacing_the_log(monkeypatch):
 
     main(["import", "Gym_3.xlsx"])
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     assert [b.id for b in log.blocks] == ["2026-07-01", "2026-09-01"]
 
 
@@ -90,7 +91,7 @@ def test_insight_records_what_generate_insight_returns(monkeypatch):
 
     assert main(["insight"]) == 0
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     assert log.insights == (generated,)
 
 
@@ -128,7 +129,7 @@ def test_insight_is_kept_when_the_email_fails(monkeypatch):
     with pytest.raises(RuntimeError, match="resend is down"):
         main(["insight", "--email"])
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     assert log.insights == (generated,)
 
 
@@ -142,7 +143,7 @@ def test_garmin_sync_records_what_sync_garmin_returns(monkeypatch):
 
     assert main(["garmin-sync"]) == 0
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     assert log.garmin_activities == (activity,)
     assert log.garmin_days == (day,)
     assert log.garmin_fitness == (fitness,)
@@ -164,41 +165,30 @@ def test_garmin_sync_days_flag_is_passed_through_for_a_one_off_backfill(monkeypa
 
 
 def test_a_missing_subcommand_is_refused(capsys):
-    """`args` on the container app is what picks one; an empty one must not serve."""
+    """`args` on the Cloud Run service is what picks one; an empty one must not serve."""
     with pytest.raises(SystemExit):
         main([])
 
 
-def test_telemetry_is_flushed_even_when_the_command_fails(monkeypatch):
-    """It runs in a `finally` for this reason: a crash is when the spans matter most."""
-    flushed: list[bool] = []
-    monkeypatch.setattr(telemetry, "flush", lambda: flushed.append(True))
-    monkeypatch.setattr(
-        "health.cli._show", lambda: (_ for _ in ()).throw(RuntimeError("blob down"))
-    )
+def test_logging_is_configured_before_the_command_runs(monkeypatch):
+    calls: list[str] = []
 
-    with pytest.raises(RuntimeError):
-        main(["show"])
-    assert flushed == [True]
+    def show() -> int:
+        calls.append("show")
+        return 0
 
-
-def test_telemetry_is_configured_before_the_app_is_imported(monkeypatch):
-    """The instrumentation patches `FastAPI.__init__`, so ordering is the whole thing."""
-    roles: list[str] = []
-    monkeypatch.setattr(telemetry, "configure", lambda role: roles.append(role))
-    monkeypatch.setattr(telemetry, "flush", lambda: None)
+    monkeypatch.setattr(telemetry, "configure", lambda: calls.append("logging"))
+    monkeypatch.setattr("health.cli._show", show)
 
     main(["show"])
-    assert roles == ["show"]
+    assert calls == ["logging", "show"]
 
 
 def test_sigterm_becomes_an_exception_so_finally_blocks_run(monkeypatch):
-    """At `min_replicas = 0` this happens after every session, not rarely."""
     installed: list[tuple] = []
     monkeypatch.setattr(
         signal, "signal", lambda signum, handler: installed.append((signum, handler))
     )
-    monkeypatch.setattr(telemetry, "flush", lambda: None)
 
     main(["show"])
     assert installed[0][0] == signal.SIGTERM
@@ -207,13 +197,19 @@ def test_sigterm_becomes_an_exception_so_finally_blocks_run(monkeypatch):
         _terminate(signal.SIGTERM, None)
 
 
-def test_the_chatty_loggers_are_quietened(monkeypatch):
-    """They say nothing about a session and are paid for twice — stdout and App Insights."""
-    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
-    from health import settings as settings_module
+def test_a_service_stopped_by_sigterm_exits_cleanly(monkeypatch):
+    """Cloud Run stops an idle instance with SIGTERM; a non-zero exit would read as a crash."""
+    import uvicorn
 
-    settings_module.settings.cache_clear()
+    # uvicorn re-raises the signal into the handler `main` installed, once it has shut down.
+    monkeypatch.setattr(uvicorn, "run", lambda *_a, **_k: _terminate(signal.SIGTERM, None))
 
-    _configure_logging()
-    assert logging.getLogger("azure.identity").level == logging.WARNING
-    assert logging.getLogger("httpx").level == logging.WARNING
+    assert main(["serve"]) == 0
+
+
+def test_a_job_stopped_by_sigterm_fails(monkeypatch):
+    """For a job it means the task timed out or was cancelled."""
+    monkeypatch.setattr("health.cli._show", lambda: _terminate(signal.SIGTERM, None))
+
+    with pytest.raises(SystemExit, match="terminated by signal"):
+        main(["show"])

@@ -7,35 +7,22 @@ one place this script is named.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import signal
-import sys
 from datetime import date
 
 from . import telemetry
 from .settings import settings
 
 
-def _configure_logging() -> None:
-    """Plain logging to stdout, which reaches both Log Analytics and App Insights."""
-    logging.basicConfig(
-        level=getattr(logging, settings().log_level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)-7s %(name)s %(message)s",
-        stream=sys.stdout,
-    )
-    # Chatty at INFO and say nothing useful about a session.
-    for noisy in (
-        "httpx",
-        "httpcore",
-        "azure.core.pipeline.policies.http_logging_policy",
-        "azure.identity",
-    ):
-        logging.getLogger(noisy).setLevel(logging.WARNING)
+class _Terminated(SystemExit):
+    pass
 
 
 def _terminate(signum: int, _frame: object) -> None:
-    """Turn SIGTERM into an exception, so `finally` blocks (and the telemetry flush) run."""
-    raise SystemExit(f"terminated by signal {signum}")
+    """Turn SIGTERM into an exception, so `finally` blocks run."""
+    raise _Terminated(f"terminated by signal {signum}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser("serve", help="run the web application")
-    # S104: Container Apps ingress reaches the container over the pod network.
+    # S104: Cloud Run reaches the container from outside it.
     serve.add_argument("--host", default="0.0.0.0")  # noqa: S104
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--reload", action="store_true", help="reload on edit, for local work")
@@ -98,49 +85,46 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
-    _configure_logging()
-    # Before the app is imported: the instrumentation patches FastAPI.__init__.
-    telemetry.configure(args.command)
+    telemetry.configure()
     signal.signal(signal.SIGTERM, _terminate)
 
-    try:
-        if args.command == "serve":
-            return _serve(args)
-        if args.command == "import":
-            return _import(args)
-        if args.command == "show":
-            return _show()
-        if args.command == "seed":
-            return _seed(args)
-        if args.command == "insight":
-            return _insight(email=args.email)
-        if args.command == "garmin-sync":
-            return _garmin_sync(args.days)
-        if args.command == "backup":
-            from . import backup
+    if args.command == "serve":
+        return _serve(args)
+    if args.command == "import":
+        return _import(args)
+    if args.command == "show":
+        return _show()
+    if args.command == "seed":
+        return _seed(args)
+    if args.command == "insight":
+        return _insight(email=args.email)
+    if args.command == "garmin-sync":
+        return _garmin_sync(args.days)
+    if args.command == "backup":
+        from . import backup
 
-            return backup.run()
-        if args.command == "selfcheck":
-            from . import selfcheck
+        return backup.run()
+    if args.command == "selfcheck":
+        from . import selfcheck
 
-            return selfcheck.run()
-    finally:
-        telemetry.flush()
-
+        return selfcheck.run()
     return 1
 
 
 def _serve(args: argparse.Namespace) -> int:
     import uvicorn
 
-    uvicorn.run(
-        "health.api.main:app",
-        host=args.host,
-        port=args.port,
-        reload=args.reload,
-        # Access logs are noise against a tight shared ingestion cap.
-        access_log=False,
-    )
+    # _Terminated is how Cloud Run stops an idle instance, so not a failure.
+    with contextlib.suppress(_Terminated):
+        uvicorn.run(
+            "health.api.main:app",
+            host=args.host,
+            port=args.port,
+            reload=args.reload,
+            access_log=False,
+            # Its loggers then reach the root handler `telemetry` set up.
+            log_config=None,
+        )
     return 0
 
 
@@ -164,13 +148,13 @@ def _import(args: argparse.Namespace) -> int:
 
 
 def _seed(args: argparse.Namespace) -> int:
-    """Write a sample log to the *local* file; refuses when STATE_CONTAINER_URL is set."""
+    """Write a sample log to the *local* file; refuses when STATE_BUCKET is set."""
     from . import store
     from .seed import sample_log
 
-    if settings().state_container_url:
+    if settings().state_bucket:
         logging.getLogger("health").error(
-            "refusing to seed: STATE_CONTAINER_URL is set, and this would overwrite "
+            "refusing to seed: STATE_BUCKET is set, and this would overwrite "
             "the real log with invented sessions. Run it without that variable."
         )
         return 1
@@ -193,7 +177,7 @@ def _seed(args: argparse.Namespace) -> int:
 def _show() -> int:
     from . import store
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     print(log.to_json())
     return 0
 
@@ -202,7 +186,7 @@ def _insight(email: bool = False) -> int:
     from . import store
     from .insights import generate_insight
 
-    log, _etag = store.load()
+    log, _generation = store.load()
     insight = generate_insight(log)
     store.update(lambda current: current.with_insight(insight))
     logging.getLogger("health").info("recorded insight for week of %s", insight.week_of)

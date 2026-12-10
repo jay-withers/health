@@ -21,8 +21,8 @@ DRILL = x25519.Identity.generate()
 BUCKET = "test-backups"
 
 MID_MONTH = datetime(2026, 11, 15, 2, 30, 5, tzinfo=UTC)
-DAILY = "daily/gym-log/2026-11-15T023005Z/gymlog.json.age"
-MONTHLY = "monthly/gym-log/2026-11/gymlog.json.age"
+DAILY = "daily/health/2026-11-15T023005Z/gymlog.json.age"
+MONTHLY = "monthly/health/2026-11/gymlog.json.age"
 
 
 class _Body:
@@ -69,7 +69,7 @@ def configured(monkeypatch):
     monkeypatch.setenv("BACKUP_BUCKET", BUCKET)
     monkeypatch.setenv("BACKUP_R2_ENDPOINT", "https://acc.eu.r2.cloudflarestorage.com")
     monkeypatch.setenv("BACKUP_AGE_RECIPIENT", str(OWNER.to_public()))
-    # As Key Vault returns it when set from a file: with a trailing newline.
+    # As a secret store returns it when set from a file: with a trailing newline.
     monkeypatch.setenv("BACKUP_AGE_DRILL_KEY", f"{DRILL}\n")
 
 
@@ -111,15 +111,15 @@ def test_later_runs_that_month_keep_only_the_daily(configured, r2, a_log):
     later = datetime(2026, 11, 16, 2, 30, tzinfo=UTC)
     backup.run(client=r2, now=later)
     assert r2.puts.count(MONTHLY) == 1
-    assert "daily/gym-log/2026-11-16T023000Z/gymlog.json.age" in r2.objects
+    assert "daily/health/2026-11-16T023000Z/gymlog.json.age" in r2.objects
 
 
 def test_a_month_whose_first_run_failed_still_gets_its_monthly_copy(configured, r2, a_log):
-    r2.refuse = "gym-log"
+    r2.refuse = "health"
     assert backup.run(client=r2, now=datetime(2026, 12, 1, 2, 30, tzinfo=UTC)) == 1
     r2.refuse = ""
     assert backup.run(client=r2, now=datetime(2026, 12, 2, 2, 30, tzinfo=UTC)) == 0
-    assert "monthly/gym-log/2026-12/gymlog.json.age" in r2.objects
+    assert "monthly/health/2026-12/gymlog.json.age" in r2.objects
 
 
 def test_a_rerun_adds_a_copy_and_never_replaces_one(configured, r2, a_log):
@@ -135,7 +135,7 @@ def test_a_rerun_adds_a_copy_and_never_replaces_one(configured, r2, a_log):
 def test_the_chat_is_copied_when_there_is_one(configured, r2, a_log):
     a_chat()
     assert backup.run(client=r2, now=MID_MONTH) == 0
-    assert "daily/gym-log/2026-11-15T023005Z/chat.json.age" in r2.objects
+    assert "daily/health/2026-11-15T023005Z/chat.json.age" in r2.objects
 
 
 def test_a_chat_the_app_could_not_read_fails(configured, r2, a_log, caplog):
@@ -177,11 +177,11 @@ def test_a_bad_copy_never_takes_the_months_slot(configured, r2, a_log):
     assert good is not None
     store.local_path().write_bytes(b"{not json")
     assert backup.run(client=r2, now=datetime(2026, 12, 1, 2, 30, tzinfo=UTC)) == 1
-    assert "monthly/gym-log/2026-12/gymlog.json.age" not in r2.objects
+    assert "monthly/health/2026-12/gymlog.json.age" not in r2.objects
 
     store.local_path().write_bytes(good)
     assert backup.run(client=r2, now=datetime(2026, 12, 2, 2, 30, tzinfo=UTC)) == 0
-    monthly = r2.objects["monthly/gym-log/2026-12/gymlog.json.age"]
+    monthly = r2.objects["monthly/health/2026-12/gymlog.json.age"]
     assert pyrage.decrypt(monthly, [OWNER]) == good
 
 
@@ -223,7 +223,7 @@ def test_a_failed_upload_is_counted_and_the_rest_still_go(configured, r2, a_log,
     with caplog.at_level(logging.INFO):
         assert backup.run(client=r2, now=MID_MONTH) == 1
     assert "FAIL gymlog.json" in caplog.text
-    assert "daily/gym-log/2026-11-15T023005Z/chat.json.age" in r2.objects
+    assert "daily/health/2026-11-15T023005Z/chat.json.age" in r2.objects
 
 
 def test_an_unreadable_document_is_counted_and_the_rest_still_go(
@@ -234,14 +234,14 @@ def test_an_unreadable_document_is_counted_and_the_rest_still_go(
 
     def flaky(name: str) -> bytes | None:
         if name == store.BLOB_NAME:
-            raise RuntimeError("blob down")
+            raise RuntimeError("bucket down")
         return real(name)
 
     monkeypatch.setattr(store, "load_raw", flaky)
     with caplog.at_level(logging.INFO):
         assert backup.run(client=r2, now=MID_MONTH) == 1
     assert "FAIL gymlog.json: RuntimeError" in caplog.text
-    assert "daily/gym-log/2026-11-15T023005Z/chat.json.age" in r2.objects
+    assert "daily/health/2026-11-15T023005Z/chat.json.age" in r2.objects
 
 
 @pytest.mark.parametrize("unset", ["BACKUP_BUCKET", "BACKUP_R2_ENDPOINT", "BACKUP_AGE_RECIPIENT"])
@@ -262,7 +262,7 @@ def test_never_logs_a_key(configured, r2, a_log, caplog):
 
 def test_check_bucket_lists_this_apps_prefix_and_writes_nothing(configured, r2):
     backup.check_bucket(r2)
-    assert r2.listed == [{"Bucket": BUCKET, "Prefix": "daily/gym-log/", "MaxKeys": 1}]
+    assert r2.listed == [{"Bucket": BUCKET, "Prefix": "daily/health/", "MaxKeys": 1}]
     assert r2.objects == {}
 
 
@@ -279,10 +279,10 @@ def test_is_dispatched_from_the_cli(monkeypatch):
     assert main(["backup"]) == 0
 
 
-def test_a_key_vault_error_is_reported_as_itself_not_as_a_bad_key(
+def test_a_secret_store_error_is_reported_as_itself_not_as_a_bad_key(
     configured, r2, a_log, monkeypatch, caplog
 ):
-    """A drill key Key Vault can't hand over is not a malformed one (from career #148)."""
+    """A drill key the secret store can't hand over is not a malformed one (from career #148)."""
     monkeypatch.delenv("BACKUP_AGE_DRILL_KEY")
     with caplog.at_level(logging.INFO):
         assert backup.run(client=r2, now=MID_MONTH) == 1

@@ -7,12 +7,26 @@
       "customType": "regex",
       "fileMatch": ["(^|/)\\.tflint\\.hcl$"],
       "matchStrings": [
-        "plugin \"azurerm\" \\{[^}]*version\\s*=\\s*\"(?<currentValue>[^\"]+)\"[^}]*source\\s*=\\s*\"github\\.com/(?<depName>[^\"]+)\""
+        "plugin \"google\" \\{[^}]*version\\s*=\\s*\"(?<currentValue>[^\"]+)\"[^}]*source\\s*=\\s*\"github\\.com/(?<depName>[^\"]+)\""
       ],
       "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "gcloud in mise.toml: Renovate's mise manager can't resolve its vfox backend, and the google/cloud-sdk image is tagged with every SDK version.",
+      "fileMatch": ["^mise\\.toml$"],
+      "matchStrings": ["(?m)^gcloud = \"(?<currentValue>[0-9.]+)\""],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "google/cloud-sdk",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     }
   ],
   "packageRules": [
+    {
+      "description": "The image is only gcloud's version source, so there is no digest to pin.",
+      "matchPackageNames": ["google/cloud-sdk"],
+      "pinDigests": false
+    },
     {
       "description": "A Python minor is not a routine bump: compiled deps (httptools via uvicorn[standard]) lag new interpreters with wheels, and the slim image has no compiler to build them. 3.15 broke the image this way in #72. Raise this ceiling by hand once the lock resolves to wheels for the new minor.",
       "matchDatasources": ["docker"],

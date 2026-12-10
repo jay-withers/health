@@ -2,7 +2,7 @@
 
 `Log.from_json` forgives missing fields, so a parse alone proves little. Only
 the impossible is a rule (implausible values are refused at the form), and a
-problem names a position, never an exercise or weight: these reach Log Analytics.
+problem names a position, never an exercise or weight: these reach Cloud Logging.
 """
 
 from __future__ import annotations

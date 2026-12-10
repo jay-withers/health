@@ -11,7 +11,7 @@ jobs:
   tag:
     permissions:
       contents: write
-    uses: jay-withers/workflows/.github/workflows/release.yml@dab8cf8faed524f443a38fcd0d35a9623add1e81 # v1.43.1
+    uses: jay-withers/workflows/.github/workflows/release.yml@04ecc8f81da17c5d57ec7e63e367308a74b0bb94 # v1.44.0
 
   # Diffs against the previous release tag, not this push's range, so an image
   # change on a push that minted no version is still picked up later. Keep the

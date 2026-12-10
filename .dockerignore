@@ -13,3 +13,4 @@ tests
 !.env.example
 README.md
 Makefile
+gha-creds-*.json

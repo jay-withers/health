@@ -8,83 +8,50 @@ code in this repository.
 ## What this repo does
 
 A training log for two full-body sessions a week, replacing `Gym_3.xlsx`. One
-container app on the **shared** Azure Container Apps environment, one Key Vault,
-one managed identity, one storage account. It is the second tenant of
-`jay-withers/azure-container-apps`, after `repo-agent`.
+Cloud Run service and three jobs, one runtime service account, Secret Manager
+and one bucket, in the `jaywithers-health-dev` project (europe-west1). The
+projects, the deploy identity, the state bucket and the ghcr.io proxy are
+`jay-withers/gcp-landingzone`'s.
 
-## Names that still say gymlog: leave them
+## The name that still says gymlog: leave it
 
-The repo was `gym-log`, and the package and CLI `gymlog`, until 2026-11-21. The
-code, the CLI (`health`) and the image (`ghcr.io/jay-withers/health/health`)
-moved. These did not, because each one names data or live state, and renaming
-it would orphan that:
+`BLOB_NAME = "gymlog.json"` (`store.py`) is the log's object name. Renaming it
+would start an empty log beside the real one.
 
-| Name | Where | What renaming it would do |
-| --- | --- | --- |
-| `project_name = "gymlog"` (`rg-`, `ca-`, `caj-`, `kv-`, `st…gymlog…`) | `terraform/variables.optional.tf` | recreate every Azure resource, the storage account holding the log included |
-| container `gymlog` | `main.container-apps.tf`, `make logs` | a new revision for nothing |
-| state container `gym-log` | `terraform/backends/dev.hcl` | lose the state: it is github-repos' `state_consumers["gym-log"]`, which also names the deploy identity |
-| `BLOB_NAME = "gymlog.json"` | `store.py` | start an empty log beside the real one |
-| backup `APP = "gym-log"` | `backup.py` | split the R2 history across two prefixes |
-| cookie `gymlog_session`, `gymlog:draft:` | `api/deps.py`, `session.html` | sign everyone out and drop unsaved drafts |
-| the two role-assignment `description`s | `main.key-vault.tf`, `main.storage.tf` | replace the assignments, since a description can't change in place |
-| `LEGACY_IMAGE` / `LAST_LEGACY_TAG` | `Makefile` | break a rollback to a release from before the rename, whose image only exists under `gym-log/gymlog` |
+Telemetry history is split: until the move to Google Cloud it is in the Azure
+platform's App Insights (as `health-<role>`, `gymlog-<role>` before that),
+since then in Cloud Logging. Local state without a bucket is `.health.json`,
+`.health.chat.json` and `.health.garmin-session.json`; `.gitignore` also lists
+the older `.gymlog*.json`, so neither set gets committed.
 
-What did move, and what that splits:
+## The GCP layout
 
-- Telemetry: the exported logger is now `health`, and App Insights' role
-  name is `health-<role>`, not `gymlog-<role>`. A query for history across
-  the rename has to name both.
-- Local state: running without a blob now uses `.health.json`,
-  `.health.chat.json` and `.health.garmin-session.json`. A clone with the old
-  `.gymlog*.json` files should rename them, or the app starts empty.
-  `.gitignore` still lists the old names, so neither set gets committed.
-
-## The tenant split — do not undo this
-
-The Container Apps environment is **not** here. It lives in
-`jay-withers/azure-container-apps` and is resolved **by name** through a data
-source, never `terraform_remote_state`:
-
-```hcl
-data "azurerm_container_app_environment" "platform" {
-  name                = var.platform_environment_name # cae-platform-dev
-  resource_group_name = var.platform_resource_group_name
-}
-```
-
-Consequences that bite:
-
-- **A container app may live in a different resource group from its environment,
-  but not a different region.** The resource group is github-repos'
-  (`create_resource_groups`), created in the environment's region and read
-  here by data source.
-- **A data source against a not-yet-applied dependency fails at *plan* time.**
-  Only `dev` is ever applied on the platform, so this repo plans `dev` alone
-  rather than a dev/stg/prd matrix. Add an environment here when the platform
-  gains one.
-
-## This is the first `azurerm_container_app` on the platform
-
-`repo-agent` is a job; market-agent's apps live in an environment of their own.
-Differences from repo-agent worth knowing before copying anything between them:
-
-| | repo-agent (job) | here (app) |
-| --- | --- | --- |
-| `location` on the workload | required | **rejected** — apps inherit the environment's |
-| Triggering | `schedule_trigger_config` | `ingress` + `min_replicas`/`max_replicas` |
-| Dockerfile | no `EXPOSE`/`HEALTHCHECK` | both, because this serves something |
-| `make deploy` | `az containerapp job update` | `az containerapp update` |
-| Job names in `locals.naming.tf` | one (`caj-…-scan`) | three (`insight`, `garmin`, `backup`) beside the app's one — nothing parses the app's name |
-
-**The platform's workload-crashed alert covers this app.** It started as
-job-only, but since 2026-09-22 it matches `ContainerAppName_s` as well as
-`JobName_s`, so a crash-looping container app here raises it like a failed job
-does. Nothing tenant-side is needed.
+- **The pipeline identity (`health-deploy`) has no project IAM and can't set a
+  service account's IAM policy.** Terraform here may grant on a bucket, a
+  secret, a service or a job; anything project-wide belongs in
+  gcp-landingzone. Only the APIs its bootstrap lists are enabled.
+- **Every secret the code reads has its container in `local.secret_ids`**,
+  optional ones too: with access granted per secret, reading a missing one is
+  `PermissionDenied`, which raises. Add it there, to `make secrets` and to
+  `scripts/migrate-from-azure.sh`.
+- **Public paths must not end in `z`.** Cloud Run's front end may answer them
+  itself, so the probes and the smoke test use `/health` and `/ready`.
+- **Cloud Run sets `PORT`** from the service's container port, and Terraform
+  may not set it.
+- **The placeholder image exits in a job only when `CONTAINER_APP_JOB_NAME` is
+  set**, so each job's env carries it. Without it a scheduled run before the
+  first deploy serves until it times out.
+- **The bucket can't be deleted by anyone**: `prevent_destroy` here, and
+  gcp-landingzone's deny policy.
+- **SIGTERM ends `serve` with exit 0** (`cli.py`). It is how Cloud Run stops an
+  idle instance, and a non-zero exit would raise the crash alert. A job
+  stopped by it still fails.
+- `ENVIRONMENT`, `GCP_PROJECT` and `STATE_BUCKET` are plain env; there is no
+  `.env` in the image.
 
 ## The `command` decision — do not undo this
 
-**The container sets no `command`.** The Dockerfile's `ENTRYPOINT` names the
+**The containers set no `command`.** The Dockerfile's `ENTRYPOINT` names the
 console script; `args = ["serve"]` picks the subcommand.
 
 market-agent took a full outage from the opposite arrangement in September 2026:
@@ -108,29 +75,29 @@ git for it). Renovate raises the bump, `uv lock` included, like any other.
 - `appkit.manifest`: the home-screen install manifest (`/manifest.json` in
   `api/routes.py`), which opens on `/` unless given another `start_url`.
 - `appkit.passcode`: the gate. `api/deps.py` only names the cookie.
-- `appkit.keyvault`: secret resolution. `settings.py` keeps `Settings` and the
-  cached `secret`/`optional_secret`/`credential` wrappers the tests clear.
+- `appkit.secretmanager`: secret resolution. `settings.py` keeps `Settings` and
+  the cached `secret`/`optional_secret`/`storage_client` wrappers the tests
+  clear.
 - `appkit.backup` and `appkit.selfcheck`: the job and the check loop.
   `backup.py` and `selfcheck.py` keep what is this app's (the documents, the
   secrets).
 
 **Fix a bug in those in appkit, with its regression test there**, then bump the
-pin here. appkit's loggers are not `health`, so their lines reach Log Analytics
-as console logs, not App Insights traces, which keeps telemetry's one-logger
-export rule. `telemetry.py` and `cli.py` are
-still copied from repo-agent, each with a header saying so.
+pin here. `telemetry.py` sends every logger, appkit's included, to stdout, as
+JSON on Cloud Run.
 
 ## Storage: the inversion from repo-agent
 
-`store.py` is adapted from repo-agent's `state.py`, and **the error handling is
+`store.py` began as repo-agent's `state.py`, and **the error handling is
 deliberately the opposite**.
 
 repo-agent's state is commentary — it decides which findings are "new" — so every
 failure degrades silently to an empty document and the run continues. Here the
-document *is* the product. Returning an empty log on an unreadable blob would
+document *is* the product. Returning an empty log on an unreadable object would
 present a year of training as a blank slate and then overwrite it with the next
-session. So reads raise, writes raise, and the only tolerated absence is a blob
-that has never existed.
+session. So reads raise, writes raise, and the only tolerated absence is an
+object that has never existed (a missing bucket is also a 404, and raises). A
+create writes with `if_generation_match=0`, an update with the generation read.
 
 **`integrity.check` is the log's rules**, because `Log.from_json` forgives
 everything: no negative reps or load, no load that isn't a finite number, no
@@ -147,15 +114,13 @@ refused at the form in `api/routes.py`, so an old typo doesn't fail the backup
 every night. **A new rule should hold for the live log**, or the backup fails
 nightly until the data is fixed.
 Problems name a date, a day and positions, never an exercise or a load: they
-reach Log Analytics. The round trip keeps the stored `schema` stamp
+reach Cloud Logging. The round trip keeps the stored `schema` stamp
 (`integrity.parse`/`dump`), so bumping `SCHEMA_VERSION` alone is not a reported
 loss. A reader that reshapes stored fields still is: that needs the new shape
 written before a release depends on reading it.
 
-For the same reason the storage account carries `prevent_destroy = true`, which
-repo-agent's deliberately does not. `terraform destroy` fails until that block is
-removed by hand. That friction is the point: it is the one resource here whose
-contents cannot be reconstructed.
+For the same reason the bucket carries `prevent_destroy = true` and is
+versioned. It is the one resource here whose contents cannot be reconstructed.
 
 ## Terraform conventions
 
@@ -167,70 +132,67 @@ contents cannot be reconstructed.
   should be re-copied there rather than allowed to diverge.
 - Variables split by whether they must be supplied: `variables.required.tf` (only
   `environment`) and `variables.optional.tf` (everything with a default).
-- Names come from `terraform/locals.naming.tf`, `<abbreviation>-<project>-<env>`
-  (the archived `Azure/naming` module's 0.4.4 formula, written out so no module
-  comes from the Terraform Registry). No random suffix: it would make the
-  platform's by-name convention unusable.
+- Names are `health`, `health-<job>` and `<project_id>-log`. No random suffix.
+- `terraform/tests/` holds `terraform test` runs against a mocked provider,
+  which `ci-terraform` runs. A check a plan can make belongs there.
 - **The lock file must carry hashes for every platform that runs Terraform:**
   `terraform providers lock -platform=linux_amd64 -platform=linux_arm64
   -platform=darwin_arm64`. arm64-only hashes fail `pre-commit / Pre-commit` in CI
   on every PR, because CI runs amd64, adds a hash during `init`, and the modified
   tracked file trips the hook.
-- `terraform console` needs a real backend, unlike `validate`. To check a
-  generated name without credentials, evaluate `locals.naming.tf` in a throwaway
-  configuration with no backend block.
+- `terraform console` needs a real backend, unlike `validate` and `test`.
 - **Comments and outputs earn their place.** Comment the non-obvious — a cost
   trade-off, a provider quirk, a trap — not what the code already says.
 
-## `make deploy` is az cli, not terraform apply
+## `make deploy` is gcloud, not terraform apply
 
-`terraform apply` creates the app and jobs on dev-containers' `placeholder`
-image (200 on every path on `$PORT`; exits 0 in a job), never a guessed release
-tag. After that `image` and `env` sit under `ignore_changes` and `make deploy` owns them, so a deploy needs no state
-lock and no plan of unrelated drift. The trade-off: changing any *other* value in
-`common_env` needs a `make deploy` to land on a running revision — `terraform
-plan` reports no diff even though the value it computes has moved.
+`terraform apply` creates the service and jobs on dev-containers' `placeholder`
+image (200 on every path on `$PORT`), never a guessed release tag. After that
+`image` and `env` sit under `ignore_changes` and `make deploy` owns them, so a
+deploy needs no state lock and no plan of unrelated drift. The trade-off:
+changing any *other* value in the env maps needs a `make deploy` to land on a
+running revision — `terraform plan` reports no diff even though the value it
+computes has moved. `make deploy` re-sends the ones that can change.
 
-The whole `env` map is ignored rather than `IMAGE_TAG`'s entry, because indexing
-into a map-driven `dynamic` block by position would silently shift if
-`common_env` gained or lost a key.
+The whole `env` list is ignored rather than `IMAGE_TAG`'s entry, because
+indexing into a map-driven `dynamic` block by position would silently shift if
+a map gained or lost a key.
 
 ## The smoke test lives in jay-withers/workflows
 
-`make smoke` fetches `scripts/smoke.sh` from
+`make smoke` fetches `scripts/smoke-cloud-run.sh` from <!-- docs-check: ignore -->
 [jay-withers/workflows](https://github.com/jay-withers/workflows) at the
 commit `cd-publish.yml` pins `container-apps-deploy.yml` to, so CI and a local
 run use the same version and Renovate's bump of that pin moves it. There is
 no copy here: change it there. `make smoke`/`make deployed-tag` keep the same
-shape in every app repo, and `container-apps-deploy.yml` runs them around
-every deploy and rolls back on failure.
+shape in every app repo, and `container-apps-deploy.yml` (with `cloud: gcp`)
+runs them around every deploy and rolls back on failure.
 
 `browser-check: true` in `cd-publish.yml` adds a Chromium load of the app's
-`/` on its default FQDN (the login page, unauthenticated): a broken template
+`/` on its `run.app` URL (the login page, unauthenticated): a broken template
 or a CSP block in the deployed app rolls the release back. It never signs in,
 so the passcode never reaches CI.
 
-`/healthz` and `/readyz` come from `appkit.health` (`api/main.py`'s `_ready`
-is this app's readiness read). `/healthz` must keep reporting `version` from
-`IMAGE_TAG`: without it, the smoke test can only infer the new revision is
-serving from `latestReadyRevisionName`, a weaker check meant for rolling back
-to images from before `version` existed.
+`/healthz` and `/readyz` come from `appkit.health`, served also as `/health`
+and `/ready` (`api/main.py`'s `_alias_probes`; `_ready` is this app's readiness
+read). The health path must keep reporting `version` from `IMAGE_TAG`: without
+it, the smoke test can only infer the new revision is serving from
+`latestReadyRevisionName`, a weaker check.
 
 The same `IMAGE_TAG`, trimmed, shows beside the name in the header of every signed-in
 page (the `app_version` template global and `base.html`'s `version` block),
 and nothing when it is unset or blank. Not on the sign-in page (`login.html`
 empties the block; a new public page should too). That is a choice about what
-the page shows, not a secret: `/healthz` returns the same tag to anyone, and
+the page shows, not a secret: `/health` returns the same tag to anyone, and
 the smoke test depends on it doing so.
 
 `ci-container-build` checks checks the image's Python is the one `mise.toml` pins, which local runs and CI test on (workflows v1.35.0+, the image's `"python"` field); `mise.toml` is in its path filter, so a Python bump runs it.
 
-Each job is also run once with `args = ["selfcheck"]` (`selfcheck.py`), through
-ARM's job start API with the job's own template so the env and secret
-references survive. **Keep `selfcheck` free of side effects** (no email, no
-LLM, no Garmin login, no writes): it runs on every deploy. And add a secret to
-`selfcheck.SECRETS` when a job starts reading one, or a release that lacks it
-deploys green and fails at its first scheduled run.
+Each job is also run once with `args = ["selfcheck"]` (`selfcheck.py`), which
+keeps the job's env and secrets. **Keep `selfcheck` free of side effects** (no
+email, no LLM, no Garmin login, no writes): it runs on every deploy. And add a
+secret to `selfcheck.SECRETS` when a job starts reading one, or a release that
+lacks it deploys green and fails at its first scheduled run.
 
 ## Testing
 
@@ -247,7 +209,7 @@ test that only asserts a mock.
 
 Two things the fixtures exist to guarantee:
 
-- `conftest.py` clears `KEY_VAULT_URI` and `STATE_CONTAINER_URL`. Either one set
+- `conftest.py` clears `GCP_PROJECT` and `STATE_BUCKET`. Either one set
   would let a missing value fall through to a real network call, and the suite
   would pass or fail depending on whose machine it ran on.
 - `TestClient` points at `https://testserver`. The session cookie is `Secure`, and
@@ -278,7 +240,7 @@ a CSP block is one, so **an inline script without its nonce fails here**
 even where `test_headers.py` can't see it. Add a new screen to `PAGES`.
 
 - The server is session-scoped, so it starts before the per-test
-  `fake_secrets`: its `env` sets `STATE_CONTAINER_URL`, `KEY_VAULT_URI` and
+  `fake_secrets`: its `env` sets `STATE_BUCKET`, `GCP_PROJECT` and
   the rest to empty itself (empty, not removed, or `Settings` would read a
   developer's `.env` instead). Keep that list in step with `fake_secrets`.
 - Journeys share one log. Make what a test writes unique (the goal title is),
@@ -293,9 +255,9 @@ even where `test_headers.py` can't see it. Add a new screen to `PAGES`.
 
 ## Docker
 
-- **Build `--platform linux/amd64`.** Container Apps is amd64-only and the dev
-  host is arm64; a native build crash-loops with an exec format error and no
-  other clue. The Makefile does it rather than leaving it to memory.
+- **Build `--platform linux/amd64`.** Cloud Run is amd64-only and the dev
+  host is arm64; a native build fails with an exec format error. The Makefile
+  does it rather than leaving it to memory.
 - **QEMU emulation swallows Python logging.** If an emulated container fails
   silently, rebuild natively before believing the code is at fault.
 - Both stages come from `jay-withers/dev-containers`: `python-app-builder` for
@@ -339,38 +301,37 @@ every activity it recorded).
 
 ## The backup job: keep these true
 
-`health backup` (backup.py, main.container-apps-job.backup.tf) copies the log
+`health backup` (backup.py, main.cloud-run-job.backup.tf) copies the log
 and chat to R2, encrypted with age, and proves each copy decrypts and parses.
 README's Backups section covers setup and restoring.
 
-- **Copy bytes, not the model.** `store.load_raw` returns the blob exactly as
+- **Copy bytes, not the model.** `store.load_raw` returns the object exactly as
   stored. Round-tripping through `Log` would back up what *this* version
   writes, and a field it drops would be lost from every copy.
-- **Never back up the Garmin session blob.** It is a login token, and the
+- **Never back up the Garmin session.** It is a login token, and the
   next sync makes a new one.
 - **Never delete from the bucket here.** R2's lifecycle rules (cloudflare
   repo) are the only retention. The R2 token is Object Read & Write on that
   one bucket.
-- **The owner's private key never goes near Azure or CI.** The drill key is
-  separate, and readable only by what can already read the blob.
+- **The owner's private key never goes near Google Cloud or CI.** The drill key
+  is separate, and readable only by what can already read the log.
 - The R2 keys and the drill key are in `selfcheck.BACKUP_SECRETS`, checked
   only in the job given `BACKUP_BUCKET`. Set them before the first release
   that has the job, or its selfcheck fails the smoke test and rolls back.
-- **A rollback to a release from before the job** leaves the job running an
-  image with no `backup` subcommand. It fails every night, and the
-  job-failure alert says so, until a release with it deploys again.
+- A backup that never runs is caught by its own alert: no successful
+  `health-backup` execution in 25 hours.
 
 ## Decisions not to re-litigate
 
 The long-form ones have their own sections above; one line each here so a
 review finds them all in one place.
 
-- [The tenant split](#the-tenant-split--do-not-undo-this): the Container
-  Apps environment stays in azure-container-apps, read here by name.
 - [The `command` decision](#the-command-decision--do-not-undo-this): the
   image's `ENTRYPOINT` plus `args`, never `command`.
-- [Names that still say gymlog](#names-that-still-say-gymlog-leave-them):
-  leave them.
+- [The name that still says gymlog](#the-name-that-still-says-gymlog-leave-it):
+  leave it.
+- Monitoring has no uptime check: it would keep waking a service that scales
+  to zero.
 
 ## Commit messages
 

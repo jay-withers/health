@@ -40,7 +40,7 @@ def test_fails_on_a_missing_secret_and_names_it(secrets_set, storage_ok, monkeyp
 
 def test_fails_when_storage_cannot_be_read(secrets_set, monkeypatch, caplog):
     def broken():
-        raise RuntimeError("blob down")
+        raise RuntimeError("bucket down")
 
     monkeypatch.setattr(store, "load", broken)
     with caplog.at_level(logging.INFO):

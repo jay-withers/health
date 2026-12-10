@@ -1,8 +1,7 @@
 # health
 
-A training log for two full-body sessions a week, running on the shared Azure
-Container Apps environment. It replaces a spreadsheet, and it tells you what to
-lift next.
+A training log for two full-body sessions a week, running on Google Cloud Run.
+It replaces a spreadsheet, and it tells you what to lift next.
 
 ## Why it exists
 
@@ -174,14 +173,15 @@ page; there is no Insights page any more, and `/insights` redirects to `/`.
 - **Weekly summary** (`/insights/ai`, its own home tile) — a DeepSeek-generated
   summary of the week, dated by when it was generated rather than the week it
   covers, written on a weekly schedule by
-  `azurerm_container_app_job.insight` (`terraform/main.container-apps-job.tf`).
+  the `health-insight` Cloud Run job
+  (`terraform/main.cloud-run-job.insight.tf`), fired by Cloud Scheduler.
   The app scales to zero between workouts, so nothing in-process could fire a
   weekly timer; the job exists specifically to run on a schedule regardless of
   whether anyone has opened the app that week. There is no cooldown between
   runs, so the page also has a "Generate insight now" button that calls
   DeepSeek in-process and blocks the request for the few seconds that takes;
   `make insight` runs the same generation by hand against the real log, and
-  `az containerapp job start` triggers it on the deployed job directly. Each
+  `gcloud run jobs execute health-insight` triggers the deployed job directly. Each
   entry can be deleted individually. When Garmin data has been synced, the
   prompt includes the last 7 days of cardio activity and recovery (steps,
   resting heart rate, sleep) alongside the lift log, so the summary can speak
@@ -233,9 +233,8 @@ page; there is no Insights page any more, and `/insights` redirects to `/`.
   Insights above). Activities and daily summaries are synced from a personal
   Garmin Connect account; the daily summaries show under Fitness &
   recovery's Days. Syncing goes via the unofficial `garminconnect` library since Garmin has
-  no public API for one. Written on a daily schedule by
-  `azurerm_container_app_job.garmin_sync`
-  (`terraform/main.container-apps-job.garmin.tf`), same reasoning as the
+  no public API for one. Written on a daily schedule by the `health-garmin`
+  job (`terraform/main.cloud-run-job.garmin.tf`), same reasoning as the
   insight job, plus a "Sync Past 7 Days" button on the page. Retention
   (`GARMIN_RETENTION_DAYS`) is a fixed rolling 90 days, enforced at write time
   (`Log.with_garmin_sync`) rather than as a display filter, so the document
@@ -244,7 +243,7 @@ page; there is no Insights page any more, and `/insights` redirects to `/`.
   a day already synced doesn't change; older history survives because
   `with_garmin_sync` merges each sync's week on top of what's already there
   instead of replacing it. A cached login session is stored as a second small
-  blob in the same container the log lives in, so the job re-authenticates
+  object in the same bucket the log lives in, so the job re-authenticates
   with a password only when that cache is missing or rejected — not on every
   run, which is the kind of thing an unofficial API punishes. Each sync also
   reads the birth date from the Garmin profile (`Log.birth_date`); the page
@@ -258,73 +257,83 @@ page; there is no Insights page any more, and `/insights` redirects to `/`.
   slot — the insight lists those only when a block is ending, which left a
   week-one "what do you think of my new block?" unanswerable. All of it is
   rebuilt from the log at that moment rather than stored, followed by the last
-  20 messages. The conversation itself lives in its own `chat.json` blob beside
+  20 messages. The conversation itself lives in its own `chat.json` object beside
   the log, not inside it: it is talk *about* the record, so it neither grows
-  the one document that cannot be lost nor competes for its ETag. Capped at
+  the one document that cannot be lost nor competes for its generation. Capped at
   the last 200 messages, and cleared by hand. A failed reply is a 502 that
   saves nothing, so the message has to be retyped rather than half-recorded.
 
 ## Design
 
-- **A single container app**, `min_replicas = 0`, on the shared environment from
-  [jay-withers/azure-container-apps](https://github.com/jay-withers/azure-container-apps).
-  It is resolved by name through a data source; this repo has no access to the
-  platform's Terraform state.
-- **One JSON blob** holds everything. Two sessions a week is about 2 KB, so a
-  year is about 100 KB — there is no query to serve and nothing to justify a
-  database. market-agent's PostgreSQL bills ~£13/month whether used or not, and
-  was forced there by a policy blocking Azure SQL rather than chosen.
+Everything is in the `jaywithers-health-dev` project, in europe-west1:
+
+- **A Cloud Run service, `health`**, from none to one instance. Anyone can reach
+  it; the passcode is the gate.
+- **Three Cloud Run jobs** (`health-insight`, `health-garmin`,
+  `health-backup`), each fired by Cloud Scheduler.
+- **One JSON object** in the `jaywithers-health-dev-log` bucket holds
+  everything. Two sessions a week is about 2 KB, so a year is about 100 KB:
+  there is no query to serve and nothing to justify a database. The bucket is
+  versioned, keeps deleted objects for 30 days and has `prevent_destroy`.
+- **Secret Manager** for the secrets, read by one runtime service account with
+  access to each secret and to the log bucket, and nothing else.
+- **Images stay on GHCR**, pulled through gcp-landingzone's Artifact Registry
+  proxy.
+- **Monitoring** is Cloud Logging and Cloud Monitoring: email alerts for a
+  failed job run, a crashed container, and no successful backup in 25 hours.
 - **Server-rendered Jinja2**, no build step, no SPA, one image.
-- **A passcode, then a signed cookie** valid for thirty days. Entra sign-in would
-  need the `azapi` provider, which nothing in this estate uses, in exchange for a
-  redirect on a phone between sets.
+- **A passcode, then a signed cookie** valid for thirty days.
+
+The projects, the deploy identity, the state bucket and the image proxy come
+from [jay-withers/gcp-landingzone](https://github.com/jay-withers/gcp-landingzone).
 
 ### Cost
 
-| | Idle cost |
-| --- | --- |
-| Container app | £0 — `min_replicas = 0`, Consumption plan |
-| Storage account | Pennies — about 100 KB a year |
-| Key Vault | Effectively £0 — priced per operation |
-| Log Analytics / App Insights | £0, inside the platform's shared free grant |
-| Managed identity, resource group | Free |
+Under $1 a month: Cloud Run, Cloud Scheduler (three free jobs), Logging and
+Monitoring fit their free tiers, Secret Manager is about $0.20 (nine secrets
+against six free versions) and the buckets are pennies.
 
 **The cold start is paid once per workout, not once per set.** Open it before the
-first exercise and wait; the replica stays warm for the hour it is being used.
-Keeping a replica standing would cost roughly £11/month to avoid that, on a
-platform whose entire design is that nothing bills while idle.
+first exercise and wait. Keeping an instance standing would cost more than
+everything else together.
 
 ## Using it
 
-The app is at `https://health.jaywithers.uk`, a custom domain with an
-Azure-managed certificate (`custom_domain_name` in `environments/dev.tfvars`).
-Its CNAME and `asuid` TXT records are the `health` entry in
-[jay-withers/cloudflare](https://github.com/jay-withers/cloudflare), DNS only,
-and both must resolve before an apply that binds it. `make url` prints the
-default `*.azurecontainerapps.io` address, which keeps working. Add it to the
-phone's home screen, where the manifest opens it without browser chrome.
+The app is at `https://health.jaywithers.uk`, a Cloud Run domain mapping with a
+Google-managed certificate (`custom_domain_name` in `environments/dev.tfvars`).
+Its CNAME to `ghs.googlehosted.com` is the `health` entry in
+[jay-withers/cloudflare](https://github.com/jay-withers/cloudflare), DNS only.
+`make url` prints the service's `run.app` address, which works whatever DNS
+says. Add it to the phone's home screen, where the manifest opens it without
+browser chrome.
 
-Against the deployed app (`az login`):
+Against the deployed app (`gcloud auth login`, and
+`gcloud auth application-default login` for the ones that run here):
 
 ```bash
 make show          # the training log as JSON
 make logs          # tail the app's logs
 make insight       # generate a weekly insight against the real log
 make garmin-sync   # sync the last 7 days from Garmin into the real log (DAYS=N to widen)
-make secrets       # print the az commands that set the Key Vault secrets
+make secrets       # print the commands that set the secrets
 ```
+
+`make secrets` reads each value from the keyboard, so it is never part of a
+command: type it, press Enter, then Ctrl-D. A running service reads a changed
+secret on its next start.
 
 ## Local development
 
-No Azure involved: with no `STATE_CONTAINER_URL` the log falls back to a local
-file, and `settings.py` reads the passcode from the environment before Key Vault.
+No Google Cloud involved: with no `STATE_BUCKET` the log falls back to a local
+file, and `settings.py` reads the passcode from the environment before Secret
+Manager.
 
 ```bash
 make install
 make test
 make typecheck    # mypy; CI runs it too
 make e2e          # installs Chromium, then the browser tests in tests/e2e/
-make seed         # a sample log, shaped exactly like the one in blob storage
+make seed         # a sample log, shaped exactly like the one in the bucket
 make run          # http://localhost:8000 (PORT=8001 for another), passcode "local"
 ```
 
@@ -342,14 +351,14 @@ blank thing in an otherwise-populated local run. `make seed FORCE=1`
 replaces an existing one (make cannot take `--force` as a target argument).
 
 It writes to the local file only, and **refuses outright when
-`STATE_CONTAINER_URL` is set** — invented sessions must never reach the real log.
+`STATE_BUCKET` is set** — invented sessions must never reach the real log.
 
 `make garmin-sync-local` does the same for Garmin, with `GARMIN_EMAIL` and
 `GARMIN_PASSWORD` in the environment.
 
 `make insight-local` regenerates the weekly insight against that same local
-file — set `DEEPSEEK_API_KEY` in the environment first, since there is no Key
-Vault to fall back to locally. Without a key it fails with the same
+file — set `DEEPSEEK_API_KEY` in the environment first, since there is no
+secret store to fall back to locally. Without a key it fails with the same
 `secret()` error a missing `APP_PASSCODE` would.
 
 Browsers treat `localhost` as a secure origin, so the `Secure` session cookie
@@ -360,7 +369,7 @@ works over plain http there. `httpx` does not, which is why the tests point
 
 ```bash
 health import Gym_3.xlsx --name "Block 3"    # locally
-make import FILE=/path/to/Gym_3.xlsx NAME="Block 3"   # against the real blob
+make import FILE=/path/to/Gym_3.xlsx NAME="Block 3"   # against the real log
 ```
 
 It imports the **prescription** — exercise names, sets, rep range, rest — and the
@@ -372,26 +381,30 @@ and inventing one would put a lie at the head of the history.
 
 **Releases deploy themselves.** When a merge publishes a new image,
 `cd-publish`'s `deploy` job runs this same `make deploy IMAGE_TAG=<release>`
-against dev, through the shared `container-apps-deploy.yml` (OIDC in the `dev`
-GitHub environment). To redeploy an existing tag — after a failed deploy, or an
+against dev, through the shared `container-apps-deploy.yml` with `cloud: gcp`
+(Workload Identity Federation in the `dev` GitHub environment). To redeploy an existing tag — after a failed deploy, or an
 apply that recreated a workload — run `cd-publish` from the Actions tab with
 that tag. Running `make deploy` by hand is for anything else.
 
 **Every deploy is smoke-tested, and a failed one rolls back.** Before deploying,
-the workflow records `make deployed-tag` (the tag on the app now). After it,
-`make smoke` (jay-withers/workflows' `scripts/smoke.sh`, fetched at the pinned
-commit) checks that the app and every job are
-configured with the new tag (the backup job included), that the app's `/healthz` reports it as `version`
-on its default FQDN (allowing five minutes for a cold start), and that
-`/readyz` answers 200. It then starts one run of each job with its args swapped
-for `health selfcheck`, which loads the settings, resolves every secret the
-jobs read and reads the log, sending and writing nothing, and waits for both
-runs to succeed. Finally it loads the app's home page in Chromium and fails on
-any console error, so a broken template or a CSP block can't go live. If the deploy or the smoke test fails, the workflow
-redeploys the recorded tag, smoke-tests that, and fails the run, so a
-`deploy-failed` issue says whether dev is back on the old version. Rolling back
-moves the image only: a release must not change the blob's shape in a way the
-previous version can't read.
+the workflow records `make deployed-tag` (the tag on the service now). After it,
+`make smoke` (jay-withers/workflows' `scripts/smoke-cloud-run.sh`, fetched at <!-- docs-check: ignore -->
+the pinned commit) checks that the service and every job are configured with the
+new tag, that `/health` on the `run.app` URL reports it as `version` (allowing
+five minutes) and that `/ready` answers 200. It then starts one run of each job
+with its args swapped for `health selfcheck`, which loads the settings, resolves
+every secret the jobs read and reads the log, sending and writing nothing, and
+waits for the runs to succeed. Finally it loads the app's home page in Chromium
+and fails on any console error, so a broken template or a CSP block can't go
+live. If the deploy or the smoke test fails, the workflow redeploys the recorded
+tag, smoke-tests that, and fails the run, so a `deploy-failed` issue says
+whether dev is back on the old version. Rolling back moves the image only: a
+release must not change the log's shape in a way the previous version can't
+read. The first release deployed to Cloud Run is the oldest one that can run
+there, so there is no rolling back past it.
+
+`/health` and `/ready` are `/healthz` and `/readyz` under other names, because
+Cloud Run's front end may answer a path ending in `z` itself.
 
 ```bash
 make build IMAGE_TAG=v0.1.0
@@ -400,18 +413,15 @@ make deploy IMAGE_TAG=v0.1.0
 make smoke IMAGE_TAG=v0.1.0   # what CI checks after a deploy
 ```
 
-`terraform apply` creates the app and jobs on dev-containers' `placeholder`
-image, which answers 200 on every path and exits 0 in a job, so the first apply
-never depends on a release existing. After that the image and env sit
-under `ignore_changes` and `make deploy` (az cli) owns them, so a plan reports no
-change even when the running image has moved on.
-
-**The tag must be immutable.** Container Apps creates a revision only when the
-template changes, so re-pushing `latest` deploys nothing and reports success.
+`terraform apply` creates the service and jobs on dev-containers' `placeholder`
+image, which answers 200 on every path and exits at once in a job, so the first
+apply never depends on a release existing. After that the image and env sit
+under `ignore_changes` and `make deploy` (gcloud) owns them, so a plan reports
+no change even when the running image has moved on.
 
 ### The one rule about `command`
 
-**The container sets no `command`.** The Dockerfile's `ENTRYPOINT` owns the
+**The containers set no `command`.** The Dockerfile's `ENTRYPOINT` owns the
 executable name and `args = ["serve"]` picks the subcommand.
 
 market-agent took a full outage from the opposite arrangement in September 2026:
@@ -424,60 +434,72 @@ corrected; the ignore meant no apply ever pushed it.
 
 Ordering-sensitive:
 
-1. In [jay-withers/github-repos](https://github.com/jay-withers/github-repos):
-   add the repository and `state_consumers` entries to
-   `terraform/terraform.tfvars` and apply. That creates the state container
-   too.
-2. Nothing to set by hand for CI: `github-repos` puts `AZURE_CLIENT_ID`,
-   `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` on this repo's `dev`
-   environment.
-3. `make apply`. After this first apply, Terraform changes go through
-   `cd-terraform`: it plans on merge and applies when you run it by hand.
-4. `make secrets` and run what it prints to set `APP-PASSCODE`,
+1. gcp-landingzone's bootstrap and foundation, and this repo's `gcp` block in
+   [jay-withers/github-repos](https://github.com/jay-withers/github-repos),
+   which puts `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_SERVICE_ACCOUNT` on the
+   `dev` environment.
+2. In Google Search Console, add `health-deploy@jaywithers-health-dev.iam.gserviceaccount.com`
+   as an owner of `jaywithers.uk`, or the domain mapping can't be created.
+3. Run `cd-terraform` from the Actions tab.
+4. Set the secrets: `make secrets` prints the commands for `APP-PASSCODE`,
    `DEEPSEEK-API-KEY`, `GARMIN-EMAIL`, `GARMIN-PASSWORD`, `RESEND-API-KEY`,
    `INSIGHT-EMAIL-TO`, and the backup's `R2-ACCESS-KEY-ID`,
    `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY` (see
-   [Backups](#backups)). The insight and
-   Garmin sync jobs fail at their next scheduled run, rather than at apply
-   time, if any of these are skipped — they resolve secrets the same way
-   `APP-PASSCODE` is resolved, lazily and at runtime.
-5. **Flip the GHCR package to public.** New packages default to private
-   regardless of repository visibility, and there is no pull secret.
-6. `make import FILE=Gym_3.xlsx NAME="Block 3"`.
-7. Merge something that releases the app, or run `make deploy IMAGE_TAG=<first
-   release>`: until then the app serves the placeholder and the jobs do
-   nothing.
+   [Backups](#backups)). Moving from Azure instead,
+   `scripts/migrate-from-azure.sh` copies them along with the log.
+5. **The GHCR package must be public**: there is no pull secret.
+6. Run `cd-publish` with a release tag. Until then the service serves the
+   placeholder and the jobs do nothing.
+7. Point the `health` DNS record at `ghs.googlehosted.com`. TLS errors for up to
+   an hour are expected while Google issues the certificate.
+
+### Moving from Azure
+
+Once, on a machine logged in to both (`az login`, `gcloud auth login`), after
+the apply and **before** the first `cd-publish`, or the app starts an empty log:
+
+```bash
+scripts/migrate-from-azure.sh
+```
+
+It copies `gymlog.json`, `chat.json` and every Key Vault secret by pipe, checks
+each document byte for byte, and can be re-run; `--overwrite` replaces anything
+that differs (after logging more on Azure, say). The Garmin session stays
+behind. Everyone signs in again afterwards, because the cookie is now
+`health_session`, and an unsaved draft on a phone under the old name is lost.
 
 ## Backups
 
-The log is one blob in one LRS storage account. Versioning, soft delete and
-the delete lock cover a bad write or a slip of the hand, but not losing the
-subscription. So the **backup job** (`health backup`, 02:30 UTC daily) copies
+The log is one object in one regional bucket. Versioning, soft delete and
+gcp-landingzone's deny policy on deleting buckets cover a bad write or a slip of
+the hand, but not losing the project. So the **backup job** (`health backup`, 02:30 UTC daily) copies
 `gymlog.json` and `chat.json` to the cloudflare repo's R2 bucket
 `jw-app-backups`, encrypted with [age](https://age-encryption.org):
 
-- `daily/gym-log/<UTC timestamp>/<name>.age`, kept 30 days. The timestamp
+- `daily/health/<UTC timestamp>/<name>.age`, kept 30 days. The timestamp
   is when the copy was taken, so the 02:30 copy holds the log as the day
   before ended.
-- `monthly/gym-log/<yyyy-mm>/<name>.age`, written by the first successful run
+- `monthly/health/<yyyy-mm>/<name>.age`, written by the first successful run
   in the month, kept a year.
 
-Nothing is overwritten: a rerun adds a copy beside the earlier ones.
+Nothing is overwritten: a rerun adds a copy beside the earlier ones. Copies
+made on Azure are under `daily/gym-log/` and `monthly/gym-log/` until R2's <!-- docs-check: ignore -->
+lifecycle rules expire them.
 
 Each copy is encrypted to two keys. One is **the owner's**, whose public half
 is `backup_age_recipient` in `environments/dev.tfvars` and whose private half
-lives only in a password manager. The other is a **drill key** in Key Vault
+lives only in a password manager. The other is a **drill key** in Secret Manager
 (`BACKUP-AGE-DRILL-KEY`). After every upload the job downloads the copy,
 decrypts it with the drill key, checks it matches byte for byte and parses
-it. Any failure fails the job, and the platform's job-failure alert fires.
+it. Any failure fails the job, and the job-failure alert fires.
 
 **Setup (once):**
 1. An R2 *Account API token* with **Object Read & Write** on `jw-app-backups`
-   only. Put its two halves in Key Vault as `R2-ACCESS-KEY-ID` and
+   only. Put its two halves in Secret Manager as `R2-ACCESS-KEY-ID` and
    `R2-SECRET-ACCESS-KEY` (`make secrets` prints the commands).
 2. The drill key: `make secrets` prints a command that generates one
-   straight into Key Vault. Nobody needs to see it.
-3. All three must be in Key Vault **before** a release with the backup job
+   straight into Secret Manager. Nobody needs to see it.
+3. All three must be set **before** a release with the backup job
    deploys. `selfcheck` checks them in every job, so a missing one fails the
    smoke test and rolls the release back.
 
@@ -493,8 +515,8 @@ age -d -i ~/backup.key gymlog.json.age > gymlog.json && rm ~/backup.key
 `mise exec age@latest -- age …` works where age isn't installed. Before
 uploading the result over a live log, check it reads:
 `LOCAL_STATE_PATH=gymlog.json uv run health show | head`. Then put it back
-with `az storage blob upload --auth-mode login --overwrite` into the
-container `make show` reads, or into a new storage account after a rebuild.
+with `gcloud storage cp gymlog.json gs://jaywithers-health-dev-log/gymlog.json`;
+the version it replaces is kept.
 
 ## CI
 
@@ -511,8 +533,7 @@ the merge.
 
 `cd-tag` → `cd-publish` releases on every merge and deploys when app files
 changed (see [Deploying](#deploying)). `schedule-drift` plans dev nightly and
-records drift in the platform's `OpsEvents_CL` table; `manual-terraform-unlock`
-releases a stuck state lock.
+warns on drift; `manual-terraform-unlock` releases a stuck state lock.
 
 `ci-container-build`'s **`container-build`** gate is a required check. The
 workflow runs on every pull request; a `changes` job decides whether the image
@@ -523,13 +544,12 @@ Renovate auto-merge a Python 3.15 base image that could not build.
 `ci-terraform` plans dev on every pull request that touches Terraform and posts
 the plan as a comment; `terraform-plan` is its always-reporting gate.
 `cd-terraform` plans dev on merge with the same shared workflow, in the `dev`
-GitHub environment holding the Azure login variables, and applies only when
-run by hand (Actions → Run workflow). A merge whose plan has changes opens a
-`terraform-pending` issue until then. The
-pipeline identity is Contributor and conditioned RBAC Administrator on
-`rg-gymlog-dev`, both granted by github-repos, which also owns the group, so a
-role assignment inside the group applies through cd-terraform too. Key Vault and blob
-access go to the object IDs in `environments/dev.tfvars`, not to whoever
-applies.
+GitHub environment holding the `GCP_*` variables, and applies only when run by
+hand (Actions → Run workflow). A merge whose plan has changes opens a
+`terraform-pending` issue until then. The pipeline identity is
+`health-deploy@jaywithers-health-dev`, granted by gcp-landingzone: it manages
+the service, jobs, schedules, secrets, buckets and monitoring and creates
+service accounts, but has no project IAM and can't change a service account's
+policy. State is `health/dev` in the `jaywithers-tfstate` bucket.
 
 Generated Terraform reference: [`terraform/README.md`](terraform/README.md).
