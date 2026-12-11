@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from health.insights import BLOCK_ENDING_SOON_WEEKS, RECENTLY_ENDED_WEEKS, _prompt, generate_insight
-from health.model import Log
+from health.model import Entry, Log, SetLog
 
 from .factories import (
     achievement,
@@ -434,3 +434,33 @@ def test_a_medication_stopped_then_restarted_is_listed_only_as_current():
     prompt = _prompt(log, date(2026, 9, 15))
     assert "- Creatine 5 g daily (since 2026-09-08)" in prompt
     assert "Stopped in the last" not in prompt
+
+
+def _hard(reps: int = 11, weight: float = 40.0, name: str = "Cable Flyes") -> Entry:
+    return Entry(slot="chest", exercise=name, sets=(SetLog(reps, weight),), struggled=True)
+
+
+def test_the_prompt_marks_a_struggled_session_and_says_not_to_go_heavier():
+    log = Log(sessions=(session("2026-09-14", "b", "A", _hard()),))
+    prompt = _prompt(log, date(2026, 9, 15))
+    assert "- 2026-09-14 (A): Cable Flyes (11 x 40kg, struggled)" in prompt
+    assert (
+        "Struggled with last time (don't suggest going heavier on these):\n"
+        "- Cable Flyes: 11 x 40kg on 2026-09-14"
+    ) in prompt
+
+
+def test_a_struggle_older_than_the_week_is_still_said_until_the_exercise_is_done_again():
+    log = Log(sessions=(session("2026-08-01", "b", "A", _hard()),))
+    assert "- Cable Flyes: 11 x 40kg on 2026-08-01" in _prompt(log, date(2026, 9, 15))
+
+    again = entry("cable flyes ", "chest", (12, 40.0))
+    log = log.with_session(session("2026-09-14", "b", "A", again))
+    assert "Struggled" not in _prompt(log, date(2026, 9, 15))
+
+
+def test_another_spelling_in_the_same_session_does_not_drop_the_struggle():
+    """History marks that session struggled, so the insight and Chat must still be told."""
+    again = entry("cable flyes", "chest", (10, 40.0))
+    log = Log(sessions=(session("2026-09-14", "b", "A", _hard(), again),))
+    assert "don't suggest going heavier" in _prompt(log, date(2026, 9, 15))

@@ -8,7 +8,16 @@ import urllib.request
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
-from .model import GARMIN_ZONE_COUNT, DietItem, Insight, Log, SetLog
+from .model import (
+    GARMIN_ZONE_COUNT,
+    DietItem,
+    Entry,
+    Insight,
+    Log,
+    SetLog,
+    exercise_key,
+    merged_spellings,
+)
 from .settings import secret
 
 logger = logging.getLogger(__name__)
@@ -87,13 +96,11 @@ def _prompt(log: Log, today: date) -> str:
     lines.append(f"Training sessions in the last 7 days (since {cutoff}):")
     if recent:
         for session in recent:
-            performed = ", ".join(
-                f"{entry.exercise} ({_sets(entry.sets)})" if entry.sets else entry.exercise
-                for entry in session.entries
-            )
+            performed = ", ".join(_performed(entry) for entry in session.entries)
             lines.append(f"- {session.date} ({session.day}): {performed or 'nothing logged'}")
     else:
         lines.append("- none")
+    lines.extend(_struggle_lines(log))
 
     lines.append("\nAchievements logged this week:")
     if achieved:
@@ -150,6 +157,30 @@ def _previous_lines(log: Log, today: date) -> str:
     if not summary:
         return ""
     return f"\n\nThe previous summary ({recent[-1].week_of}), not to repeat:\n{summary}"
+
+
+def _performed(entry: Entry) -> str:
+    if not entry.sets:
+        return entry.exercise
+    struggled = ", struggled" if entry.struggled else ""
+    return f"{entry.exercise} ({_sets(entry.sets)}{struggled})"
+
+
+def _struggle_lines(log: Log) -> list[str]:
+    """Exercises whose last outing, however long ago, was a struggle."""
+    last: dict[str, tuple[str, Entry]] = {}
+    for session in sorted(log.sessions, key=lambda s: s.date):
+        for entry in merged_spellings(session.entries):
+            if entry.sets:
+                last[exercise_key(entry.exercise)] = (session.date, entry)
+    lines = [
+        f"- {entry.exercise}: {_sets(entry.sets)} on {when}"
+        for when, entry in last.values()
+        if entry.struggled
+    ]
+    if not lines:
+        return []
+    return ["\nStruggled with last time (don't suggest going heavier on these):", *lines]
 
 
 def _diet_lines(log: Log, ended_since: str) -> list[str]:
