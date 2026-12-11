@@ -7296,10 +7296,13 @@ def test_edit_block_keeps_the_cable_choice_both_ways(client, cabled):
     assert "Rope height" in _card(page, "Leg Press")
 
 
-def test_an_untouched_cable_tick_follows_a_new_name(client, cabled):
+def test_renaming_keeps_the_cable_tick_as_the_box_shows_it(client, cabled):
     login(client)
     _edit(client, name_A_0="DB Flyes", cable_A_0="1", name_A_1="Rope Pushdowns", cable_A_1="0")
-    assert _cables() == [False, True, False]
+    assert _cables() == [True, False, False]
+    page = client.get("/block/edit").text
+    assert _cable_tick(page, "A", 0)
+    assert not _cable_tick(page, "A", 1)
 
 
 def test_a_new_block_keeps_the_cable_choice_of_an_unchanged_exercise(client, cabled):
@@ -7353,26 +7356,17 @@ def test_a_new_block_keeps_the_cable_choice_of_an_exercise_that_moves(client, ca
     assert _cables() == [True, False, False]
 
 
-def test_renaming_in_edit_block_drops_the_old_movements_cable_choice(client, cabled):
-    """Regression: the choice stayed with the position."""
-    login(client)
-    _edit(client, cable_A_0="0", cable_A_1="1")
-    # The boxes posted as the page drew them; only the names are retyped.
-    _edit(client, name_A_0="Rope Curls", cable_A_0="0", name_A_1="DB Press", cable_A_1="1")
-    assert _cables() == [True, False, False]
-
-
 def test_a_tick_changed_along_with_a_rename_is_the_new_choice(client, cabled):
     login(client)
     _edit(client, name_A_0="Rope Curls", cable_A_0="0", name_A_1="Hack Squat", cable_A_1="1")
     assert _cables() == [False, True, False]
 
 
-def test_swapping_two_names_in_edit_block_keeps_each_choice(client, cabled):
+def test_swapping_two_names_in_edit_block_leaves_the_ticks_where_they_show(client, cabled):
     login(client)
     _edit(client, cable_A_0="0", cable_A_1="1")
     _edit(client, name_A_0="Leg Press", cable_A_0="0", name_A_1="Cable Flyes", cable_A_1="1")
-    assert _cables() == [True, False, False]
+    assert _cables() == [False, True, False]
 
 
 def test_a_save_without_the_cable_boxes_leaves_the_choices(client, cabled):
@@ -7416,12 +7410,114 @@ def test_changing_only_the_height_leaves_the_recorded_sets(client, cabled):
     assert log.cable_heights == {"Cable Flyes": "8"}
 
 
-def test_a_rope_height_is_escaped_on_the_card(client, cabled):
+def test_the_rope_height_is_a_number_box_that_takes_decimals(client, cabled):
     login(client)
-    client.post("/session/A/0", data={"height_0": '3rd "notch" <b>'})
+    box = _box(_card(client.get("/session/A").text, "Cable Flyes"), "height_0")
+    assert (box["type"], box["inputmode"], box["step"], box["min"]) == (
+        "number",
+        "decimal",
+        "any",
+        "0",
+    )
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored"), [("0", "0"), (" 3.5 ", "3.5"), ("07", "7"), ("1_000", "1000")]
+)
+def test_a_rope_height_is_stored_as_a_number_the_box_can_show(client, cabled, typed, stored):
+    login(client)
+    assert client.post("/session/A/0", data={"height_0": typed}).status_code == 303
+    assert store.load()[0].cable_heights == {"Cable Flyes": stored}
+
+
+@pytest.mark.parametrize("typed", ["3rd hole", "-1", "nan", "inf"])
+def test_a_rope_height_that_is_not_a_number_of_0_or_more_is_refused(client, cabled, typed):
+    login(client)
+    client.post("/session/A/0", data={"height_0": "9"})
+    response = client.post("/session/A/0", data={**_done(), "height_0": typed})
+    assert response.status_code == 422
+    log, _ = store.load()
+    assert (log.cable_heights, log.sessions) == ({"Cable Flyes": "9"}, ())
+    card = _card(response.text, "Cable Flyes")
+    assert "the rope height has to be a number, 0 or more." in card
+    assert _box(card, "height_0")["aria-invalid"] == "true"
+    assert _box(card, "reps_0_0")["value"] == "11"
+
+
+def _store_height(height: str) -> None:
+    store.save(store.load()[0].with_cable_height("Cable Flyes", height))
+
+
+def test_a_height_stored_as_words_is_shown_and_survives_a_save(client, cabled):
+    login(client)
+    _store_height('3rd "notch" <b>')
     page = client.get("/session/A").text
-    assert '"notch" <b>' not in page
-    assert "3rd &#34;notch&#34; &lt;b&gt;" in page
+    card = _card(page, "Cable Flyes")
+    assert "Saved as 3rd &#34;notch&#34; &lt;b&gt;" in card
+    assert _box(card, "height_0")["value"] == ""
+
+    # The number box can't hold it, so it posts blank.
+    response = client.post("/session/A/0", data={**_done(), "height_0": ""})
+    assert response.status_code == 303
+    assert store.load()[0].cable_heights == {"Cable Flyes": '3rd "notch" <b>'}
+
+    client.post("/session/A/0", data={**_done(), "height_0": "3"})
+    assert store.load()[0].cable_heights == {"Cable Flyes": "3"}
+    assert "Saved as" not in client.get("/session/A").text
+
+
+def test_a_blank_box_over_stored_words_is_not_a_change(client, cabled):
+    login(client)
+    _store_height("top")
+    response = client.post("/session/A/0", data={"height_0": "", "note_0": ""})
+    assert response.status_code == 422
+    assert "no set has any reps" in response.text
+
+
+def _struggled_log() -> None:
+    """Two outings of one exercise, the first a struggle."""
+    sets = (SetLog(11, 40.0),)
+    hard = Entry(slot="chest", exercise="Cable Flyes", sets=sets, struggled=True)
+    easy = Entry(slot="chest", exercise="Cable Flyes", sets=sets)
+    store.save(
+        Log(
+            sessions=(
+                session("2026-09-08", "2026-09-01", "A", hard),
+                session("2026-09-15", "2026-09-01", "A", easy),
+            )
+        )
+    )
+
+
+def test_a_struggled_session_is_marked_in_the_past_session_view(client):
+    _struggled_log()
+    login(client)
+    assert "Struggled" in client.get("/sessions/view?date=2026-09-08&day=A").text
+    assert "Struggled" not in client.get("/sessions/view?date=2026-09-15&day=A").text
+
+
+def test_a_struggled_session_is_marked_in_the_exercise_history(client):
+    _struggled_log()
+    login(client)
+    rows = re.findall(r"<tr>(.*?)</tr>", client.get("/exercise?name=Cable Flyes").text, re.S)
+    marked = {
+        date_
+        for date_ in ("2026-09-08", "2026-09-15")
+        for row in rows
+        if date_ in row and "struggled" in row
+    }
+    assert marked == {"2026-09-08"}
+
+
+def test_a_struggle_under_another_spelling_of_the_same_session_is_still_marked(client):
+    entries = (
+        Entry(slot="chest", exercise="Dips", sets=(SetLog(8, 0.0),), struggled=True),
+        Entry(slot="chest", exercise="dips", sets=(SetLog(8, 0.0),)),
+    )
+    store.save(Log(sessions=(session("2026-09-08", "b", "A", *entries),)))
+    login(client)
+    assert "Struggled" in client.get("/sessions/view?date=2026-09-08&day=A").text
+    assert "struggled" in client.get("/exercise?name=Dips").text
 
 
 def test_the_struggled_tick_belongs_to_its_session_only(client, cabled):

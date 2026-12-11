@@ -4,7 +4,8 @@
   {% for date, top in rows %}
   <tr>
     <td>{{ date }}</td>
-    <td>{{ top.reps }} × {{ "%g" % top.weight }}kg{% if loop.index0 == best %} ▲{% endif %}</td>
+    <td>{{ top.reps }} × {{ "%g" % top.weight }}kg{% if loop.index0 == best %} ▲{% endif %}
+      {%- if struggled[loop.index0] %} <span class="struggled">· struggled</span>{% endif %}</td>
   </tr>
   {% endfor %}
 </table>

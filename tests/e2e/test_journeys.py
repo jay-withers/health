@@ -262,8 +262,8 @@ def test_every_set_box_says_reps_or_kg_at_phone_width(signed_in: Page, width: in
     )
     expect(card.locator(".unit").first).to_have_attribute("aria-hidden", "true")
 
-    # Every box on the day, before and after the longest values the form takes.
-    boxes = page.locator('form[action^="/session/B/"] input[type="number"]')
+    # Every set box on the day, before and after the longest values the form takes.
+    boxes = page.locator('form[action^="/session/B/"] .set input[type="number"]')
     count = boxes.count()
     assert count >= 6
     for i in range(count):
@@ -915,19 +915,19 @@ def test_the_height_box_and_struggled_tick_are_drafted_warned_about_and_saved(
     height = page.locator('input[name="height_0"]')
     tick = page.locator('input[name="struggled_0"]')
     before = height.input_value()
-    height.fill(f"{before}7")
+    height.fill(f"{before}.5")
     tick.check()
     page.get_by_role("link", name="Finish").click()
     expect(page.locator("#unsaved")).to_contain_text("1 exercise isn't saved")
 
     page.reload()
-    expect(height).to_have_value(f"{before}7")
+    expect(height).to_have_value(f"{before}.5")
     expect(tick).to_be_checked()
 
     _fill(page, 0, "11", "12.5")
     page.locator('#e0 [type="submit"]').click()
     page.wait_for_url("**/session/B#e0")
-    expect(height).to_have_value(f"{before}7")
+    expect(height).to_have_value(f"{before}.5")
     expect(tick).to_be_checked()
     expect(page.locator("#e0 .state")).to_have_text("· saved")
 

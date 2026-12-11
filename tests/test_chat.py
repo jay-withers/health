@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -46,6 +47,16 @@ def test_every_turn_carries_the_log_as_context(captured):
     assert "Cable Flyes" in system[1]
     assert "left knee" in system[1]
     assert captured[0][-1] == {"role": "user", "content": "Can I squat?"}
+
+
+def test_chat_is_told_what_was_a_struggle(captured):
+    hard = replace(entry("Cable Flyes", "chest", (11, 40.0)), struggled=True)
+    log = Log(sessions=(session("2026-08-01", "b", "A", hard),))
+
+    chat.send(log, (), "Should I go up?", today=date(2026, 9, 15))
+
+    assert "don't suggest going heavier" in _context(captured)
+    assert "- Cable Flyes: 11 x 40kg on 2026-08-01" in _context(captured)
 
 
 def _context(captured) -> str:

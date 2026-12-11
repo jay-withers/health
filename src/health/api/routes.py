@@ -110,6 +110,18 @@ def _set(reps: int, weight: float) -> SetLog:
     return SetLog(reps=reps, weight=weight)
 
 
+def _height(value: Any) -> float | None:
+    """A rope height as a number of 0 or more, or None."""
+    number = _float(value)
+    return number if number is not None and math.isfinite(number) and number >= 0 else None
+
+
+def _height_box(stored: str) -> dict[str, str]:
+    """The box's value, and any stored words it can't hold."""
+    numeric = _height(stored) is not None
+    return {"height": stored if numeric else "", "height_words": "" if numeric else stored}
+
+
 def _session_date(value: Any) -> str:
     """The posted session date as YYYY-MM-DD; today when none was posted."""
     raw = str(value or "").strip()
@@ -394,7 +406,7 @@ def _session_page(
                 # Shown as values, so re-saving is an edit, not a fresh guess.
                 "recorded": _recorded(started, exercise.name),
                 "note": log.exercise_notes.get(exercise.name, ""),
-                "height": log.cable_heights.get(exercise.name, ""),
+                **_height_box(log.cable_heights.get(exercise.name, "")),
                 "refused": None,
                 "typed": {},
             }
@@ -532,12 +544,23 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
     # These boxes are always posted, so blank clears; absent from a card without one.
     note = form.get(f"note_{index}")
     height = form.get(f"height_{index}")
-    changed = any(
-        typed is not None and str(typed).strip() != kept.get(exercise.name, "")
-        for typed, kept in ((note, log.exercise_notes), (height, log.cable_heights))
-    )
-
+    kept_height = log.cable_heights.get(exercise.name, "")
+    # The number box can't show words, so its blank mustn't erase them.
+    if not str(height or "").strip() and kept_height and _height(kept_height) is None:
+        height = None
     try:
+        if str(height or "").strip():
+            number = _height(height)
+            if number is None:
+                raise CardRefused(
+                    "the rope height has to be a number, 0 or more.", f"height_{index}"
+                )
+            # Rewritten, as the box shows blank for forms like `1_000`.
+            height = f"{number:.12g}"
+        changed = any(
+            typed is not None and str(typed).strip() != kept.get(exercise.name, "")
+            for typed, kept in ((note, log.exercise_notes), (height, log.cable_heights))
+        )
         recorded = _recorded(log.session_on(when, day), exercise.name)
         entry = _entry(exercise, index, form, recorded)
         # A tick with no sets has nowhere to be kept, so it isn't quietly dropped.
@@ -712,7 +735,10 @@ def _merged_spellings(entries: Iterable[Entry]) -> tuple[Entry, ...]:
             entry
             if before is None
             else replace(
-                entry, sets=(*before.sets, *entry.sets), seconds=entry.seconds or before.seconds
+                entry,
+                sets=(*before.sets, *entry.sets),
+                seconds=entry.seconds or before.seconds,
+                struggled=before.struggled or entry.struggled,
             )
         )
     return tuple(merged.values())
@@ -818,7 +844,8 @@ def exercise_history(
         ((shown, rows) for shown, rows in _every_exercise(log) if _exercise_key(shown) == key),
         (name, ()),
     )
-    loaded = tuple((day, top) for day, entry in found if (top := entry.top_set) is not None)
+    with_sets = tuple((day, entry, top) for day, entry in found if (top := entry.top_set))
+    loaded = tuple((day, top) for day, _entry, top in with_sets)
     untracked = tuple((day, entry) for day, entry in found if entry.top_set is None)
     return templates.TemplateResponse(
         request,
@@ -826,6 +853,7 @@ def exercise_history(
         {
             "name": name,
             "rows": loaded,
+            "struggled": tuple(entry.struggled for _day, entry, _top in with_sets),
             "best": _best(loaded) if loaded else None,
             "untracked": untracked,
             "back": back,
@@ -1058,7 +1086,7 @@ async def edit_block(request: Request) -> Any:
             key: Day(
                 label=day.label,
                 exercises=tuple(
-                    _edited_exercise(form, block, key, index, exercise)
+                    _edited_exercise(form, key, index, exercise)
                     for index, exercise in enumerate(day.exercises)
                 ),
             )
@@ -1082,25 +1110,26 @@ async def edit_block(request: Request) -> Any:
 
 
 def _with_changed_ticks(form: Any, block: Block, days: dict[str, Day]) -> dict[str, Day]:
-    """`days` with each changed Cable tick on every exercise of that name.
-
-    A tick left as it was shown isn't a choice, so a rename can still decide it.
-    """
+    """`days` with a changed Cable tick copied to that exercise's unchanged ones."""
     changed: dict[str, bool] = {}
+    touched: set[tuple[str, int]] = set()
     for key, day in block.days.items():
         for index, shown in enumerate(day.exercises):
             ticked = form.get(f"cable_{key}_{index}")
             if ticked is not None and (ticked == "1") != shown.is_cable:
                 changed[_exercise_key(days[key].exercises[index].name)] = ticked == "1"
+                touched.add((key, index))
 
-    def with_tick(exercise: Exercise) -> Exercise:
+    def with_tick(key: str, index: int, exercise: Exercise) -> Exercise:
         name = _exercise_key(exercise.name)
-        if exercise.tracked and name in changed:
+        if exercise.tracked and name in changed and (key, index) not in touched:
             return replace(exercise, cable=changed[name])
         return exercise
 
     return {
-        key: replace(day, exercises=tuple(map(with_tick, day.exercises)))
+        key: replace(
+            day, exercises=tuple(with_tick(key, i, e) for i, e in enumerate(day.exercises))
+        )
         for key, day in days.items()
     }
 
@@ -1124,7 +1153,7 @@ def _cable_choice(block: Block, exercise: Exercise, name: str) -> bool | None:
     )
 
 
-def _edited_exercise(form: Any, block: Block, key: str, index: int, exercise: Exercise) -> Exercise:
+def _edited_exercise(form: Any, key: str, index: int, exercise: Exercise) -> Exercise:
     """One exercise as typed into the edit form, falling back per field."""
     name = str(form.get(f"name_{key}_{index}") or "").strip() or exercise.name
     if not exercise.tracked:
@@ -1137,6 +1166,8 @@ def _edited_exercise(form: Any, block: Block, key: str, index: int, exercise: Ex
     # Blank clears the starting weight: the box is prefilled, so emptying it is deliberate.
     typed_seed = str(form.get(f"seed_{key}_{index}") or "").strip()
     seed = _float(typed_seed) if typed_seed else None
+    # What the box shows is what is stored, a renamed exercise's included.
+    ticked = form.get(f"cable_{key}_{index}")
     return replace(
         exercise,
         name=name,
@@ -1151,7 +1182,7 @@ def _edited_exercise(form: Any, block: Block, key: str, index: int, exercise: Ex
         rest_seconds=rest if rest is not None and rest >= 0 else exercise.rest_seconds,
         increment=increment if increment is not None and increment > 0 else exercise.increment,
         seed_weight=seed if seed is None or seed >= 0 else exercise.seed_weight,
-        cable=_cable_choice(block, exercise, name),
+        cable=exercise.cable if ticked is None else ticked == "1",
     )
 
 

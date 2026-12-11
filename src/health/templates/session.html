@@ -87,8 +87,12 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
     </label>
     {% if e.is_cable %}
     <label class="slot" for="height_{{ card.index }}" style="display:block;margin-top:10px">Rope height</label>
-    <input type="text" id="height_{{ card.index }}"
-           {{ box(card, 'height_%d' % card.index, card.height) }} autocomplete="off">
+    {% if card.height_words %}
+    <div class="last" style="margin:0 0 6px">Saved as {{ card.height_words }}. Enter a number to replace it.</div>
+    {% endif %}
+    <input type="number" id="height_{{ card.index }}"
+           {{ box(card, 'height_%d' % card.index, card.height) }}
+           inputmode="decimal" step="any" min="0" autocomplete="off">
     {% endif %}
     {# Prefilled with the current note, so saving the card re-posts it as-is,
        and editing or clearing it replaces it - it lasts until overwritten. #}

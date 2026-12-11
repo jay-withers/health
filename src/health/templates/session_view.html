@@ -23,6 +23,7 @@
   {% else %}
   <p>{{ entry.time_label or "done" }}</p>
   {% endif %}
+  {% if entry.struggled %}<p class="struggled">Struggled with this</p>{% endif %}
   {% if entry.note and entry.note != "done" %}<p class="last">{{ entry.note }}</p>{% endif %}
 </section>
 {% else %}
