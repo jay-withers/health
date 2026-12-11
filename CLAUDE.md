@@ -32,8 +32,7 @@ the older `.gymlog*.json`, so neither set gets committed.
   gcp-landingzone. Only the APIs its bootstrap lists are enabled.
 - **Every secret the code reads has its container in `local.secret_ids`**,
   optional ones too: with access granted per secret, reading a missing one is
-  `PermissionDenied`, which raises. Add it there, to `make secrets` and to
-  `scripts/migrate-from-azure.sh`.
+  `PermissionDenied`, which raises. Add it there and to `make secrets`.
 - **Public paths must not end in `z`.** Cloud Run's front end may answer them
   itself, so the probes and the smoke test use `/health` and `/ready`.
 - **Cloud Run sets `PORT`** from the service's container port, and Terraform

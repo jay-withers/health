@@ -473,72 +473,12 @@ Ordering-sensitive:
    `DEEPSEEK-API-KEY`, `GARMIN-EMAIL`, `GARMIN-PASSWORD`, `RESEND-API-KEY`,
    `INSIGHT-EMAIL-TO`, and the backup's `R2-ACCESS-KEY-ID`,
    `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY` (see
-   [Backups](#backups)). **Moving from Azure, follow
-   [Moving from Azure](#moving-from-azure) instead of steps 4 to 7.**
+   [Backups](#backups)).
 5. **The GHCR package must be public**: there is no pull secret.
 6. Run `cd-publish` with a release tag. Until then the service serves the
    placeholder and the jobs do nothing.
 7. Point the `health` DNS record at `ghs.googlehosted.com`. TLS errors for up to
    an hour are expected while Google issues the certificate.
-
-### Moving from Azure
-
-Once, in this order. Setting the secrets by hand and deploying without
-migrating gives an **empty log, and the selfcheck still passes**, so nothing
-says the history is missing.
-
-1. **Apply**: run `cd-terraform` from the Actions tab, then create the domain
-   mapping (step 3 above). Azure keeps serving.
-2. **Stop Azure writing**, so nothing is logged there after the copy. The app is
-   down from here until DNS moves.
-
-   ```bash
-   az containerapp ingress disable -g rg-gymlog-dev -n ca-gymlog-dev
-   for job in insight garmin backup; do
-     # 31 February never comes: scheduled jobs have no off switch.
-     az containerapp job update -g rg-gymlog-dev -n "caj-gymlog-dev-$job" --cron-expression "0 0 31 2 *"
-   done
-   ```
-
-3. **Migrate**, on a machine logged in to both (`az login`, `gcloud auth login`):
-
-   ```bash
-   scripts/migrate-from-azure.sh
-   ```
-
-   It copies `gymlog.json`, `chat.json` and every Key Vault secret by pipe,
-   checks each document byte for byte, and can be re-run. It replaces something
-   that differs only when named, as in `--overwrite APP-PASSCODE` (repeatable).
-   **Overwriting `gymlog.json` or `chat.json` after Cloud Run has been used
-   loses what was logged there.** The Garmin session stays behind.
-4. **Deploy**: make the GHCR package public if it isn't, then run `cd-publish`
-   with the release tag.
-5. **DNS**: point the `health` record at `ghs.googlehosted.com`. TLS errors for
-   up to an hour are expected. Everyone signs in again, because the cookie is
-   now `health_session`, and an unsaved draft on a phone under the old name is
-   lost.
-
-**Rolling back to Azure.** What is already running there keeps running, but once
-this change is merged no tag can be deployed to Azure without reverting it
-first. Anything logged on Cloud Run stays in the Google bucket. Point the DNS
-record back, then:
-
-```bash
-az containerapp ingress enable -g rg-gymlog-dev -n ca-gymlog-dev --type external --target-port 8000 --transport auto
-# Disabling ingress drops the custom domain, so bind it again.
-az containerapp hostname add -g rg-gymlog-dev -n ca-gymlog-dev --hostname health.jaywithers.uk
-az containerapp hostname bind -g rg-gymlog-dev -n ca-gymlog-dev --hostname health.jaywithers.uk \
-  --certificate health-jaywithers-uk \
-  --environment "$(az containerapp show -g rg-gymlog-dev -n ca-gymlog-dev --query properties.environmentId -o tsv)"
-az containerapp job update -g rg-gymlog-dev -n caj-gymlog-dev-insight --cron-expression "0 20 * * SUN"
-az containerapp job update -g rg-gymlog-dev -n caj-gymlog-dev-garmin --cron-expression "0 9 * * *"
-az containerapp job update -g rg-gymlog-dev -n caj-gymlog-dev-backup --cron-expression "30 2 * * *"
-```
-
-**Later, in github-repos:** removing `state_consumers["gym-log"]` also removes
-`TF_VAR_ALERT_EMAIL_ADDRESS`, which `cd-terraform` here needs. Set
-`operator_variables = true` on `pipeline_environments["health"]` in that same
-change.
 
 ## Backups
 
@@ -554,9 +494,7 @@ the hand, but not losing the project. So the **backup job** (`health backup`, 02
 - `monthly/health/<yyyy-mm>/<name>.age`, written by the first successful run
   in the month, kept a year.
 
-Nothing is overwritten: a rerun adds a copy beside the earlier ones. Copies
-made on Azure are under `daily/gym-log/` and `monthly/gym-log/` until R2's <!-- docs-check: ignore -->
-lifecycle rules expire them.
+Nothing is overwritten: a rerun adds a copy beside the earlier ones.
 
 Each copy is encrypted to two keys. One is **the owner's**, whose public half
 is `backup_age_recipient` in `environments/dev.tfvars` and whose private half
