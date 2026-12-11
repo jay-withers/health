@@ -273,6 +273,30 @@ class Entry:
         )
 
 
+def exercise_key(name: str) -> str:
+    """One exercise however it was typed: case and surrounding space aside."""
+    return name.strip().casefold()
+
+
+def merged_spellings(entries: Iterable[Entry]) -> tuple[Entry, ...]:
+    """One entry per exercise in a session, spellings merged. For display and prompts only."""
+    merged: dict[str, Entry] = {}
+    for entry in entries:
+        key = exercise_key(entry.exercise)
+        before = merged.get(key)
+        merged[key] = (
+            entry
+            if before is None
+            else replace(
+                entry,
+                sets=(*before.sets, *entry.sets),
+                seconds=entry.seconds or before.seconds,
+                struggled=before.struggled or entry.struggled,
+            )
+        )
+    return tuple(merged.values())
+
+
 @dataclass(frozen=True)
 class Achievement:
     """A milestone logged by hand — not derived from lift data."""

@@ -8,7 +8,16 @@ import urllib.request
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
-from .model import GARMIN_ZONE_COUNT, DietItem, Entry, Insight, Log, SetLog
+from .model import (
+    GARMIN_ZONE_COUNT,
+    DietItem,
+    Entry,
+    Insight,
+    Log,
+    SetLog,
+    exercise_key,
+    merged_spellings,
+)
 from .settings import secret
 
 logger = logging.getLogger(__name__)
@@ -161,9 +170,9 @@ def _struggle_lines(log: Log) -> list[str]:
     """Exercises whose last outing, however long ago, was a struggle."""
     last: dict[str, tuple[str, Entry]] = {}
     for session in sorted(log.sessions, key=lambda s: s.date):
-        for entry in session.entries:
+        for entry in merged_spellings(session.entries):
             if entry.sets:
-                last[entry.exercise.strip().casefold()] = (session.date, entry)
+                last[exercise_key(entry.exercise)] = (session.date, entry)
     lines = [
         f"- {entry.exercise}: {_sets(entry.sets)} on {when}"
         for when, entry in last.values()

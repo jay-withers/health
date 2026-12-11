@@ -7453,8 +7453,10 @@ def test_a_height_stored_as_words_is_shown_and_survives_a_save(client, cabled):
     _store_height('3rd "notch" <b>')
     page = client.get("/session/A").text
     card = _card(page, "Cable Flyes")
-    assert "Saved as 3rd &#34;notch&#34; &lt;b&gt;" in card
-    assert _box(card, "height_0")["value"] == ""
+    assert "Saved as \u201c3rd &#34;notch&#34; &lt;b&gt;\u201d. Enter a number" in card
+    box = _box(card, "height_0")
+    assert box["value"] == ""
+    assert f'id="{box["aria-describedby"]}">Saved as' in card
 
     # The number box can't hold it, so it posts blank.
     response = client.post("/session/A/0", data={**_done(), "height_0": ""})
@@ -7547,3 +7549,43 @@ def test_a_changed_cable_tick_applies_to_that_exercise_on_every_day(client, cabl
     other = "B" if day == "A" else "A"
     _edit(client, **{f"cable_{day}_0": "0", f"cable_{other}_0": "1"})
     assert (_cables("A")[0], _cables("B")[0]) == (False, False)
+
+
+# What a browser keeps in a number box (HTML's "valid floating-point number");
+# any other value attribute is shown, and posted, as blank.
+_NUMBER_BOX_VALUE = re.compile(r"-?(\d+|\d*\.\d+)([eE][+-]?\d+)?")
+
+
+@pytest.mark.parametrize("stored", ["+3", "3.", "1_000"])
+def test_a_height_the_old_text_box_took_survives_saving_the_card_untouched(client, cabled, stored):
+    """The number box blanks these, so a save posts nothing and must not erase them."""
+    login(client)
+    _store_height(stored)
+    card = _card(client.get("/session/A").text, "Cable Flyes")
+    value = _box(card, "height_0")["value"]
+    posted = value if _NUMBER_BOX_VALUE.fullmatch(value) else ""
+
+    response = client.post("/session/A/0", data={**_done(), "height_0": posted})
+
+    assert response.status_code == 303
+    kept = store.load()[0].cable_heights.get("Cable Flyes")
+    assert kept is not None, f"the stored height {stored!r} was erased"
+    assert float(kept) == float(stored)
+
+
+def test_a_refused_height_over_stored_words_is_described_by_both(client, cabled):
+    login(client)
+    _store_height("top")
+    response = client.post("/session/A/0", data={"height_0": "-1"})
+    card = _card(response.text, "Cable Flyes")
+    assert _box(card, "height_0")["aria-describedby"] == "refused words_0"
+
+
+@pytest.mark.parametrize("stored", ["3.50", "07"])
+def test_an_older_height_left_as_shown_is_not_a_change(client, cabled, stored):
+    login(client)
+    _store_height(stored)
+    shown = _box(_card(client.get("/session/A").text, "Cable Flyes"), "height_0")["value"]
+    response = client.post("/session/A/0", data={"height_0": shown, "note_0": ""})
+    assert response.status_code == 422
+    assert "no set has any reps" in response.text

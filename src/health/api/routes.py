@@ -40,6 +40,8 @@ from ..model import (
     Medication,
     Session,
     SetLog,
+    exercise_key,
+    merged_spellings,
 )
 from ..progression import suggest
 from ..settings import settings
@@ -110,16 +112,21 @@ def _set(reps: int, weight: float) -> SetLog:
     return SetLog(reps=reps, weight=weight)
 
 
-def _height(value: Any) -> float | None:
-    """A rope height as a number of 0 or more, or None."""
+def _height(value: Any) -> str | None:
+    """A rope height of 0 or more as a number box can show it, or None.
+
+    A box blanks what Python reads but HTML doesn't, such as `+3` or `1_000`.
+    """
     number = _float(value)
-    return number if number is not None and math.isfinite(number) and number >= 0 else None
+    if number is None or not math.isfinite(number) or number < 0:
+        return None
+    return f"{number:.12g}"
 
 
 def _height_box(stored: str) -> dict[str, str]:
     """The box's value, and any stored words it can't hold."""
-    numeric = _height(stored) is not None
-    return {"height": stored if numeric else "", "height_words": "" if numeric else stored}
+    number = _height(stored)
+    return {"height": number or "", "height_words": "" if number else stored}
 
 
 def _session_date(value: Any) -> str:
@@ -308,10 +315,10 @@ def _vs_last_time(before: Iterable[Session], entry: Entry) -> tuple[str, str] | 
     top = entry.top_set
     if top is None:
         return None
-    key = _exercise_key(entry.exercise)
+    key = exercise_key(entry.exercise)
     for earlier in before:
         found = next(
-            (e for e in _merged_spellings(earlier.entries) if _exercise_key(e.exercise) == key),
+            (e for e in merged_spellings(earlier.entries) if exercise_key(e.exercise) == key),
             None,
         )
         last = found.top_set if found else None
@@ -351,7 +358,7 @@ def session_view(
             "day_label": _day_label(log, found) if found else day,
             "entries": tuple(
                 (entry, entry.top_set, _vs_last_time(before, entry))
-                for entry in _merged_spellings(found.entries)
+                for entry in merged_spellings(found.entries)
             )
             if found
             else (),
@@ -550,16 +557,17 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
         height = None
     try:
         if str(height or "").strip():
-            number = _height(height)
-            if number is None:
+            height = _height(height)
+            if height is None:
                 raise CardRefused(
                     "the rope height has to be a number, 0 or more.", f"height_{index}"
                 )
-            # Rewritten, as the box shows blank for forms like `1_000`.
-            height = f"{number:.12g}"
         changed = any(
-            typed is not None and str(typed).strip() != kept.get(exercise.name, "")
-            for typed, kept in ((note, log.exercise_notes), (height, log.cable_heights))
+            typed is not None and str(typed).strip() != kept
+            for typed, kept in (
+                (note, log.exercise_notes.get(exercise.name, "")),
+                (height, _height(kept_height) or kept_height),
+            )
         )
         recorded = _recorded(log.session_on(when, day), exercise.name)
         entry = _entry(exercise, index, form, recorded)
@@ -703,15 +711,10 @@ def _by_exercise[T](rows: Iterable[tuple[str, T]]) -> tuple[tuple[str, tuple[T, 
     names: dict[str, str] = {}
     grouped: dict[str, list[T]] = {}
     for exercise, row in rows:
-        key = _exercise_key(exercise)
+        key = exercise_key(exercise)
         names.setdefault(key, exercise.strip())
         grouped.setdefault(key, []).append(row)
     return tuple((names[key], tuple(found)) for key, found in grouped.items())
-
-
-def _exercise_key(name: str) -> str:
-    """One exercise however it was typed: case and surrounding space aside."""
-    return name.strip().casefold()
 
 
 def _every_exercise(log: Log) -> tuple[tuple[str, tuple[tuple[str, Entry], ...]], ...]:
@@ -720,28 +723,9 @@ def _every_exercise(log: Log) -> tuple[tuple[str, tuple[tuple[str, Entry], ...]]
     rows = [
         (entry.exercise, (session.date, entry))
         for session in sorted(log.sessions, key=lambda s: s.date)
-        for entry in _merged_spellings(session.entries)
+        for entry in merged_spellings(session.entries)
     ]
     return tuple((name, found) for name, found in _by_exercise(reversed(rows)) if name)
-
-
-def _merged_spellings(entries: Iterable[Entry]) -> tuple[Entry, ...]:
-    """One entry per exercise in a session, spellings merged. For display only."""
-    merged: dict[str, Entry] = {}
-    for entry in entries:
-        key = _exercise_key(entry.exercise)
-        before = merged.get(key)
-        merged[key] = (
-            entry
-            if before is None
-            else replace(
-                entry,
-                sets=(*before.sets, *entry.sets),
-                seconds=entry.seconds or before.seconds,
-                struggled=before.struggled or entry.struggled,
-            )
-        )
-    return tuple(merged.values())
 
 
 def _a_to_z(name: str) -> str:
@@ -756,22 +740,22 @@ def _muscles(log: Log) -> tuple[tuple[str, frozenset[str]], ...]:
     typed: list[str] = []
     for session in sorted(log.sessions, key=lambda s: s.date, reverse=True):
         for entry in session.entries:
-            slot, name = _exercise_key(entry.slot), _exercise_key(entry.exercise)
+            slot, name = exercise_key(entry.slot), exercise_key(entry.exercise)
             if slot and name:
                 trained.setdefault(slot, set()).add(name)
                 typed.append(entry.slot)
     return tuple(
-        (slot, frozenset(trained[_exercise_key(slot)])) for slot in _in_slot_order(log, typed)
+        (slot, frozenset(trained[exercise_key(slot)])) for slot in _in_slot_order(log, typed)
     )
 
 
 def _in_slot_order(log: Log, typed: Iterable[str]) -> tuple[str, ...]:
     """`typed` slots, once each, in the log's slot order, then the rest A to Z."""
-    tracked = {_exercise_key(slot): slot.strip() for slot in reversed(log.slots)}
-    order = {key: index for index, key in reversed(list(enumerate(map(_exercise_key, log.slots))))}
+    tracked = {exercise_key(slot): slot.strip() for slot in reversed(log.slots)}
+    order = {key: index for index, key in reversed(list(enumerate(map(exercise_key, log.slots))))}
     named: dict[str, str] = {}
     for slot in typed:
-        if key := _exercise_key(slot):
+        if key := exercise_key(slot):
             named.setdefault(key, tracked.get(key, slot.strip()))
     return tuple(
         named[key]
@@ -781,8 +765,8 @@ def _in_slot_order(log: Log, typed: Iterable[str]) -> tuple[str, ...]:
 
 def _muscle(log: Log, slot: str) -> tuple[str, frozenset[str]] | None:
     """`slot`'s (name, exercise keys), however it was typed, or None."""
-    key = _exercise_key(slot)
-    return next((found for found in _muscles(log) if _exercise_key(found[0]) == key), None)
+    key = exercise_key(slot)
+    return next((found for found in _muscles(log) if exercise_key(found[0]) == key), None)
 
 
 # `?all=` rather than a reserved slot name, which a typed slot could collide with.
@@ -811,7 +795,7 @@ def exercises(request: Request, slot: str = "", every: str = Query("", alias="al
                 status_code=status.HTTP_404_NOT_FOUND,
             )
         muscle_name, keys = muscle
-        listed = [found for found in listed if _exercise_key(found[0]) in keys]
+        listed = [found for found in listed if exercise_key(found[0]) in keys]
         query = f"&slot={quote(muscle_name, safe='')}"
     else:
         muscle_name, query = None, "&all=1"
@@ -839,9 +823,9 @@ def exercise_history(
         back = ("/exercises?all=1", "All exercises")
     else:
         back = ("/exercises", "Exercise history")
-    key = _exercise_key(name)
+    key = exercise_key(name)
     name, found = next(
-        ((shown, rows) for shown, rows in _every_exercise(log) if _exercise_key(shown) == key),
+        ((shown, rows) for shown, rows in _every_exercise(log) if exercise_key(shown) == key),
         (name, ()),
     )
     with_sets = tuple((day, entry, top) for day, entry in found if (top := entry.top_set))
@@ -913,7 +897,7 @@ def _parsed_date(text: str) -> date | None:
 def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
     log, _generation = store.load()
     found = log.block(block_id)
-    trained = {_exercise_key(name) for name, _rows in _every_exercise(log)}
+    trained = {exercise_key(name) for name, _rows in _every_exercise(log)}
     sessions = (
         tuple(reversed(sorted(log.within_block(found.id).sessions, key=lambda s: s.date)))
         if found
@@ -932,7 +916,7 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
                 exercise.name
                 for day in found.days.values()
                 for exercise in day.exercises
-                if _exercise_key(exercise.name) in trained
+                if exercise_key(exercise.name) in trained
             }
             if found
             else set(),
@@ -1117,11 +1101,11 @@ def _with_changed_ticks(form: Any, block: Block, days: dict[str, Day]) -> dict[s
         for index, shown in enumerate(day.exercises):
             ticked = form.get(f"cable_{key}_{index}")
             if ticked is not None and (ticked == "1") != shown.is_cable:
-                changed[_exercise_key(days[key].exercises[index].name)] = ticked == "1"
+                changed[exercise_key(days[key].exercises[index].name)] = ticked == "1"
                 touched.add((key, index))
 
     def with_tick(key: str, index: int, exercise: Exercise) -> Exercise:
-        name = _exercise_key(exercise.name)
+        name = exercise_key(exercise.name)
         if exercise.tracked and name in changed and (key, index) not in touched:
             return replace(exercise, cable=changed[name])
         return exercise
@@ -1139,15 +1123,15 @@ def _cable_choice(block: Block, exercise: Exercise, name: str) -> bool | None:
 
     It follows the movement by name, never the position it is typed into.
     """
-    wanted = _exercise_key(name)
-    if _exercise_key(exercise.name) == wanted:
+    wanted = exercise_key(name)
+    if exercise_key(exercise.name) == wanted:
         return exercise.cable
     return next(
         (
             e.cable
             for day in block.days.values()
             for e in day.exercises
-            if e.cable is not None and _exercise_key(e.name) == wanted
+            if e.cable is not None and exercise_key(e.name) == wanted
         ),
         None,
     )

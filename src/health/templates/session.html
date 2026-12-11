@@ -11,12 +11,14 @@
 {# A box's name and value: what is saved, or, on a card whose save was refused,
    what was typed. That card's boxes then carry the saved value too, which is
    how the script tells an unsaved edit. #}
-{% macro box(card, name, saved) -%}
+{% macro box(card, name, saved, hint='') -%}
 name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {%- if card.refused %} data-saved="{{ saved }}"
-{%- if name in card.refused.fields %} aria-invalid="true" aria-describedby="refused"{% endif %}
+{%- if name in card.refused.fields %} aria-invalid="true"{% endif %}
 {%- if name == card.refused.fields[0] %} autofocus{% endif %}
 {%- endif %}
+{%- set described = (['refused'] if card.refused and name in card.refused.fields else []) + ([hint] if hint else []) %}
+{%- if described %} aria-describedby="{{ described | join(' ') }}"{% endif %}
 {%- endmacro %}
 
 {# No form restores its boxes itself (`autocomplete="off"`): what they hold is
@@ -88,10 +90,11 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
     {% if e.is_cable %}
     <label class="slot" for="height_{{ card.index }}" style="display:block;margin-top:10px">Rope height</label>
     {% if card.height_words %}
-    <div class="last" style="margin:0 0 6px">Saved as {{ card.height_words }}. Enter a number to replace it.</div>
+    <div class="last" style="margin:0 0 6px" id="words_{{ card.index }}">Saved as “{{ card.height_words }}”. Enter a number to replace it.</div>
     {% endif %}
     <input type="number" id="height_{{ card.index }}"
-           {{ box(card, 'height_%d' % card.index, card.height) }}
+           {{ box(card, 'height_%d' % card.index, card.height,
+                  'words_%d' % card.index if card.height_words else '') }}
            inputmode="decimal" step="any" min="0" autocomplete="off">
     {% endif %}
     {# Prefilled with the current note, so saving the card re-posts it as-is,

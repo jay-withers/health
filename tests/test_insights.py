@@ -457,3 +457,10 @@ def test_a_struggle_older_than_the_week_is_still_said_until_the_exercise_is_done
     again = entry("cable flyes ", "chest", (12, 40.0))
     log = log.with_session(session("2026-09-14", "b", "A", again))
     assert "Struggled" not in _prompt(log, date(2026, 9, 15))
+
+
+def test_another_spelling_in_the_same_session_does_not_drop_the_struggle():
+    """History marks that session struggled, so the insight and Chat must still be told."""
+    again = entry("cable flyes", "chest", (10, 40.0))
+    log = Log(sessions=(session("2026-09-14", "b", "A", _hard(), again),))
+    assert "don't suggest going heavier" in _prompt(log, date(2026, 9, 15))

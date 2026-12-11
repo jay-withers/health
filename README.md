@@ -109,13 +109,14 @@ saved on its own, before any sets, without starting a session.
 A cable exercise's card also has a **Rope height** box, a number of 0 or more
 (decimals allowed), which works like the note: keyed by exercise name,
 prefilled until a save changes it, removed when cleared, and savable before
-any sets (`Log.cable_heights`). Which exercises are cable ones is the
-**Cable** tick in **Edit block**; until you change it, a name containing
-"cable" or "rope" is ticked. **Edit block** saves what the box shows, so a
-renamed exercise keeps the tick you can see, and a tick you change also
-applies to that exercise on the other day. **New block** shows no tick: the
-choice follows the exercise's name, and a name not already chosen is ticked or
-not by the rule above.
+any sets (`Log.cable_heights`). A height already saved as words is quoted
+above the box and an empty box doesn't remove it: enter a number to replace
+them. Which exercises are cable ones is the **Cable** tick in **Edit block**;
+until you change it, a name containing "cable" or "rope" is ticked. **Edit
+block** saves what the box shows, so a renamed exercise keeps the tick you can
+see, and a tick you change also applies to that exercise on the other day.
+**New block** shows no tick: the choice follows the exercise's name, and a
+name not already chosen is ticked or not by the rule above.
 
 **Struggled with this** marks that exercise in that session only. The next
 card for it says to stay at that weight, even in a new block, and neither
