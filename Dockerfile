@@ -2,7 +2,7 @@
 
 # Keep both stages at the same version: the runtime copies the builder's venv,
 # and a venv is bound to the exact Python minor version that created it.
-FROM ghcr.io/jay-withers/dev-containers/python-app-builder:v0.25.62@sha256:6fee3bfc2830436c6bdfa4bb21b6881077b5c0f6aef6cd1a9126e68a8985fc65 AS builder
+FROM ghcr.io/jay-withers/dev-containers/python-app-builder:v0.25.63@sha256:1ccf424a390a03d764dc99e8b517574972cdae8adfe9ce223a3aa643ecbaf651 AS builder
 
 # Restated: hadolint can't see a WORKDIR set by the parent image.
 WORKDIR /app
@@ -19,7 +19,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 
 
-FROM ghcr.io/jay-withers/dev-containers/python-app:v0.25.62@sha256:011914d13ab7828df7888b2e536821434a4a7578fa62b504fcca03efd1c76e5c
+FROM ghcr.io/jay-withers/dev-containers/python-app:v0.25.63@sha256:7b0b556c61ee590c6a2d802519969dfd29671b6a05e0930f9660d441ace621da
 
 # Links the package to this repo, which is what lets GITHUB_TOKEN push to it.
 LABEL org.opencontainers.image.source="https://github.com/jay-withers/health"
