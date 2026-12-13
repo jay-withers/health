@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx2
 import pytest
+from anyio import fail_after
 from anyio.from_thread import start_blocking_portal
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import PermissionDenied
@@ -182,6 +183,33 @@ def test_only_post_is_served_so_no_stream_holds_the_instance_up(client, method):
     assert response.status_code == 405
     assert response.headers["Allow"] == "POST"
     assert client.request(method, "/mcp").status_code == 401
+
+
+def test_no_subscription_stream_can_be_opened_either():
+    version = "2026-07-28"
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": version,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    params = {"_meta": meta, "notifications": {"toolsListChanged": True}}
+    body = {"jsonrpc": "2.0", "id": 1, "method": "subscriptions/listen", "params": params}
+    headers = {**HEADERS, "MCP-Protocol-Version": version, "Mcp-Method": "subscriptions/listen"}
+
+    async def main() -> httpx2.Response:
+        app = create_app()
+        transport = httpx2.ASGITransport(app=app)
+        async with (
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(transport=transport, base_url="https://testserver") as http,
+        ):
+            # A stream never ends, so without a limit a regression would hang the run.
+            with fail_after(5):
+                return await http.post("/mcp", json=body, headers=headers)
+
+    with start_blocking_portal() as portal:
+        response = portal.call(main)
+    assert response.status_code == 404
+    assert response.json()["error"]["message"] == "Method not found"
 
 
 def test_nothing_else_under_mcp_exists(client):

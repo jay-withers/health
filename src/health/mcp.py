@@ -132,6 +132,7 @@ def session_manager() -> StreamableHTTPSessionManager:
     server = MCPServer(
         "health",
         instructions="Read-only access to one person's strength training log and Garmin data.",
+        # A listen stream would hold the instance up, as a GET one would.
         subscriptions=False,
     )
     for tool in TOOLS:
