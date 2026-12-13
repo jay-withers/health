@@ -363,9 +363,9 @@ def test_an_empty_log_is_answered_not_failed(client, tool):
 
 
 def test_private_records_never_appear_in_any_answer(client, seeded):
-    secret = "ZZPRIVATE"
+    marker = "ZZPRIVATE"
     log, generation = store.load()
-    note = f"{secret} note"
+    note = f"{marker} note"
     started = ago(15)
     private = Log(
         blocks=log.blocks,
@@ -379,21 +379,21 @@ def test_private_records_never_appear_in_any_answer(client, seeded):
             ),
         ),
         goals=(goal(title="Squat bodyweight"),),
-        achievements=(achievement(date=ago(1), title=f"{secret} achievement", note=note),),
-        medications=(medication(name=f"{secret} medication", note=note),),
-        conditions=(condition(body_part=f"{secret} condition", note=note),),
-        diet_items=(diet_item(name=f"{secret} diet item", note=note),),
-        diet=(diet(description=f"{secret} old diet"),),
-        insights=(insight(summary=f"{secret} insight"),),
+        achievements=(achievement(date=ago(1), title=f"{marker} achievement", note=note),),
+        medications=(medication(name=f"{marker} medication", note=note),),
+        conditions=(condition(body_part=f"{marker} condition", note=note),),
+        diet_items=(diet_item(name=f"{marker} diet item", note=note),),
+        diet=(diet(description=f"{marker} old diet"),),
+        insights=(insight(summary=f"{marker} insight"),),
         exercise_notes={"Back Squat": note, "Pull Down": note},
         cable_heights={"Back Squat": note},
         garmin_activities=log.garmin_activities,
         garmin_days=log.garmin_days,
         birth_date="1971-03-04",
     )
-    assert secret in private.to_json()
+    assert marker in private.to_json()
     store.save(private, generation)
-    store.save_chat(f'[{{"role": "user", "content": "{secret} chat"}}]')
+    store.save_chat(f'[{{"role": "user", "content": "{marker} chat"}}]')
 
     answers = [
         answer(client, "training_summary", days=365),
@@ -406,7 +406,7 @@ def test_private_records_never_appear_in_any_answer(client, seeded):
         rpc(client, "tools/list").text,
     ]
     for text in answers:
-        assert secret not in text
+        assert marker not in text
         assert "1971" not in text
 
 
