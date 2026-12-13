@@ -339,7 +339,8 @@ review finds them all in one place.
   chat included: the owner's call. Never secrets, the passcode, the token or the
   Garmin session. Records are sent by the names in `SENT`, so a new field or
   record type fails `tests/test_mcp_records.py` until it is listed there, or in
-  that test's `WITHHELD`. Every list is paged, and no tool writes.
+  that test's `WITHHELD`. Every record list in the JSON tools is paged (slots,
+  notes and rope heights are sent whole), and no tool writes.
 - `/mcp` has the SDK's DNS-rebinding protection off: it guards an
   unauthenticated server on localhost, every request here needs a token no
   browser holds, and a host list would have to track both domains.

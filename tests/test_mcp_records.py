@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from health import chat, store
 from health.api.main import create_app
-from health.model import Log
+from health.model import Entry, Log, SetLog
 
 from .factories import (
     achievement,
@@ -387,3 +387,49 @@ def test_no_stored_document_has_appeared_that_the_tools_were_not_told_about():
     """A new side file needs a tool, or a deliberate line here saying why not."""
     stored = {getattr(store, n) for n in dir(store) if n.endswith("BLOB_NAME")}
     assert stored == {store.BLOB_NAME, store.CHAT_BLOB_NAME, store.GARMIN_SESSION_BLOB_NAME}
+
+
+def test_a_timed_finisher_is_not_also_noted_done(client):
+    push = Entry("finisher", "Sled Push", note="done", seconds=90)
+    squat = Entry("legs", "Squat", (SetLog(5, 50),), note="done")
+    store.save(Log(sessions=(session(ago(1), "b", "A", push, squat),)))
+    assert "1:30 (note" not in answer(client, "exercise_history", exercise="Sled Push")
+    summary = answer(client, "training_summary")
+    assert "1:30 (note" not in summary
+    # Typed beside real sets, it is the lifter's own note.
+    assert "5 x 50kg (note: done)" in summary
+
+
+@pytest.mark.parametrize("tool", DATED)
+def test_a_cut_note_says_to_keep_the_date_window(client, big, tool):
+    page = records(client, tool, since=ago(3), limit=1)
+    assert all("with the same arguments and offset=1" in note for note in page["cut"])
+
+
+def test_history_prefers_the_prescribed_spellings_reminder_and_rope_height(client):
+    old = {"cable flyes": "old seat", "Cable Flyes ": "older seat"}
+    store.save(
+        Log(
+            blocks=(block(ago(20)),),
+            exercise_notes={**old, "Cable Flyes": "new seat"},
+            cable_heights={"cable flyes": "3", "Cable Flyes": "18"},
+        )
+    )
+    said = answer(client, "exercise_history", exercise="cable flyes")
+    assert "Your note: new seat" in said and "old" not in said
+    assert "Rope height: 18" in said and "Rope height: 3" not in said
+    plan = records(client, "training_plan")
+    assert plan["exercise_notes"] == {**old, "Cable Flyes": "new seat"}
+    assert plan["cable_heights"] == {"cable flyes": "3", "Cable Flyes": "18"}
+
+
+def test_history_falls_back_to_other_spellings_for_each_it_lacks(client):
+    store.save(
+        Log(
+            blocks=(block(ago(20)),),
+            exercise_notes={"Cable Flyes": "new seat"},
+            cable_heights={"cable flyes": "3"},
+        )
+    )
+    said = answer(client, "exercise_history", exercise="Cable Flyes")
+    assert "new seat" in said and "Rope height: 3" in said

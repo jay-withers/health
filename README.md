@@ -367,8 +367,12 @@ give it a token.
 
 **Everything stored is readable**, medication, injuries, diet, notes and chat
 included, and what a tool returns goes to Claude. Never sent: secrets, the
-passcode, this token and the Garmin login session. Long lists come a page at a
-time, current and newest first, and a cut answer says how to get the rest.
+passcode, this token and the Garmin login session. Long record lists come a page
+at a time, and a cut answer says how to get the rest. Dated records are newest
+first (by start date where there is one, stopped and resolved ones included),
+with active goals, conditions and medications and current diet items ahead of
+the others. Goals have no start date, so within each group they are in no date
+order.
 
 To set it up:
 

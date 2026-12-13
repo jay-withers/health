@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import is_dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
@@ -189,8 +189,11 @@ def exercise_history(
         lines.append(f"None at that offset; {len(logged)} sessions in all.")
     if (rest := len(logged) - offset - len(shown)) > 0:
         lines.append(f"{rest} older sessions not shown; call again with offset={offset + limit}.")
-    lines.extend(f"Your note: {note}" for note in _for_exercise(log.exercise_notes, key))
-    lines.extend(f"Rope height: {height}" for height in _for_exercise(log.cable_heights, key))
+    spellings = [movement.name for _label, movement in prescribed]
+    lines.extend(f"Your note: {note}" for note in _for_exercise(log.exercise_notes, key, spellings))
+    lines.extend(
+        f"Rope height: {height}" for height in _for_exercise(log.cable_heights, key, spellings)
+    )
 
     if block is None or not prescribed:
         lines.append("\nNot in the current block, so there is no suggested weight.")
@@ -446,7 +449,8 @@ def _paged(limit: int, offset: int, lists: dict[str, Sequence[Any]], **rest: Any
         page[name] = _record(found[offset : offset + limit])
         if (more := len(found) - offset - limit) > 0:
             cut.append(
-                f"{name}: {more} more not shown; call again with offset={offset + limit} for them."
+                f"{name}: {more} more not shown; call again with the same arguments "
+                f"and offset={offset + limit} for them."
             )
     if cut:
         page["cut"] = cut
@@ -463,8 +467,10 @@ def _within(when: str, since: date | None, until: date | None) -> bool:
     )
 
 
-def _for_exercise(texts: dict[str, str], key: str) -> list[str]:
-    return [text for name, text in texts.items() if exercise_key(name) == key]
+def _for_exercise(texts: dict[str, str], key: str, prescribed: Iterable[str]) -> list[str]:
+    """The texts under the prescribed spellings, else under any spelling."""
+    current = [texts[name] for name in dict.fromkeys(prescribed) if name in texts]
+    return current or [text for name, text in texts.items() if exercise_key(name) == key]
 
 
 def _spelled_as(log: Log, name: str) -> Log:
@@ -509,7 +515,10 @@ def _done(session: Session, entry: Entry) -> str:
     # No sets and no time is a finisher ticked done.
     performed = ", ".join(p for p in parts if p) or "done"
     key = exercise_key(entry.exercise)
-    notes = [e.note for e in session.entries if e.note and exercise_key(e.exercise) == key]
-    # The session page stores a finisher ticked done as the note "done".
-    said = "; ".join(n for n in notes if not n == performed == "done")
+    said = "; ".join(
+        e.note
+        for e in session.entries
+        # The session page stores a finisher ticked done as the note "done".
+        if e.note and exercise_key(e.exercise) == key and (e.sets or e.note != "done")
+    )
     return f"{performed} (note: {said})" if said else performed
