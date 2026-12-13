@@ -353,14 +353,26 @@ give it a token.
 | Tool | Returns |
 |---|---|
 | `training_summary` | The current block, its week and prescription, sessions in the last N days (7 unless asked) and active goals |
-| `exercise_history` | Every set logged for one exercise by date, and what to try next time |
+| `exercise_history` | One exercise's sets and notes by date, your reminder note and rope height, and what to try next time |
 | `list_exercises` | The exercise names |
 | `activity_and_recovery` | Garmin activities, and average steps, resting heart rate and sleep, over N days |
+| `training_plan` | Every block, past and current, the slots, exercise notes and rope heights |
+| `training_sessions` | Every session in full, optionally between two dates |
+| `goals_and_achievements` | Goals in every status, and achievements |
+| `medical_history` | Injuries and conditions, medications current and stopped, birth date and age |
+| `diet` | Food and drink, including what was stopped, and the old free-text descriptions |
+| `garmin_records` | Activities with heart rate zones, days and fitness readings, optionally between two dates, and the last sync time |
+| `saved_insights` | The saved AI summaries |
+| `chat_history` | The conversation on the chat page |
 
-**Never sent:** medication, injuries and conditions, diet, chat, the saved
-insights, achievements, age, weight and anything typed as a note (rope heights
-included). Names you typed (exercises, blocks, days, goal titles) are sent as
-they are, so don't put in one what you wouldn't want Claude to read.
+**Everything stored is readable**, medication, injuries, diet, notes and chat
+included, and what a tool returns goes to Claude. Never sent: secrets, the
+passcode, this token and the Garmin login session. Long record lists come a page
+at a time, and a cut answer says how to get the rest. Dated records are newest
+first (by start date where there is one, stopped and resolved ones included),
+with active goals, conditions and medications and current diet items ahead of
+the others. Goals have no start date, so within each group they are in no date
+order.
 
 To set it up:
 
