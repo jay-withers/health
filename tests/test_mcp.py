@@ -288,6 +288,16 @@ def test_history_of_an_exercise_not_yet_logged_gives_its_starting_weight(client,
     assert "40kg for 10 reps" in text
 
 
+def test_history_from_an_earlier_block_is_not_called_never_logged(client, seeded):
+    store.update(
+        lambda log: log.with_entry(ago(30), "old", "A", entry("Pull Down", "back", (10, 45)))
+    )
+    text = answer(client, "exercise_history", exercise="Pull Down")
+    assert "10 x 45kg" in text
+    assert "not done yet in this block" in text
+    assert "nothing logged" not in text.casefold()
+
+
 def test_history_of_an_exercise_no_longer_prescribed_suggests_nothing(client, seeded):
     store.update(
         lambda log: log.with_entry(ago(1), "old", "manual", entry("Deadlift", "back", (5, 100)))

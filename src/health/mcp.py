@@ -89,12 +89,16 @@ def exercise_history(
         return "\n".join(lines)
     lines.append("\nNext time:")
     for label, movement in prescribed:
-        suggestion, _previous = next_suggestion(log, block.id, movement)
+        suggestion, previous = next_suggestion(log, block.id, movement)
         if suggestion is None:
             lines.append(f"- {label}: no weight or rep target for this one")
             continue
         load = f"{suggestion.weight_label}kg for " if suggestion.weight else ""
-        lines.append(f"- {label}: {load}{suggestion.reps} reps ({suggestion.reason})")
+        why = suggestion.reason
+        # The rule's first-outing wording is about this block, which the history above isn't.
+        if logged and previous is None and not suggestion.struggled:
+            why = "not done yet in this block"
+        lines.append(f"- {label}: {load}{suggestion.reps} reps ({why})")
     return "\n".join(lines)
 
 
