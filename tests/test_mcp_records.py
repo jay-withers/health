@@ -310,3 +310,80 @@ def test_the_garmin_session_and_secrets_are_never_returned(client, big, monkeypa
     for text in said:
         for secret in ("zz-session-token", "zz-garmin-password", TOKEN, "test-passcode"):
             assert secret not in text
+
+
+def follow(client: TestClient, tool: str, **arguments: Any) -> dict[str, list[Any]]:
+    """Everything `tool` holds, reached only by doing what each cut note says."""
+    got: dict[str, list[Any]] = {name: [] for name in PAGED[tool]}
+    offset = 0
+    while True:
+        page = records(client, tool, offset=offset, **arguments)
+        for name in got:
+            # Chat pages go back in time, each in the order it was said.
+            older_first = tool == "chat_history"
+            got[name] = page[name] + got[name] if older_first else got[name] + page[name]
+        if "cut" not in page:
+            return got
+        (offset,) = {int(note.split("offset=")[1].split()[0]) for note in page["cut"]}
+
+
+@pytest.mark.parametrize("limit", [None, 1, 7])
+def test_following_the_cut_notes_reaches_every_record_once(client, limit):
+    """Lists of different lengths share one offset, and every date ties."""
+    day = ago(1)
+    store.save(
+        Log(
+            goals=tuple(goal(f"g{n:03}") for n in range(230)),
+            achievements=tuple(achievement(f"a{n:03}", day) for n in range(3)),
+            garmin_activities=tuple(garmin_activity(f"x{n:03}", day) for n in range(75)),
+            garmin_days=(garmin_day(day),),
+        )
+    )
+    arguments = {} if limit is None else {"limit": limit}
+    for tool, name, total in (
+        ("goals_and_achievements", "goals", 230),
+        ("garmin_records", "garmin_activities", 75),
+    ):
+        got = follow(client, tool, **arguments)
+        assert len(got[name]) == len({r["id"] for r in got[name]}) == total
+    assert len(follow(client, "goals_and_achievements", **arguments)["achievements"]) == 3
+    assert len(follow(client, "garmin_records", **arguments)["garmin_days"]) == 1
+
+
+def test_the_whole_chat_can_be_walked_back_in_order(client):
+    said = [str(n) for n in range(chat.STORED_MESSAGES)]
+    chat.save(tuple(chat.Message("user", text, ago(0)) for text in said))
+    assert [m["content"] for m in follow(client, "chat_history")["messages"]] == said
+
+
+@pytest.mark.parametrize(("held", "cut"), [(19, False), (20, False), (21, True)])
+def test_a_page_is_called_cut_only_when_something_is_left(client, held, cut):
+    squat = entry("Squat", "legs", (5, 50))
+    store.save(Log(sessions=tuple(session(ago(n), "b", "A", squat) for n in range(held))))
+    page = records(client, "training_sessions")
+    assert ("cut" in page) is cut
+    said = answer(client, "exercise_history", exercise="Squat", limit=20)
+    assert ("offset=" in said) is cut
+
+
+@pytest.mark.parametrize("offset", [5, 6, 10**30])
+@pytest.mark.parametrize("tool", sorted(PAGED))
+def test_a_page_past_the_end_is_empty_and_still_counts(client, big, tool, offset):
+    page = records(client, tool, offset=offset)
+    assert "cut" not in page
+    for name in PAGED[tool]:
+        assert page[name] == []
+        assert page["total"][name] == 5
+
+
+@pytest.mark.parametrize("tool", DATED)
+def test_a_one_day_window_holds_that_day(client, big, tool):
+    page = records(client, tool, since=ago(2), until=ago(2))
+    for name in PAGED[tool]:
+        assert [r["date"] for r in page[name]] == [ago(2)]
+
+
+def test_no_stored_document_has_appeared_that_the_tools_were_not_told_about():
+    """A new side file needs a tool, or a deliberate line here saying why not."""
+    stored = {getattr(store, n) for n in dir(store) if n.endswith("BLOB_NAME")}
+    assert stored == {store.BLOB_NAME, store.CHAT_BLOB_NAME, store.GARMIN_SESSION_BLOB_NAME}
