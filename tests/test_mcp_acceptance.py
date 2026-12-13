@@ -1,8 +1,9 @@
-"""`/mcp` as asked for, driven over HTTP: the gate, the tools, what they never say."""
+"""`/mcp` as asked for, driven over HTTP: the gate, the tools, what they say."""
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -31,8 +32,24 @@ from .factories import (
 )
 
 TOKEN = "correct-horse-mcp-token"
-TOOLS = {"training_summary", "exercise_history", "list_exercises", "activity_and_recovery"}
-MARKER = "zzsecret"
+RECORD_TOOLS = (
+    "training_plan",
+    "training_sessions",
+    "goals_and_achievements",
+    "medical_history",
+    "diet",
+    "garmin_records",
+    "saved_insights",
+    "chat_history",
+)
+TOOLS = {
+    "training_summary",
+    "exercise_history",
+    "list_exercises",
+    "activity_and_recovery",
+    *RECORD_TOOLS,
+}
+MARKER = "zzrecord"
 
 
 def ago(days: int) -> str:
@@ -80,6 +97,7 @@ def every_tool(client) -> str:
             ok(client, "training_summary"),
             ok(client, "list_exercises"),
             ok(client, "activity_and_recovery", days=365),
+            *(ok(client, tool) for tool in RECORD_TOOLS),
             *(ok(client, "exercise_history", exercise=n) for n in names),
             call(client, "exercise_history", exercise="nope")[1],
             rpc(client, "tools/list").text,
@@ -97,8 +115,8 @@ INIT = {
 }
 
 
-def private_log() -> Log:
-    """Every private or free-text field holds a marker."""
+def marked_log() -> Log:
+    """Every health or free-text field holds a marker."""
     bench = entry("Bench Press", "chest", (8, 60.0))
     manual = entry("Manual Thing", "chest", (5, 10.0))
     plank = entry("Plank", "finisher")
@@ -260,26 +278,29 @@ def test_an_unreadable_token_secret_leaves_the_app_up(monkeypatch):
 # --- the tools ---------------------------------------------------------------
 
 
-def test_exactly_the_four_tools_each_read_only(token, client):
+def test_exactly_these_tools_each_read_only(token, client):
     tools = rpc(client, "tools/list").json()["result"]["tools"]
     assert {t["name"] for t in tools} == TOOLS
-    assert len(tools) == 4
+    assert len(tools) == len(TOOLS)
     assert all(t["annotations"]["readOnlyHint"] is True for t in tools)
 
 
-def test_private_and_free_text_fields_are_never_returned(token, client):
-    store.save(private_log())
-    store.save_chat(json.dumps([{"role": "user", "content": f"{MARKER}-chat"}]))
+def test_health_and_free_text_records_are_returned(token, client):
+    log = marked_log()
+    store.save(log)
+    store.save_chat(
+        json.dumps({"messages": [{"role": "user", "content": f"{MARKER}-chat", "at": ago(1)}]})
+    )
     said = every_tool(client)
-    assert "Bench Press" in said
-    assert "Active goal" in said
-    assert MARKER not in said
-    assert "98765" not in said and "98.7" not in said and "98.8" not in said
+    for marker in sorted(set(re.findall(rf"{MARKER}-\w+(?:-\w+)*", log.to_json()))):
+        assert marker in said, marker
+    assert f"{MARKER}-chat" in said
+    assert "98765" in said
 
 
 def test_nothing_writes_to_the_log(token, client, monkeypatch, tmp_path):
-    store.save(private_log())
-    store.save_chat("[]")
+    store.save(marked_log())
+    store.save_chat('{"messages": []}')
     before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.iterdir()}
 
     def refuse(*args, **kwargs):
@@ -302,7 +323,7 @@ def test_every_tool_copes_with_an_empty_log(token, client, tmp_path):
 
 @pytest.mark.parametrize("name", ["Deadlift", "", "   ", "../etc/passwd", "x" * 5000, "\U0001f4a5"])
 def test_an_unknown_exercise_is_a_clear_error(token, client, name):
-    store.save(private_log())
+    store.save(marked_log())
     failed, text = call(client, "exercise_history", exercise=name)
     assert failed, text
     assert "Traceback" not in text
@@ -321,13 +342,13 @@ def test_a_silly_day_range_is_a_clear_error(token, client, tool, days):
 @pytest.mark.parametrize("tool", ["training_summary", "activity_and_recovery"])
 @pytest.mark.parametrize("days", [1, 365])
 def test_the_ends_of_the_day_range_work(token, client, tool, days):
-    store.save(private_log())
+    store.save(marked_log())
     ok(client, tool, days=days)
 
 
 @pytest.mark.parametrize("typed", ["bench press", "  BENCH PRESS  ", "Bench Press"])
 def test_an_exercise_is_found_however_it_is_typed(token, client, typed):
-    store.save(private_log())
+    store.save(marked_log())
     assert "60" in ok(client, "exercise_history", exercise=typed)
 
 
@@ -353,7 +374,7 @@ def test_history_spans_blocks_and_holds_every_set(token, client):
 
 
 def test_the_log_is_read_afresh_on_every_call(token, client):
-    store.save(private_log())
+    store.save(marked_log())
     assert "Zercher Squat" not in ok(client, "list_exercises")
     store.save(Log(blocks=(block(ago(1), exercise(name="Zercher Squat")),)))
     assert "Zercher Squat" in ok(client, "list_exercises")

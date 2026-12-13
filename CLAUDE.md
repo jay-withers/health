@@ -335,10 +335,11 @@ review finds them all in one place.
   leave it.
 - Monitoring has no uptime check: it would keep waking a service that scales
   to zero.
-- `/mcp` (`mcp.py`) never sends medication, injuries or conditions, diet, chat,
-  saved insights or free-text notes: its answers leave for Claude. Each field is
-  picked by name, so don't dump a model object or reuse `insights._prompt`.
-  Widening what it sends is the owner's call.
+- `/mcp` (`mcp.py`) sends everything the app stores, health records, notes and
+  chat included: the owner's call. Never secrets, the passcode, the token or the
+  Garmin session. Records are sent by the names in `SENT`, so a new field or
+  record type fails `tests/test_mcp_records.py` until it is listed there, or in
+  that test's `WITHHELD`. Every list is paged, and no tool writes.
 - `/mcp` has the SDK's DNS-rebinding protection off: it guards an
   unauthenticated server on localhost, every request here needs a token no
   browser holds, and a host list would have to track both domains.

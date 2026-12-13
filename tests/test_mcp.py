@@ -1,4 +1,4 @@
-"""The MCP server at /mcp: who gets in, what the tools say and what they never say."""
+"""The MCP server at /mcp: who gets in and what the tools say."""
 
 from __future__ import annotations
 
@@ -17,28 +17,35 @@ from mcp.client.streamable_http import streamable_http_client
 from health import settings as settings_module
 from health import store
 from health.api.main import create_app
-from health.model import Entry, Log, SetLog
+from health.model import Log
 
 from .factories import (
-    achievement,
     block,
-    condition,
-    diet,
-    diet_item,
     entry,
     exercise,
     garmin_activity,
     garmin_day,
     goal,
-    insight,
-    medication,
     session,
 )
 from .test_api import login
 
 TOKEN = "test-mcp-token"
 HEADERS = {"Accept": "application/json, text/event-stream", "Authorization": f"Bearer {TOKEN}"}
-TOOLS = {"training_summary", "exercise_history", "list_exercises", "activity_and_recovery"}
+TOOLS = {
+    "training_summary",
+    "exercise_history",
+    "list_exercises",
+    "activity_and_recovery",
+    "training_plan",
+    "training_sessions",
+    "goals_and_achievements",
+    "medical_history",
+    "diet",
+    "garmin_records",
+    "saved_insights",
+    "chat_history",
+}
 
 
 def ago(days: int) -> str:
@@ -245,7 +252,7 @@ def test_an_unreadable_token_refuses_mcp_and_leaves_the_app_working(monkeypatch,
 # --- the tools ---------------------------------------------------------------
 
 
-def test_only_the_four_tools_are_listed_each_marked_read_only(client):
+def test_the_tools_are_listed_each_marked_read_only(client):
     tools = rpc(client, "tools/list").json()["result"]["tools"]
     assert {t["name"] for t in tools} == TOOLS
     assert all(t["annotations"]["readOnlyHint"] is True for t in tools)
@@ -362,58 +369,13 @@ def test_an_empty_log_is_answered_not_failed(client, tool):
     assert failed == (tool == "exercise_history")
 
 
-def test_private_records_never_appear_in_any_answer(client, seeded):
-    marker = "ZZPRIVATE"
-    log, generation = store.load()
-    note = f"{marker} note"
-    started = ago(15)
-    private = Log(
-        blocks=log.blocks,
-        sessions=(
-            *log.sessions,
-            session(
-                ago(1),
-                started,
-                "A",
-                Entry(slot="legs", exercise="Pull Down", sets=(SetLog(10, 40),), note=note),
-            ),
-        ),
-        goals=(goal(title="Squat bodyweight"),),
-        achievements=(achievement(date=ago(1), title=f"{marker} achievement", note=note),),
-        medications=(medication(name=f"{marker} medication", note=note),),
-        conditions=(condition(body_part=f"{marker} condition", note=note),),
-        diet_items=(diet_item(name=f"{marker} diet item", note=note),),
-        diet=(diet(description=f"{marker} old diet"),),
-        insights=(insight(summary=f"{marker} insight"),),
-        exercise_notes={"Back Squat": note, "Pull Down": note},
-        cable_heights={"Back Squat": note},
-        garmin_activities=log.garmin_activities,
-        garmin_days=log.garmin_days,
-        birth_date="1971-03-04",
-    )
-    assert marker in private.to_json()
-    store.save(private, generation)
-    store.save_chat(f'[{{"role": "user", "content": "{marker} chat"}}]')
-
-    answers = [
-        answer(client, "training_summary", days=365),
-        answer(client, "list_exercises"),
-        answer(client, "activity_and_recovery", days=365),
-        *(
-            answer(client, "exercise_history", exercise=name)
-            for name in ("Back Squat", "Pull Down", "Sled Push")
-        ),
-        rpc(client, "tools/list").text,
-    ]
-    for text in answers:
-        assert marker not in text
-        assert "1971" not in text
-
-
-def test_the_chat_is_never_read(client, seeded, reads):
-    for tool in TOOLS:
+def test_only_the_chat_tool_reads_the_chat(client, seeded, reads):
+    for tool in sorted(TOOLS - {"chat_history"}):
         call(client, tool, **({"exercise": "Back Squat"} if tool == "exercise_history" else {}))
     assert set(reads) == {"load"}
+    reads.clear()
+    call(client, "chat_history")
+    assert set(reads) == {"load_chat", "load_raw"}
 
 
 def test_an_unknown_exercise_says_how_to_find_the_names(client, seeded):
