@@ -311,7 +311,7 @@ from [jay-withers/gcp-landingzone](https://github.com/jay-withers/gcp-landingzon
 ### Cost
 
 Under $1 a month: Cloud Run, Cloud Scheduler (three free jobs), Logging and
-Monitoring fit their free tiers, Secret Manager is about $0.20 (nine secrets
+Monitoring fit their free tiers, Secret Manager is about $0.25 (ten secrets
 against six free versions) and the buckets are pennies.
 
 **The cold start is paid once per workout, not once per set.** Open it before the
@@ -343,6 +343,53 @@ make secrets       # print the commands that set the secrets
 `make secrets` reads each value from the keyboard, so it is never part of a
 command: type it, press Enter, then Ctrl-D. A running service reads a changed
 secret on its next start.
+
+## Asking Claude about your training
+
+`/mcp` is a read-only [MCP](https://modelcontextprotocol.io) server, so a Claude
+app can answer "how's my squat progressing?" from the log. It is off until you
+give it a token.
+
+| Tool | Returns |
+|---|---|
+| `training_summary` | The current block, its week and prescription, sessions in the last N days (7 unless asked) and active goals |
+| `exercise_history` | Every set logged for one exercise by date, and what to try next time |
+| `list_exercises` | The exercise names |
+| `activity_and_recovery` | Garmin activities, and average steps, resting heart rate and sleep, over N days |
+
+**Never sent:** medication, injuries and conditions, diet, chat, the saved
+insights, achievements, age, weight and anything typed as a note (rope heights
+included). Names you typed (exercises, blocks, days, goal titles) are sent as
+they are, so don't put in one what you wouldn't want Claude to read.
+
+To set it up:
+
+1. Make a long random token (`openssl rand -hex 32`) and keep it in your
+   password manager.
+2. Store it with the `MCP-TOKEN` command `make secrets` prints.
+3. Start a new revision, so the service reads it:
+
+   ```bash
+   gcloud run services update health --region europe-west1 \
+     --project jaywithers-health-dev --update-env-vars "MCP_TOKEN_CHANGED=$(date +%s)"
+   ```
+4. In claude.ai, add a custom connector with the URL
+   `https://health.jaywithers.uk/mcp` and the request header
+   `Authorization: Bearer <token>`.
+
+The token opens `/mcp` only, never the pages, and the passcode doesn't open
+`/mcp`. Without the right one it answers 401; with none set up, 404; and 503 when
+the secret can't be read.
+
+**The service keeps what it read** until its instance stops, the finding that
+there was no token included, which is why step 3 doesn't wait for it to scale to
+zero.
+
+To change the token, store a new one as in step 2, disable or destroy the
+previous version (only a destroyed one stops being billed), repeat step 3, then
+remove the connector in claude.ai and add it again with the new header. To turn
+`/mcp` off, disable every `MCP-TOKEN` version and repeat step 3: it then answers
+503.
 
 ## Local development
 
@@ -471,7 +518,8 @@ Ordering-sensitive:
    ```
 4. Set the secrets: `make secrets` prints the commands for `APP-PASSCODE`,
    `DEEPSEEK-API-KEY`, `GARMIN-EMAIL`, `GARMIN-PASSWORD`, `RESEND-API-KEY`,
-   `INSIGHT-EMAIL-TO`, and the backup's `R2-ACCESS-KEY-ID`,
+   `INSIGHT-EMAIL-TO`, `MCP-TOKEN` (optional, see
+   [Asking Claude](#asking-claude-about-your-training)), and the backup's `R2-ACCESS-KEY-ID`,
    `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY` (see
    [Backups](#backups)).
 5. **The GHCR package must be public**: there is no pull secret.

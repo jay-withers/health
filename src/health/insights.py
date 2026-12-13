@@ -119,7 +119,7 @@ def _prompt(log: Log, today: date) -> str:
     else:
         lines.append("- none")
 
-    lines.extend(_garmin_lines(log, cutoff))
+    lines.extend(garmin_lines(log, cutoff))
 
     block = log.current_block
     lines.append("\nCurrent training block:")
@@ -163,7 +163,7 @@ def _performed(entry: Entry) -> str:
     if not entry.sets:
         return entry.exercise
     struggled = ", struggled" if entry.struggled else ""
-    return f"{entry.exercise} ({_sets(entry.sets)}{struggled})"
+    return f"{entry.exercise} ({format_sets(entry.sets)}{struggled})"
 
 
 def _struggle_lines(log: Log) -> list[str]:
@@ -174,7 +174,7 @@ def _struggle_lines(log: Log) -> list[str]:
             if entry.sets:
                 last[exercise_key(entry.exercise)] = (session.date, entry)
     lines = [
-        f"- {entry.exercise}: {_sets(entry.sets)} on {when}"
+        f"- {entry.exercise}: {format_sets(entry.sets)} on {when}"
         for when, entry in last.values()
         if entry.struggled
     ]
@@ -283,7 +283,7 @@ def _medication_lines(log: Log, ended_since: str) -> list[str]:
     return lines
 
 
-def _sets(sets: tuple[SetLog, ...]) -> str:
+def format_sets(sets: tuple[SetLog, ...]) -> str:
     """Every set as reps and load (`10/10/6 x 24kg`), so the model can see a stall."""
     reps = "/".join(str(s.reps) for s in sets)
     weights = {s.weight for s in sets}
@@ -294,15 +294,21 @@ def _sets(sets: tuple[SetLog, ...]) -> str:
     return ", ".join(f"{s.reps} x {s.weight:g}kg" for s in sets)
 
 
-def _garmin_lines(log: Log, cutoff: str) -> list[str]:
-    """Cardio activity and recovery from the last 7 days; absent if nothing has synced."""
+def garmin_lines(log: Log, cutoff: str, days_covered: int = 7, unfinished: str = "") -> list[str]:
+    """Cardio activity and recovery since `cutoff`; absent if nothing has synced.
+
+    `unfinished` is a day still under way, whose step count stays out of the average.
+    """
     activities = [a for a in log.garmin_activities if a.date >= cutoff]
     days = [d for d in log.garmin_days if d.date >= cutoff]
     if not log.garmin_activities and not log.garmin_days:
         return []
 
     # Said so the model doesn't read "Z4" as a share of max heart rate.
-    lines = ["\nGarmin activity in the last 7 days (heart rate zones are % of heart rate reserve):"]
+    lines = [
+        f"\nGarmin activity in the last {days_covered} days "
+        "(heart rate zones are % of heart rate reserve):"
+    ]
     if activities:
         for a in activities:
             detail = f"{a.duration_seconds // 60} min"
@@ -323,17 +329,20 @@ def _garmin_lines(log: Log, cutoff: str) -> list[str]:
         lines.append("- no activities logged")
 
     if days:
-        avg_steps = sum(d.steps for d in days) // len(days)
+        steps = [d.steps for d in days if d.date != unfinished]
         resting_hrs = [d.resting_hr for d in days if d.resting_hr]
         sleeps = [d.sleep_seconds for d in days if d.sleep_seconds]
-        recovery = [f"average {avg_steps} steps/day"]
+        recovery = []
+        if steps:
+            recovery.append(f"average {sum(steps) // len(steps)} steps/day")
         if resting_hrs:
             recovery.append(
                 f"average resting heart rate {sum(resting_hrs) // len(resting_hrs)} bpm"
             )
         if sleeps:
             recovery.append(f"average sleep {sum(sleeps) // len(sleeps) // 60}m/night")
-        lines.append("\nRecovery, last 7 days: " + ", ".join(recovery) + ".")
+        if recovery:
+            lines.append(f"\nRecovery, last {days_covered} days: {', '.join(recovery)}.")
 
     return lines
 

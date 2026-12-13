@@ -35,6 +35,10 @@ DEFAULT_SLOTS: tuple[str, ...] = (
 )
 
 
+# Days a session can be logged on that no block prescribes.
+LOOSE_DAYS: dict[str, str] = {"manual": "Manual"}
+
+
 def _with_text(texts: dict[str, str], key: str, text: str) -> dict[str, str]:
     """A copy of `texts` with `key` set to `text`, or without it when blank."""
     kept = {k: v for k, v in texts.items() if k != key}
@@ -776,6 +780,12 @@ class Log:
 
     def block(self, block_id: str) -> Block | None:
         return next((b for b in self.blocks if b.id == block_id), None)
+
+    def day_label(self, session: Session) -> str:
+        """A session's day as its own block named it, else as a loose day, else its key."""
+        block = self.block(session.block)
+        day = block.days.get(session.day) if block else None
+        return (day.label if day else "") or LOOSE_DAYS.get(session.day, session.day)
 
     def sessions_for(self, exercise: str) -> tuple[Session, ...]:
         """Every session containing `exercise`, most recent first."""

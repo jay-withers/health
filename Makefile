@@ -131,7 +131,7 @@ logs: ## Tail the deployed service's logs
 secrets: ## Print the commands that populate this project's secrets
 	@project="$$($(TF_OUTPUT) project_id)"; \
 	for name in APP-PASSCODE DEEPSEEK-API-KEY GARMIN-EMAIL GARMIN-PASSWORD RESEND-API-KEY \
-		INSIGHT-EMAIL-TO R2-ACCESS-KEY-ID R2-SECRET-ACCESS-KEY; do \
+		INSIGHT-EMAIL-TO R2-ACCESS-KEY-ID R2-SECRET-ACCESS-KEY MCP-TOKEN; do \
 		echo "printf %s \"\$$(cat)\" | gcloud secrets versions add $$name --project $$project --data-file=-"; \
 	done; \
 	echo "uv run python -c 'import sys; from pyrage import x25519; sys.stdout.write(str(x25519.Identity.generate()))' | gcloud secrets versions add BACKUP-AGE-DRILL-KEY --project $$project --data-file=-"

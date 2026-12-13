@@ -13,9 +13,9 @@ The weakest set decides (`min()`), so a strong first set can't hide two short on
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from .model import Entry, Exercise
+from .model import Entry, Exercise, Log
 
 
 @dataclass(frozen=True)
@@ -98,6 +98,22 @@ def suggest(
         last=last,
         last_date=last_date,
     )
+
+
+def next_suggestion(
+    log: Log, block_id: str, exercise: Exercise
+) -> tuple[Suggestion | None, tuple[Entry, str] | None]:
+    """What to attempt next in `block_id`, and the outing in that block it follows."""
+    # Only this block, so a new one starts with empty boxes.
+    previous = log.within_block(block_id).last_entry(exercise.name)
+    suggestion = suggest(exercise, *(previous or ()))
+    if previous is None:
+        # A struggle carries into a new block; the placeholders don't.
+        earlier = log.last_entry(exercise.name)
+        if earlier and earlier[0].struggled:
+            # No floor: this block's range isn't the one that was struggled with.
+            suggestion = suggest(replace(exercise, rep_low=0), *earlier)
+    return suggestion, previous
 
 
 def _first_outing(exercise: Exercise) -> Suggestion:

@@ -13,8 +13,9 @@ from fastapi import Depends, FastAPI, status
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 
-from .. import telemetry
+from .. import mcp, telemetry
 from ..settings import secret, settings
 from . import deps, routes
 
@@ -22,11 +23,12 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Resolve the passcode at startup; a changed secret needs a restart."""
     if settings().require_passcode:
         secret("APP-PASSCODE")
-    yield
+    async with app.state.mcp.run():
+        yield
 
 
 def _ready() -> None:
@@ -62,6 +64,10 @@ def create_app() -> FastAPI:
 
     health.install(app, environment=cfg.environment, ready=_ready)
     _alias_probes(app)
+
+    # Outside the routers: its own token, never the session cookie.
+    app.state.mcp = mcp.session_manager()
+    app.router.routes.append(Route("/mcp", deps.BearerGate(app.state.mcp.handle_request)))
 
     app.include_router(routes.public)
     app.include_router(routes.router, dependencies=[Depends(deps.require_session)])

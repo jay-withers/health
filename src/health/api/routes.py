@@ -26,6 +26,7 @@ from .. import store
 from ..model import (
     DIET_KINDS,
     GARMIN_ZONE_COUNT,
+    LOOSE_DAYS,
     RUNNING_ACTIVITY_TYPES,
     Achievement,
     Block,
@@ -43,7 +44,7 @@ from ..model import (
     exercise_key,
     merged_spellings,
 )
-from ..progression import suggest
+from ..progression import next_suggestion, suggest
 from ..settings import settings
 from . import deps
 
@@ -75,8 +76,6 @@ public = APIRouter()
 router = APIRouter()
 
 # Days with no block prescription, logged by hand at any time.
-LOOSE_DAYS: dict[str, str] = {"manual": "Manual"}
-
 RECENT_SESSIONS = 8
 
 
@@ -284,7 +283,7 @@ def recent_sessions(request: Request) -> Any:
             "recent": tuple(
                 (
                     session,
-                    _day_label(log, session),
+                    log.day_label(session),
                     _in_slot_order(log, (e.slot for e in session.entries)),
                 )
                 for session in tuple(reversed(sorted(log.sessions, key=lambda s: s.date)))[
@@ -293,13 +292,6 @@ def recent_sessions(request: Request) -> Any:
             ),
         },
     )
-
-
-def _day_label(log: Log, session: Session) -> str:
-    """A session's day as its own block named it, else as a loose day, else its key."""
-    block = log.block(session.block)
-    day = block.days.get(session.day) if block else None
-    return (day.label if day else "") or LOOSE_DAYS.get(session.day, session.day)
 
 
 def _sessions_before(log: Log, session: Session) -> tuple[Session, ...]:
@@ -355,7 +347,7 @@ def session_view(
             "session": found,
             "date": when,
             "back": back,
-            "day_label": _day_label(log, found) if found else day,
+            "day_label": log.day_label(found) if found else day,
             "entries": tuple(
                 (entry, entry.top_set, _vs_last_time(before, entry))
                 for entry in merged_spellings(found.entries)
@@ -386,23 +378,15 @@ def _session_page(
     refused: tuple[int | None, CardRefused, Any] | None = None,
 ) -> Any:
     """The session form, as of `today`; `refused` is a turned-down save to show again."""
-    # Not today's own session, or a save would re-suggest against the set just
-    # typed; and only this block, so a new one starts with empty boxes.
-    history = log.excluding(today, day).within_block(block.id)
+    # Not today's own session, or a save would re-suggest against the set just typed.
+    history = log.excluding(today, day)
     started = log.session_on(today, day)
 
     prescribed = block.days[day].exercises if day in block.days else ()
     cards: list[dict[str, Any]] = []
     for index, exercise in enumerate(prescribed):
-        previous = history.last_entry(exercise.name)
+        suggestion, previous = next_suggestion(history, block.id, exercise)
         last_entry, last_date = previous if previous else (None, "")
-        suggestion = suggest(exercise, last_entry, last_date)
-        if previous is None:
-            # A struggle carries into a new block; the placeholders don't.
-            earlier = log.excluding(today, day).last_entry(exercise.name)
-            if earlier and earlier[0].struggled:
-                # No floor: this block's range isn't the one that was struggled with.
-                suggestion = suggest(replace(exercise, rep_low=0), *earlier)
         cards.append(
             {
                 "index": index,
@@ -920,7 +904,7 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
             }
             if found
             else set(),
-            "sessions": tuple((session, _day_label(log, session)) for session in sessions),
+            "sessions": tuple((session, log.day_label(session)) for session in sessions),
         },
         status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
     )
