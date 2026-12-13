@@ -368,7 +368,7 @@ give it a token.
 **Everything stored is readable**, medication, injuries, diet, notes and chat
 included, and what a tool returns goes to Claude. Never sent: secrets, the
 passcode, this token and the Garmin login session. Long lists come a page at a
-time, newest first, and a cut answer says how to get the rest.
+time, current and newest first, and a cut answer says how to get the rest.
 
 To set it up:
 
