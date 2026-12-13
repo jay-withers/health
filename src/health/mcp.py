@@ -42,12 +42,12 @@ from .progression import next_suggestion
 
 Days = Annotated[int, Field(ge=1, le=365, description="How many days back to look.")]
 
-_PAGE = "How many to return from each list, newest first."
+_PAGE = "How many to return from each list."
 BlockLimit = Annotated[int, Field(ge=1, le=20, description=_PAGE)]
 InsightLimit = Annotated[int, Field(ge=1, le=50, description=_PAGE)]
 Limit = Annotated[int, Field(ge=1, le=100, description=_PAGE)]
 RecordLimit = Annotated[int, Field(ge=1, le=200, description=_PAGE)]
-Offset = Annotated[int, Field(ge=0, description="How many of the newest to skip.")]
+Offset = Annotated[int, Field(ge=0, description="How many to skip, to get later pages.")]
 Since = Annotated[date | None, Field(description="Earliest date to include, YYYY-MM-DD.")]
 Until = Annotated[date | None, Field(description="Latest date to include, YYYY-MM-DD.")]
 
@@ -268,7 +268,7 @@ def training_sessions(
 
 
 def goals_and_achievements(limit: RecordLimit = 100, offset: Offset = 0) -> str:
-    """Goals in every status, with notes and target dates, and logged achievements."""
+    """Goals in every status (active first), with notes and target dates, and achievements."""
     log = _log()
     return _json(
         _paged(
@@ -283,7 +283,7 @@ def goals_and_achievements(limit: RecordLimit = 100, offset: Offset = 0) -> str:
 
 
 def medical_history(limit: RecordLimit = 100, offset: Offset = 0) -> str:
-    """Injuries and medical conditions, medications current and stopped, birth date and age."""
+    """Injuries and conditions, and medications, current ones first; birth date and age."""
     log = _log()
     return _json(
         _paged(
