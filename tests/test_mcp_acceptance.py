@@ -32,7 +32,7 @@ from .factories import (
 
 TOKEN = "correct-horse-mcp-token"
 TOOLS = {"training_summary", "exercise_history", "list_exercises", "activity_and_recovery"}
-SECRET = "zzsecret"
+MARKER = "zzsecret"
 
 
 def ago(days: int) -> str:
@@ -115,31 +115,31 @@ def private_log() -> Log:
                 ago(2),
                 ago(20),
                 "A",
-                replace(bench, note=f"{SECRET}-entry"),
-                replace(manual, note=f"{SECRET}-manual"),
-                replace(plank, note=f"{SECRET}-timed", seconds=61),
-                replace(plank, exercise="Untimed", note=f"{SECRET}-untimed"),
+                replace(bench, note=f"{MARKER}-entry"),
+                replace(manual, note=f"{MARKER}-manual"),
+                replace(plank, note=f"{MARKER}-timed", seconds=61),
+                replace(plank, exercise="Untimed", note=f"{MARKER}-untimed"),
             ),
         ),
-        exercise_notes={"Bench Press": f"{SECRET}-seat"},
-        cable_heights={"Bench Press": f"{SECRET}-height"},
-        achievements=(achievement(title=f"{SECRET}-ach", note=f"{SECRET}-achnote"),),
-        conditions=(condition(body_part=f"{SECRET}-knee", note=f"{SECRET}-condnote"),),
+        exercise_notes={"Bench Press": f"{MARKER}-seat"},
+        cable_heights={"Bench Press": f"{MARKER}-height"},
+        achievements=(achievement(title=f"{MARKER}-ach", note=f"{MARKER}-achnote"),),
+        conditions=(condition(body_part=f"{MARKER}-knee", note=f"{MARKER}-condnote"),),
         medications=(
             medication(
-                name=f"{SECRET}-med",
-                dose=f"{SECRET}-dose",
-                note=f"{SECRET}-mednote",
+                name=f"{MARKER}-med",
+                dose=f"{MARKER}-dose",
+                note=f"{MARKER}-mednote",
                 started=ago(1),
             ),
         ),
-        diet_items=(diet_item(name=f"{SECRET}-food", note=f"{SECRET}-dietnote", since=ago(1)),),
-        diet=(diet(description=f"{SECRET}-diet"),),
+        diet_items=(diet_item(name=f"{MARKER}-food", note=f"{MARKER}-dietnote", since=ago(1)),),
+        diet=(diet(description=f"{MARKER}-diet"),),
         goals=(
-            goal(title="Active goal", note=f"{SECRET}-goalnote"),
-            goal(id="g2", title=f"{SECRET}-done-goal", status="achieved"),
+            goal(title="Active goal", note=f"{MARKER}-goalnote"),
+            goal(id="g2", title=f"{MARKER}-done-goal", status="achieved"),
         ),
-        insights=(insight(summary=f"{SECRET}-insight", week_of=ago(1), generated_at=ago(1)),),
+        insights=(insight(summary=f"{MARKER}-insight", week_of=ago(1), generated_at=ago(1)),),
         garmin_activities=(garmin_activity(date=ago(1)),),
         garmin_days=(garmin_day(date=ago(1), weight_grams=98765),),
     )
@@ -269,11 +269,11 @@ def test_exactly_the_four_tools_each_read_only(token, client):
 
 def test_private_and_free_text_fields_are_never_returned(token, client):
     store.save(private_log())
-    store.save_chat(json.dumps([{"role": "user", "content": f"{SECRET}-chat"}]))
+    store.save_chat(json.dumps([{"role": "user", "content": f"{MARKER}-chat"}]))
     said = every_tool(client)
     assert "Bench Press" in said
     assert "Active goal" in said
-    assert SECRET not in said
+    assert MARKER not in said
     assert "98765" not in said and "98.7" not in said and "98.8" not in said
 
 
