@@ -311,7 +311,7 @@ from [jay-withers/gcp-landingzone](https://github.com/jay-withers/gcp-landingzon
 ### Cost
 
 Under $1 a month: Cloud Run, Cloud Scheduler (three free jobs), Logging and
-Monitoring fit their free tiers, Secret Manager is about $0.20 (nine secrets
+Monitoring fit their free tiers, Secret Manager is about $0.25 (ten secrets
 against six free versions) and the buckets are pennies.
 
 **The cold start is paid once per workout, not once per set.** Open it before the
@@ -367,7 +367,13 @@ To set it up:
 1. Make a long random token (`openssl rand -hex 32`) and keep it in your
    password manager.
 2. Store it with the `MCP-TOKEN` command `make secrets` prints.
-3. In claude.ai, add a custom connector with the URL
+3. Start a new revision, so the service reads it:
+
+   ```bash
+   gcloud run services update health --region europe-west1 \
+     --project jaywithers-health-dev --update-env-vars "MCP_TOKEN_CHANGED=$(date +%s)"
+   ```
+4. In claude.ai, add a custom connector with the URL
    `https://health.jaywithers.uk/mcp` and the request header
    `Authorization: Bearer <token>`.
 
@@ -376,17 +382,14 @@ The token opens `/mcp` only, never the pages, and the passcode doesn't open
 the secret can't be read.
 
 **The service keeps what it read** until its instance stops, the finding that
-there was no token included. So after setting, changing or disabling the token,
-start a new revision rather than wait for it to scale to zero:
+there was no token included, which is why step 3 doesn't wait for it to scale to
+zero.
 
-```bash
-gcloud run services update health --region europe-west1 \
-  --project jaywithers-health-dev --update-env-vars "MCP_TOKEN_CHANGED=$(date +%s)"
-```
-
-Then remove the connector in claude.ai and add it again with the new header. To
-turn `/mcp` off, disable every `MCP-TOKEN` version and run the same command: it
-then answers 503.
+To change the token, store a new one as in step 2, disable or destroy the
+previous version (only a destroyed one stops being billed), repeat step 3, then
+remove the connector in claude.ai and add it again with the new header. To turn
+`/mcp` off, disable every `MCP-TOKEN` version and repeat step 3: it then answers
+503.
 
 ## Local development
 

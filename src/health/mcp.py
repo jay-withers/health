@@ -6,6 +6,7 @@ medication, conditions, diet, chat, saved insights or anything typed as a note.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
@@ -39,15 +40,12 @@ def training_summary(days: Days = 7) -> str:
             lines.append(f"\n{day.label}:")
             lines.extend(f"- {_prescription(exercise)}" for exercise in day.exercises)
 
-    cutoff = (today - timedelta(days=days)).isoformat()
+    cutoff = _first_day(today, days)
     lines.append(f"\nSessions in the last {days} days:")
     recent = sorted((s for s in log.sessions if s.date >= cutoff), key=lambda s: s.date)
     for session in recent:
-        trained = log.block(session.block)
-        planned = trained.days.get(session.day) if trained else None
-        label = planned.label if planned else session.day
         done = "; ".join(f"{e.exercise} {_done(e)}" for e in merged_spellings(session.entries))
-        lines.append(f"- {session.date} ({label}): {done}")
+        lines.append(f"- {session.date} ({log.day_label(session)}): {done}")
     if not recent:
         lines.append("- none")
 
@@ -89,7 +87,8 @@ def exercise_history(
         return "\n".join(lines)
     lines.append("\nNext time:")
     for label, movement in prescribed:
-        suggestion, previous = next_suggestion(log, block.id, movement)
+        spelled = _spelled_as(log, movement.name)
+        suggestion, previous = next_suggestion(spelled, block.id, movement)
         if suggestion is None:
             lines.append(f"- {label}: no weight or rep target for this one")
             continue
@@ -119,8 +118,8 @@ def list_exercises() -> str:
 
 def activity_and_recovery(days: Days = 7) -> str:
     """Garmin activities, with average steps, resting heart rate and sleep."""
-    cutoff = (_today() - timedelta(days=days)).isoformat()
-    lines = garmin_lines(_log(), cutoff, days)
+    today = _today()
+    lines = garmin_lines(_log(), _first_day(today, days), days, unfinished=today.isoformat())
     return "\n".join(lines).strip() or "No Garmin data has synced."
 
 
@@ -158,6 +157,32 @@ def _today() -> date:
     return datetime.now(UTC).date()
 
 
+def _first_day(today: date, days: int) -> str:
+    """The first of the `days` calendar days ending today."""
+    return (today - timedelta(days=days - 1)).isoformat()
+
+
+def _spelled_as(log: Log, name: str) -> Log:
+    """`log` with every spelling of `name` recorded as it, so the rule sees what the history does.
+
+    The rule matches names exactly, and reads one entry per session.
+    """
+    key = exercise_key(name)
+    return replace(
+        log,
+        sessions=tuple(
+            replace(
+                session,
+                entries=tuple(
+                    replace(e, exercise=name) if exercise_key(e.exercise) == key else e
+                    for e in merged_spellings(session.entries)
+                ),
+            )
+            for session in log.sessions
+        ),
+    )
+
+
 def _prescribed(block: Block | None) -> list[tuple[str, Exercise]]:
     """(day label, exercise) for everything `block` prescribes."""
     days = block.days.values() if block else ()
@@ -176,4 +201,5 @@ def _done(entry: Entry) -> str:
     parts = [format_sets(entry.sets) if entry.sets else "", entry.time_label]
     if entry.struggled:
         parts.append("struggled")
-    return ", ".join(p for p in parts if p) or "(no sets)"
+    # No sets and no time is a finisher ticked done.
+    return ", ".join(p for p in parts if p) or "done"

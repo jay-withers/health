@@ -428,3 +428,64 @@ def test_a_silly_day_range_is_a_clear_error(client, seeded, tool, days):
     failed, text = call(client, tool, days=days)
     assert failed
     assert "days" in text
+
+
+def test_the_next_weight_follows_an_outing_spelled_differently(client, seeded):
+    store.update(
+        lambda log: log.with_entry(
+            ago(1), ago(15), "A", entry(" pull DOWN", "back", (12, 45), (12, 45))
+        )
+    )
+    text = answer(client, "exercise_history", exercise="Pull Down")
+    assert "47.5kg for 10 reps" in text
+    assert "not done yet" not in text
+
+
+def test_the_next_weight_counts_every_spelling_within_a_session(client, seeded):
+    store.update(
+        lambda log: log.with_entry(
+            ago(1), ago(15), "A", entry("Back Squat", "legs", (12, 65))
+        ).with_entry(ago(1), ago(15), "A", entry("back squat", "legs", (10, 65)))
+    )
+    assert "65kg for 11 reps" in answer(client, "exercise_history", exercise="Back Squat")
+
+
+def test_todays_unfinished_steps_stay_out_of_the_average(client, seeded):
+    store.update(
+        lambda log: log.with_garmin_sync(
+            (), (garmin_day(ago(0), steps=100, resting_hr=52, sleep_seconds=36000),), ago(90)
+        )
+    )
+    text = answer(client, "activity_and_recovery")
+    assert "average 8000 steps/day" in text
+    # Last night's sleep is filed under today and is complete.
+    assert "sleep 500m/night" in text
+
+
+def test_a_window_of_only_today_gives_no_step_average(client):
+    store.save(Log(garmin_days=(garmin_day(ago(0), steps=100),)))
+    text = answer(client, "activity_and_recovery", days=1)
+    assert "steps" not in text
+    assert "sleep 450m/night" in text
+
+
+@pytest.mark.parametrize("tool", ["training_summary", "activity_and_recovery"])
+def test_the_last_n_days_are_n_calendar_days_including_today(client, tool):
+    store.save(
+        Log(
+            sessions=tuple(
+                session(ago(n), "none", "A", entry("Squat", "legs", (5, 50))) for n in (6, 7)
+            ),
+            garmin_activities=tuple(garmin_activity(f"a{n}", ago(n)) for n in (6, 7)),
+        )
+    )
+    text = answer(client, tool, days=7)
+    assert ago(6) in text
+    assert ago(7) not in text
+
+
+def test_a_manual_days_session_is_labelled_as_the_app_labels_it(client, seeded):
+    store.update(
+        lambda log: log.with_entry(ago(1), ago(15), "manual", entry("Deadlift", "back", (5, 100)))
+    )
+    assert f"{ago(1)} (Manual):" in answer(client, "training_summary")

@@ -26,6 +26,7 @@ from .. import store
 from ..model import (
     DIET_KINDS,
     GARMIN_ZONE_COUNT,
+    LOOSE_DAYS,
     RUNNING_ACTIVITY_TYPES,
     Achievement,
     Block,
@@ -75,8 +76,6 @@ public = APIRouter()
 router = APIRouter()
 
 # Days with no block prescription, logged by hand at any time.
-LOOSE_DAYS: dict[str, str] = {"manual": "Manual"}
-
 RECENT_SESSIONS = 8
 
 
@@ -284,7 +283,7 @@ def recent_sessions(request: Request) -> Any:
             "recent": tuple(
                 (
                     session,
-                    _day_label(log, session),
+                    log.day_label(session),
                     _in_slot_order(log, (e.slot for e in session.entries)),
                 )
                 for session in tuple(reversed(sorted(log.sessions, key=lambda s: s.date)))[
@@ -293,13 +292,6 @@ def recent_sessions(request: Request) -> Any:
             ),
         },
     )
-
-
-def _day_label(log: Log, session: Session) -> str:
-    """A session's day as its own block named it, else as a loose day, else its key."""
-    block = log.block(session.block)
-    day = block.days.get(session.day) if block else None
-    return (day.label if day else "") or LOOSE_DAYS.get(session.day, session.day)
 
 
 def _sessions_before(log: Log, session: Session) -> tuple[Session, ...]:
@@ -355,7 +347,7 @@ def session_view(
             "session": found,
             "date": when,
             "back": back,
-            "day_label": _day_label(log, found) if found else day,
+            "day_label": log.day_label(found) if found else day,
             "entries": tuple(
                 (entry, entry.top_set, _vs_last_time(before, entry))
                 for entry in merged_spellings(found.entries)
@@ -912,7 +904,7 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
             }
             if found
             else set(),
-            "sessions": tuple((session, _day_label(log, session)) for session in sessions),
+            "sessions": tuple((session, log.day_label(session)) for session in sessions),
         },
         status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
     )
