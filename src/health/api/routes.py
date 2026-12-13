@@ -43,7 +43,7 @@ from ..model import (
     exercise_key,
     merged_spellings,
 )
-from ..progression import suggest
+from ..progression import next_suggestion, suggest
 from ..settings import settings
 from . import deps
 
@@ -386,23 +386,15 @@ def _session_page(
     refused: tuple[int | None, CardRefused, Any] | None = None,
 ) -> Any:
     """The session form, as of `today`; `refused` is a turned-down save to show again."""
-    # Not today's own session, or a save would re-suggest against the set just
-    # typed; and only this block, so a new one starts with empty boxes.
-    history = log.excluding(today, day).within_block(block.id)
+    # Not today's own session, or a save would re-suggest against the set just typed.
+    history = log.excluding(today, day)
     started = log.session_on(today, day)
 
     prescribed = block.days[day].exercises if day in block.days else ()
     cards: list[dict[str, Any]] = []
     for index, exercise in enumerate(prescribed):
-        previous = history.last_entry(exercise.name)
+        suggestion, previous = next_suggestion(history, block.id, exercise)
         last_entry, last_date = previous if previous else (None, "")
-        suggestion = suggest(exercise, last_entry, last_date)
-        if previous is None:
-            # A struggle carries into a new block; the placeholders don't.
-            earlier = log.excluding(today, day).last_entry(exercise.name)
-            if earlier and earlier[0].struggled:
-                # No floor: this block's range isn't the one that was struggled with.
-                suggestion = suggest(replace(exercise, rep_low=0), *earlier)
         cards.append(
             {
                 "index": index,

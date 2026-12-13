@@ -73,7 +73,8 @@ git for it). Renovate raises the bump, `uv lock` included, like any other.
   token from `GET /login`.
 - `appkit.manifest`: the home-screen install manifest (`/manifest.json` in
   `api/routes.py`), which opens on `/` unless given another `start_url`.
-- `appkit.passcode`: the gate. `api/deps.py` only names the cookie.
+- `appkit.passcode`: the gate. `api/deps.py` names the cookie, and holds the
+  separate bearer-token gate for `/mcp`.
 - `appkit.secretmanager`: secret resolution. `settings.py` keeps `Settings` and
   the cached `secret`/`optional_secret`/`storage_client` wrappers the tests
   clear.
@@ -334,6 +335,15 @@ review finds them all in one place.
   leave it.
 - Monitoring has no uptime check: it would keep waking a service that scales
   to zero.
+- `/mcp` (`mcp.py`) never sends medication, injuries or conditions, diet, chat,
+  saved insights or free-text notes: its answers leave for Claude. Each field is
+  picked by name, so don't dump a model object or reuse `insights._prompt`.
+  Widening what it sends is the owner's call.
+- `/mcp` has the SDK's DNS-rebinding protection off: it guards an
+  unauthenticated server on localhost, every request here needs a token no
+  browser holds, and a host list would have to track both domains.
+- `/mcp` is POST only, with no server stream: an open one would stop the service
+  scaling to zero.
 
 ## Commit messages
 

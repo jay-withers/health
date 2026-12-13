@@ -20,6 +20,7 @@ dependencies = [
   "garminconnect>=0.2.12",
   "pyrage>=1.4",
   "boto3>=1.44",
+  "mcp>=2,<3",
 ]
 
 [project.optional-dependencies]

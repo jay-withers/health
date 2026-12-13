@@ -15,6 +15,7 @@ locals {
     "GARMIN-EMAIL",
     "GARMIN-PASSWORD",
     "INSIGHT-EMAIL-TO",
+    "MCP-TOKEN",
     "R2-ACCESS-KEY-ID",
     "R2-SECRET-ACCESS-KEY",
     "RESEND-API-KEY",
