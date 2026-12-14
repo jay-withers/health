@@ -9,6 +9,6 @@ permissions:
 
 jobs:
   pre-commit:
-    uses: jay-withers/workflows/.github/workflows/pre-commit.yml@04ecc8f81da17c5d57ec7e63e367308a74b0bb94 # v1.44.0
+    uses: jay-withers/workflows/.github/workflows/pre-commit.yml@80622aabb04fe2390007ed166b2138277b7de154 # v1.45.2
     with:
       terraform: true
