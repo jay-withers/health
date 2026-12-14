@@ -30,7 +30,7 @@ jobs:
       id-token: write # provenance and SBOM attestations
       attestations: write
       security-events: write # Trivy findings to code scanning
-    uses: jay-withers/workflows/.github/workflows/docker.yml@04ecc8f81da17c5d57ec7e63e367308a74b0bb94 # v1.44.0
+    uses: jay-withers/workflows/.github/workflows/docker.yml@80622aabb04fe2390007ed166b2138277b7de154 # v1.45.2
     with:
       images: |
         [{"name": "health", "context": "."}]
@@ -48,7 +48,7 @@ jobs:
       id-token: write
       contents: read
       issues: write # the deploy-failed issue
-    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@04ecc8f81da17c5d57ec7e63e367308a74b0bb94 # v1.44.0
+    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@80622aabb04fe2390007ed166b2138277b7de154 # v1.45.2
     with:
       version: ${{ inputs.version }}
       cloud: gcp
