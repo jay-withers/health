@@ -2060,7 +2060,9 @@ def test_every_exercise_is_listed_once_a_to_z(client, seeded):
     assert hrefs["Incline DB Press"] == "/exercise?name=Incline%20DB%20Press&all=1"
     # Dips: both spellings, both slots, one row, last trained 10-30, twice.
     dips = page[page.index(">Dips<") :]
-    assert re.match(r">Dips</a></td>\s*<td>2026-10-30</td>\s*<td>2</td>", dips)
+    assert re.match(
+        r">Dips</a></td>\s*<td>Chest, Triceps</td>\s*<td>2026-10-30</td>\s*<td>2</td>", dips
+    )
 
 
 def test_the_exercise_list_sorts_accented_names_by_their_letters(client, seeded):
@@ -2115,10 +2117,12 @@ def _sortable_list(client) -> None:
         ("&sort=date&dir=desc", ["Row", "Älg walk", "Dips", "Squat"]),
         ("&sort=date&dir=asc", ["Squat", "Älg walk", "Dips", "Row"]),
         ("&sort=DATE&dir=ASC", ["Squat", "Älg walk", "Dips", "Row"]),
+        ("&sort=muscle", ["Row", "Älg walk", "Dips", "Squat"]),
+        ("&sort=muscle&dir=desc", ["Squat", "Älg walk", "Dips", "Row"]),
         ("&sort=nope&dir=up", ["Älg walk", "Dips", "Row", "Squat"]),
     ],
 )
-def test_the_exercise_list_sorts_by_name_or_last_trained(client, seeded, params, expected):
+def test_the_exercise_list_sorts_by_its_headers(client, seeded, params, expected):
     _sortable_list(client)
     page = client.get(f"/exercises?all=1{params}").text
     assert [name for _href, name in _listed(page)] == expected
@@ -2129,6 +2133,29 @@ def test_a_muscles_exercises_sort_by_last_trained_too(client, seeded):
     page = client.get("/exercises?slot=chest&sort=name&dir=desc").text
     assert [name for _href, name in _listed(page)] == ["Dips", "Älg walk"]
     assert 'href="/exercises?slot=chest&amp;sort=date&amp;dir=desc"' in page
+
+
+def test_only_the_all_list_has_a_muscle_column(client, seeded):
+    _sortable_list(client)
+    page = client.get("/exercises?all=1").text
+    assert 'href="/exercises?all=1&amp;sort=muscle&amp;dir=asc"' in page
+    assert re.search(r">Row</a></td>\s*<td>Back</td>", page)
+    chest = client.get("/exercises?slot=chest&sort=muscle&dir=desc").text
+    assert "sort=muscle" not in chest
+    assert "<td>Chest</td>" not in chest
+    assert [name for _href, name in _listed(chest)] == ["Dips", "Älg walk"]
+
+
+def test_an_exercise_logged_without_a_muscle_has_a_blank_one(client, seeded):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=(session("2026-09-15", "2026-09-01", "A", entry("Dips", "", (8, 1.0))),),
+        )
+    )
+    login(client)
+    page = client.get("/exercises?all=1&sort=muscle").text
+    assert re.search(r">Dips</a></td>\s*<td></td>\s*<td>2026-09-15</td>", page)
 
 
 def test_the_exercise_list_headers_flip_the_active_sort(client, seeded):
@@ -2427,8 +2454,8 @@ def test_the_list_counts_and_dates_each_exercise(client, seeded):
     )
     login(client)
     page = client.get("/exercises?all=1").text
-    assert re.search(r">Row</a></td>\s*<td>2026-09-08</td>\s*<td>2</td>", page)
-    assert re.search(r">Squat</a></td>\s*<td>2026-09-08</td>\s*<td>2</td>", page)
+    assert re.search(r">Row</a></td>\s*<td>Back</td>\s*<td>2026-09-08</td>\s*<td>2</td>", page)
+    assert re.search(r">Squat</a></td>\s*<td>Legs</td>\s*<td>2026-09-08</td>\s*<td>2</td>", page)
 
 
 def test_the_history_shows_what_was_lifted_each_session(client, seeded):

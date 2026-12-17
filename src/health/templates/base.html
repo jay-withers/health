@@ -163,11 +163,12 @@
   th, td { text-align: left; padding: 9px 6px; border-bottom: 1px solid var(--line); }
   /* Dates on one line, where there is room for them. */
   @media (min-width: 360px) { .dated td:first-child { white-space: nowrap; } }
+  .trained td:nth-last-child(2) { white-space: nowrap; }
   th { color: var(--dim); font-weight: 500; font-size: 12px; text-transform: uppercase; }
-  th a { display: block; white-space: nowrap; padding: 9px 6px; margin: -9px -6px; color: inherit; text-decoration: none; }
+  th a { display: block; padding: 9px 6px; margin: -9px -6px; color: inherit; text-decoration: none; }
   th a:hover, th a:focus-visible { color: var(--text); }
   th[aria-sort] a { color: var(--text); }
-  th:not([aria-sort]) a::after { content: " \2195"; opacity: .5; }
+  th:not([aria-sort]) a::after { content: "\a0\2195"; opacity: .5; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
   .chip {
     padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line);
