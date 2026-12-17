@@ -49,7 +49,8 @@ losing the thread. History, though, is read per exercise. On `/strength` the
 log's slot order, plus **All exercises** (`/exercises?all=1`). A muscle tile
 opens `/exercises?slot=<slot>`, that muscle's exercises A to Z ignoring case
 and accents, with when each was last trained and in how many sessions (across
-every slot). Names that differ only in case or surrounding spaces are one
+every slot). Tap the Exercise or Last trained header to sort by it
+(`&sort=name|date&dir=asc|desc`; a second tap flips it). Names that differ only in case or surrounding spaces are one
 exercise, shown as last typed. Each name opens `/exercise?name=<name>` (a
 query, not a path segment, so a name like `..` or `a/b` still works): its
 estimated 1RM chart across every block, then its top set per session, newest

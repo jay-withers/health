@@ -753,9 +753,27 @@ def _muscle(log: Log, slot: str) -> tuple[str, frozenset[str]] | None:
     return next((found for found in _muscles(log) if exercise_key(found[0]) == key), None)
 
 
+def _sort_head(
+    base: str, column: str, *, active: bool, descending: bool, first: str
+) -> dict[str, str]:
+    """A sortable header for `_sort_th.html`: the first tap sorts `first`, the next flips it."""
+    flipped = "asc" if descending else "desc"
+    return {
+        "href": f"{base}&sort={column}&dir={flipped if active else first}",
+        "aria": ("descending" if descending else "ascending") if active else "",
+        "arrow": ("↓" if descending else "↑") if active else "",
+    }
+
+
 # `?all=` rather than a reserved slot name, which a typed slot could collide with.
 @router.get("/exercises", response_class=HTMLResponse, include_in_schema=False)
-def exercises(request: Request, slot: str = "", every: str = Query("", alias="all")) -> Any:
+def exercises(
+    request: Request,
+    slot: str = "",
+    every: str = Query("", alias="all"),
+    sort: str = "",
+    direction: str = Query("", alias="dir"),
+) -> Any:
     log, _generation = store.load()
     slot = slot.strip()
     if not slot and not every:
@@ -783,12 +801,28 @@ def exercises(request: Request, slot: str = "", every: str = Query("", alias="al
         query = f"&slot={quote(muscle_name, safe='')}"
     else:
         muscle_name, query = None, "&all=1"
+    by_date = sort.strip().lower() == "date"
+    direction = direction.strip().lower()
+    descending = direction != "asc" if by_date else direction == "desc"
+    # Already A to Z, and a stable sort keeps it so within a date.
+    listed.sort(
+        key=lambda found: found[1][0][0] if by_date else _a_to_z(found[0]), reverse=descending
+    )
+    base = f"/exercises?{query.removeprefix('&')}"
     return templates.TemplateResponse(
         request,
         "exercise_list.html",
         {
             "muscle": muscle_name,
             "exercises": tuple((name, rows[0][0], len(rows)) for name, rows in listed),
+            "heads": {
+                "name": _sort_head(
+                    base, "name", active=not by_date, descending=descending, first="asc"
+                ),
+                "date": _sort_head(
+                    base, "date", active=by_date, descending=descending, first="desc"
+                ),
+            },
             "query": query,
         },
     )
@@ -843,13 +877,7 @@ def exercise_history(
         base += f"&all={quote(every, safe='')}"
 
     def head(column: str) -> dict[str, str]:
-        active = sort == column
-        flipped = "asc" if active and descending else "desc"
-        return {
-            "href": f"{base}&sort={column}&dir={flipped}",
-            "aria": ("descending" if descending else "ascending") if active else "",
-            "arrow": ("↓" if descending else "↑") if active else "",
-        }
+        return _sort_head(base, column, active=sort == column, descending=descending, first="desc")
 
     return templates.TemplateResponse(
         request,

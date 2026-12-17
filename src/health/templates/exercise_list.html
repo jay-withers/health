@@ -7,11 +7,12 @@
 
 {% if exercises %}
 <p class="last">
-  {% if muscle %}Every exercise logged as {{ heading }}{% else %}Every exercise ever logged, in any slot or block{% endif %},
-  A to Z. Tap one for its history.
+  {% if muscle %}Every exercise logged as {{ heading }}{% else %}Every exercise ever logged, in any slot or block{% endif %}.
+  Tap one for its history, or a heading to sort.
 </p>
+{% from "_sort_th.html" import sort_th %}
 <table>
-  <tr><th>Exercise</th><th>Last trained</th><th>Sessions</th></tr>
+  <tr>{{ sort_th(heads.name, "Exercise") }}{{ sort_th(heads.date, "Last trained") }}<th>Sessions</th></tr>
   {% for name, last, count in exercises %}
   <tr>
     <td><a href="/exercise?name={{ name | urlencode }}{{ query }}">{{ name }}</a></td>
