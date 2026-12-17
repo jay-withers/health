@@ -134,9 +134,11 @@ def test_insight_is_kept_when_the_email_fails(monkeypatch):
 
 
 def test_garmin_sync_records_what_sync_garmin_returns(monkeypatch):
-    activity = garmin_activity(id="a1")
-    day = garmin_day(date="2026-09-15")
-    fitness = garmin_fitness(date="2026-09-15")
+    # Today: the sync drops anything past the retention window.
+    today = date.today().isoformat()
+    activity = garmin_activity(id="a1", date=today)
+    day = garmin_day(date=today)
+    fitness = garmin_fitness(date=today)
     monkeypatch.setattr(
         "health.garmin.sync_garmin", lambda days=None: ([activity], [day], [fitness], "1986-03-14")
     )
