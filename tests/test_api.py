@@ -4870,7 +4870,10 @@ def test_the_garmin_page_shows_no_age_before_a_sync_has_read_it(client, seeded):
 
 
 def test_sync_garmin_now_calls_garmin_and_redirects_back(client, seeded, monkeypatch):
-    synced_activity = garmin_activity(id="a1", activity_type="swimming")
+    # Today: the sync drops anything past the retention window.
+    synced_activity = garmin_activity(
+        id="a1", date=date.today().isoformat(), activity_type="swimming"
+    )
     monkeypatch.setattr("health.garmin.sync_garmin", lambda: ([synced_activity], [], [], ""))
     login(client)
 
