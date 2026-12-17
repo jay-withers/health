@@ -2179,6 +2179,12 @@ def test_a_history_with_bad_sort_params_falls_back_to_newest_first(client, seede
     assert _every_dated_row(client.get("/exercise?name=Dips&sort=x&dir=up").text) == default
 
 
+def test_sort_params_ignore_case_and_surrounding_space(client, seeded):
+    _sortable_history(client)
+    page = client.get("/exercise?name=Dips&sort=%20WEIGHT%20&dir=ASC").text
+    assert _every_dated_row(page) == ["2026-09-15", "2026-09-29", "2026-09-22", "2026-10-06"]
+
+
 def test_the_best_marker_and_struggled_flag_stay_with_their_rows_when_sorted(client, seeded):
     _sortable_history(client)
     log, _ = store.load()
@@ -3179,7 +3185,7 @@ def test_the_set_less_table_is_labelled_only_beside_the_top_sets(client, seeded)
     login(client)
     both = client.get("/exercise?name=Plank").text
     label = "Without sets: done, or timed"
-    assert both.index("<th>Top set</th>") < both.index(label) < both.index("<th>Time</th>")
+    assert both.index(">Top set</a>") < both.index(label) < both.index("<th>Time</th>")
     assert label not in client.get("/exercise?name=Sled%20Push").text
 
 

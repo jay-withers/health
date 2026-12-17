@@ -823,8 +823,9 @@ def exercise_history(
     with_sets = tuple((day, entry, top) for day, entry in found if (top := entry.top_set))
     loaded = tuple((day, top) for day, _entry, top in with_sets)
     untracked = tuple((day, entry) for day, entry in found if entry.top_set is None)
+    sort = sort.strip().lower()
     sort = sort if sort in _HISTORY_SORTS else "date"
-    descending = direction != "asc"
+    descending = direction.strip().lower() != "asc"
     best = _best(loaded) if loaded else None
     order = sorted(
         range(len(loaded)),
@@ -863,9 +864,9 @@ def exercise_history(
             "back": back,
             "chart": _e1rm_chart(
                 [
-                    {"date": day, "slot": entry.slot, "e1rm": best}
+                    {"date": day, "slot": entry.slot, "e1rm": e1rm}
                     for day, entry in reversed(found)
-                    if (best := _best_e1rm(entry))
+                    if (e1rm := _best_e1rm(entry))
                 ],
                 period="latest",
             ),
