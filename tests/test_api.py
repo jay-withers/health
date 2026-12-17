@@ -2085,6 +2085,65 @@ def test_the_exercise_list_sorts_accented_names_by_their_letters(client, seeded)
     ]
 
 
+def _sortable_list(client) -> None:
+    """Last trained differs from A to Z, with one tie."""
+    trained = (
+        ("2026-09-10", "Squat", "legs"),
+        ("2026-09-12", "Row", "back"),
+        ("2026-09-15", "Dips", "chest"),
+        ("2026-09-15", "Älg walk", "chest"),
+        ("2026-09-20", "Row", "back"),
+    )
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise()),),
+            sessions=tuple(
+                session(day, "2026-09-01", f"m{n}", entry(name, slot, (8, 10.0)))
+                for n, (day, name, slot) in enumerate(trained)
+            ),
+        )
+    )
+    login(client)
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ("", ["Älg walk", "Dips", "Row", "Squat"]),
+        ("&sort=name&dir=desc", ["Squat", "Row", "Dips", "Älg walk"]),
+        ("&sort=date", ["Row", "Älg walk", "Dips", "Squat"]),
+        ("&sort=date&dir=desc", ["Row", "Älg walk", "Dips", "Squat"]),
+        ("&sort=date&dir=asc", ["Squat", "Älg walk", "Dips", "Row"]),
+        ("&sort=DATE&dir=ASC", ["Squat", "Älg walk", "Dips", "Row"]),
+        ("&sort=nope&dir=up", ["Älg walk", "Dips", "Row", "Squat"]),
+    ],
+)
+def test_the_exercise_list_sorts_by_name_or_last_trained(client, seeded, params, expected):
+    _sortable_list(client)
+    page = client.get(f"/exercises?all=1{params}").text
+    assert [name for _href, name in _listed(page)] == expected
+
+
+def test_a_muscles_exercises_sort_by_last_trained_too(client, seeded):
+    _sortable_list(client)
+    page = client.get("/exercises?slot=chest&sort=name&dir=desc").text
+    assert [name for _href, name in _listed(page)] == ["Dips", "Älg walk"]
+    assert 'href="/exercises?slot=chest&amp;sort=date&amp;dir=desc"' in page
+
+
+def test_the_exercise_list_headers_flip_the_active_sort(client, seeded):
+    _sortable_list(client)
+    page = client.get("/exercises?all=1").text
+    assert page.count('aria-sort="') == 1
+    assert 'aria-sort="ascending"' in page
+    assert 'href="/exercises?all=1&amp;sort=name&amp;dir=desc"' in page
+    assert 'href="/exercises?all=1&amp;sort=date&amp;dir=desc"' in page
+    recent = client.get("/exercises?all=1&sort=date&dir=desc").text
+    assert 'aria-sort="descending"' in recent
+    assert 'href="/exercises?all=1&amp;sort=date&amp;dir=asc"' in recent
+    assert 'href="/exercises?all=1&amp;sort=name&amp;dir=asc"' in recent
+
+
 def test_the_exercise_list_without_any_sessions_says_so(client, seeded):
     login(client)
     page = client.get("/exercises").text
