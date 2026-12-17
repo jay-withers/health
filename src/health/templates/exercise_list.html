@@ -11,11 +11,12 @@
   Tap one for its history, or a heading to sort.
 </p>
 {% from "_sort_th.html" import sort_th %}
-<table>
-  <tr>{{ sort_th(heads.name, "Exercise") }}{{ sort_th(heads.date, "Last trained") }}<th>Sessions</th></tr>
-  {% for name, last, count in exercises %}
+<table class="trained">
+  <tr>{{ sort_th(heads.name, "Exercise") }}{% if heads.muscle %}{{ sort_th(heads.muscle, "Muscle") }}{% endif %}{{ sort_th(heads.date, "Last trained") }}<th>Sessions</th></tr>
+  {% for name, muscles, last, count in exercises %}
   <tr>
     <td><a href="/exercise?name={{ name | urlencode }}{{ query }}">{{ name }}</a></td>
+    {% if heads.muscle %}<td>{{ muscles }}</td>{% endif %}
     <td>{{ last }}</td>
     <td>{{ count }}</td>
   </tr>

@@ -801,27 +801,44 @@ def exercises(
         query = f"&slot={quote(muscle_name, safe='')}"
     else:
         muscle_name, query = None, "&all=1"
-    by_date = sort.strip().lower() == "date"
+    muscles = _muscles(log)
+    table = [
+        (
+            name,
+            ", ".join(_label(found) for found, keys in muscles if exercise_key(name) in keys),
+            rows[0][0],
+            len(rows),
+        )
+        for name, rows in listed
+    ]
+    sort_keys: dict[str, Callable[[tuple[str, str, str, int]], Any]] = {
+        "name": lambda row: _a_to_z(row[0]),
+        "date": lambda row: row[2],
+    }
+    if muscle_name is None:
+        sort_keys["muscle"] = lambda row: _a_to_z(row[1])
+    sort = sort.strip().lower()
+    sort = sort if sort in sort_keys else "name"
     direction = direction.strip().lower()
-    descending = direction != "asc" if by_date else direction == "desc"
-    # Already A to Z, and a stable sort keeps it so within a date.
-    listed.sort(
-        key=lambda found: found[1][0][0] if by_date else _a_to_z(found[0]), reverse=descending
-    )
+    descending = direction != "asc" if sort == "date" else direction == "desc"
+    # Already A to Z, and a stable sort keeps it so among ties.
+    table.sort(key=sort_keys[sort], reverse=descending)
     base = f"/exercises?{query.removeprefix('&')}"
     return templates.TemplateResponse(
         request,
         "exercise_list.html",
         {
             "muscle": muscle_name,
-            "exercises": tuple((name, rows[0][0], len(rows)) for name, rows in listed),
+            "exercises": tuple(table),
             "heads": {
-                "name": _sort_head(
-                    base, "name", active=not by_date, descending=descending, first="asc"
-                ),
-                "date": _sort_head(
-                    base, "date", active=by_date, descending=descending, first="desc"
-                ),
+                column: _sort_head(
+                    base,
+                    column,
+                    active=column == sort,
+                    descending=descending,
+                    first="desc" if column == "date" else "asc",
+                )
+                for column in sort_keys
             },
             "query": query,
         },
