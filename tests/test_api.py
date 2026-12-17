@@ -2139,6 +2139,116 @@ def test_a_finisher_history_shows_the_time_or_that_it_was_done(client, seeded):
     assert "<td>done</td>" in page
 
 
+def _sortable_history(client):
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(
+                session("2026-09-15", "2026-09-01", "A", entry("Dips", "chest", (10, 20.0))),
+                session("2026-09-22", "2026-09-01", "A", entry("Dips", "chest", (12, 22.5))),
+                session("2026-09-29", "2026-09-01", "A", entry("Dips", "chest", (8, 22.5))),
+                session("2026-10-06", "2026-09-01", "A", entry("Dips", "chest", (6, 30.0))),
+            ),
+        )
+    )
+    login(client)
+
+
+def _history_rows(page: str) -> list[tuple[str, str]]:
+    return re.findall(r"<td>(\d{4}-\d{2}-\d{2})</td>\s*<td>(.*?)</td>", page, re.S)
+
+
+def test_a_history_sorts_by_date_oldest_first_when_asked(client, seeded):
+    _sortable_history(client)
+    page = client.get("/exercise?name=Dips&sort=date&dir=asc").text
+    assert _every_dated_row(page) == ["2026-09-15", "2026-09-22", "2026-09-29", "2026-10-06"]
+
+
+def test_a_history_sorts_by_weight_then_reps_heaviest_first(client, seeded):
+    _sortable_history(client)
+    page = client.get("/exercise?name=Dips&sort=weight").text
+    assert _every_dated_row(page) == ["2026-10-06", "2026-09-22", "2026-09-29", "2026-09-15"]
+    page = client.get("/exercise?name=Dips&sort=weight&dir=asc").text
+    assert _every_dated_row(page) == ["2026-09-15", "2026-09-29", "2026-09-22", "2026-10-06"]
+
+
+def test_a_history_with_bad_sort_params_falls_back_to_newest_first(client, seeded):
+    _sortable_history(client)
+    default = _every_dated_row(client.get("/exercise?name=Dips").text)
+    assert default == ["2026-10-06", "2026-09-29", "2026-09-22", "2026-09-15"]
+    assert _every_dated_row(client.get("/exercise?name=Dips&sort=x&dir=up").text) == default
+
+
+def test_sort_params_ignore_case_and_surrounding_space(client, seeded):
+    _sortable_history(client)
+    page = client.get("/exercise?name=Dips&sort=%20WEIGHT%20&dir=ASC").text
+    assert _every_dated_row(page) == ["2026-09-15", "2026-09-29", "2026-09-22", "2026-10-06"]
+
+
+def test_the_best_marker_and_struggled_flag_stay_with_their_rows_when_sorted(client, seeded):
+    _sortable_history(client)
+    log, _ = store.load()
+    sessions = tuple(
+        replace(s, entries=tuple(replace(e, struggled=True) for e in s.entries))
+        if s.date == "2026-09-29"
+        else s
+        for s in log.sessions
+    )
+    store.save(replace(log, sessions=sessions))
+    for query in ("", "&sort=date&dir=asc", "&sort=weight&dir=asc", "&sort=weight"):
+        page = client.get("/exercise?name=Dips" + query).text
+        marked = [day for day, cell in _history_rows(page) if "▲" in cell]
+        flagged = [day for day, cell in _history_rows(page) if "struggled" in cell]
+        assert marked == ["2026-10-06"], query
+        assert flagged == ["2026-09-29"], query
+
+
+def test_the_history_headers_are_links_that_flip_the_active_sort(client, seeded):
+    _sortable_history(client)
+    page = client.get("/exercise?name=Dips").text
+    assert 'aria-sort="descending"' in page
+    assert 'href="/exercise?name=Dips&amp;sort=date&amp;dir=asc"' in page
+    assert 'href="/exercise?name=Dips&amp;sort=weight&amp;dir=desc"' in page
+    asc = client.get("/exercise?name=Dips&sort=date&dir=asc").text
+    assert 'aria-sort="ascending"' in asc
+    assert 'href="/exercise?name=Dips&amp;sort=date&amp;dir=desc"' in asc
+    heavy = client.get("/exercise?name=Dips&sort=weight&dir=desc").text
+    assert 'href="/exercise?name=Dips&amp;sort=weight&amp;dir=asc"' in heavy
+
+
+def test_the_sort_links_keep_the_name_slot_and_all_quoted(client, seeded):
+    name = "Push / Pull ?#&"
+    store.save(
+        Log(
+            blocks=(block("2026-09-01", exercise(slot="chest", name="Cable Flyes")),),
+            sessions=(session("2026-09-15", "2026-09-01", "A", entry(name, "chest", (8, 40.0))),),
+        )
+    )
+    login(client)
+    page = client.get("/exercise", params={"name": name, "slot": "chest", "all": "1"}).text
+    quoted = "name=Push%20%2F%20Pull%20%3F%23%26&amp;slot=chest&amp;all=1"
+    assert f'href="/exercise?{quoted}&amp;sort=date&amp;dir=asc"' in page
+    assert f'href="/exercise?{quoted}&amp;sort=weight&amp;dir=desc"' in page
+
+
+def test_the_time_table_sorts_by_date_through_the_same_header(client, seeded):
+    login(client)
+    client.post("/session/A/1", data={"date": "2026-09-15", "seconds_1": "1:30"})
+    client.post("/session/A/1", data={"date": "2026-09-18", "done_1": "1"})
+    page = client.get("/exercise?name=Sled%20Push&sort=date&dir=asc").text
+    assert page.index("2026-09-15") < page.index("2026-09-18")
+    assert 'href="/exercise?name=Sled%20Push&amp;sort=date&amp;dir=desc"' in page
+    assert "sort=weight" not in page
+
+
+def test_sorting_leaves_the_e1rm_chart_alone(client, seeded):
+    _sortable_history(client)
+    plain = client.get("/exercise?name=Dips").text
+    sorted_ = client.get("/exercise?name=Dips&sort=weight&dir=asc").text
+    chart = lambda page: page[page.index("<svg") : page.index("</svg>")]  # noqa: E731
+    assert chart(plain) == chart(sorted_)
+
+
 def test_a_name_with_a_slash_and_markup_round_trips_through_its_link(client, seeded):
     name = "Push / Pull <b>💪</b>?#"
     store.save(
@@ -3075,7 +3185,7 @@ def test_the_set_less_table_is_labelled_only_beside_the_top_sets(client, seeded)
     login(client)
     both = client.get("/exercise?name=Plank").text
     label = "Without sets: done, or timed"
-    assert both.index("<th>Top set</th>") < both.index(label) < both.index("<th>Time</th>")
+    assert both.index(">Top set</a>") < both.index(label) < both.index("<th>Time</th>")
     assert label not in client.get("/exercise?name=Sled%20Push").text
 
 

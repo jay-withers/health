@@ -1,6 +1,7 @@
 {# A set-less exercise (the finisher): done, and timed when someone remembered the clock. #}
+{% from "_sort_th.html" import sort_th %}
 <table>
-  <tr><th>Date</th><th>Time</th></tr>
+  <tr>{{ sort_th(heads.date, "Date") }}<th>Time</th></tr>
   {% for date, entry in rows %}
   <tr>
     <td>{{ date }}</td>

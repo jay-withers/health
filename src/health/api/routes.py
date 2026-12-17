@@ -795,9 +795,17 @@ def exercises(request: Request, slot: str = "", every: str = Query("", alias="al
 
 
 # A query parameter: in a path `/` splits a name and `..` resolves away.
+_HISTORY_SORTS = ("date", "weight")
+
+
 @router.get("/exercise", response_class=HTMLResponse, include_in_schema=False)
 def exercise_history(
-    request: Request, name: str = "", slot: str = "", every: str = Query("", alias="all")
+    request: Request,
+    name: str = "",
+    slot: str = "",
+    every: str = Query("", alias="all"),
+    sort: str = "",
+    direction: str = Query("", alias="dir"),
 ) -> Any:
     log, _generation = store.load()
     muscle = _muscle(log, slot) if slot.strip() else None
@@ -815,21 +823,50 @@ def exercise_history(
     with_sets = tuple((day, entry, top) for day, entry in found if (top := entry.top_set))
     loaded = tuple((day, top) for day, _entry, top in with_sets)
     untracked = tuple((day, entry) for day, entry in found if entry.top_set is None)
+    sort = sort.strip().lower()
+    sort = sort if sort in _HISTORY_SORTS else "date"
+    descending = direction.strip().lower() != "asc"
+    best = _best(loaded) if loaded else None
+    order = sorted(
+        range(len(loaded)),
+        key=(lambda i: (loaded[i][1].weight, loaded[i][1].reps, -i))
+        if sort == "weight"
+        else (lambda i: -i),
+        reverse=descending,
+    )
+    if sort == "date":
+        untracked = untracked[:: 1 if descending else -1]
+    base = f"/exercise?name={quote(name, safe='')}"
+    if slot.strip():
+        base += f"&slot={quote(slot, safe='')}"
+    if every:
+        base += f"&all={quote(every, safe='')}"
+
+    def head(column: str) -> dict[str, str]:
+        active = sort == column
+        flipped = "asc" if active and descending else "desc"
+        return {
+            "href": f"{base}&sort={column}&dir={flipped}",
+            "aria": ("descending" if descending else "ascending") if active else "",
+            "arrow": ("↓" if descending else "↑") if active else "",
+        }
+
     return templates.TemplateResponse(
         request,
         "exercise.html",
         {
             "name": name,
-            "rows": loaded,
-            "struggled": tuple(entry.struggled for _day, entry, _top in with_sets),
-            "best": _best(loaded) if loaded else None,
+            "rows": tuple(loaded[i] for i in order),
+            "struggled": tuple(with_sets[i][1].struggled for i in order),
+            "best": order.index(best) if best is not None else None,
             "untracked": untracked,
+            "heads": {"date": head("date"), "weight": head("weight")},
             "back": back,
             "chart": _e1rm_chart(
                 [
-                    {"date": day, "slot": entry.slot, "e1rm": best}
+                    {"date": day, "slot": entry.slot, "e1rm": e1rm}
                     for day, entry in reversed(found)
-                    if (best := _best_e1rm(entry))
+                    if (e1rm := _best_e1rm(entry))
                 ],
                 period="latest",
             ),

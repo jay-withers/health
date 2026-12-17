@@ -1,6 +1,7 @@
-{# One exercise's heaviest set per session, newest first, its best marked. #}
+{# One exercise's heaviest set per session, newest first unless sorted, its best marked. #}
+{% from "_sort_th.html" import sort_th %}
 <table>
-  <tr><th>Date</th><th>Top set</th></tr>
+  <tr>{{ sort_th(heads.date, "Date") }}{{ sort_th(heads.weight, "Top set") }}</tr>
   {% for date, top in rows %}
   <tr>
     <td>{{ date }}</td>
