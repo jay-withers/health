@@ -46,7 +46,7 @@ wheels = [
 [[package]]
 name = "appkit"
 version = "0.0.0"
-source = { git = "https://github.com/jay-withers/appkit?tag=v0.9.7#7577aa570c2842ec2764ed0c7360686085322edb" }
+source = { git = "https://github.com/jay-withers/appkit?tag=v0.9.11#bb7ebba70ca49d3a92bc26005672c3def17d1a83" }
 
 [package.optional-dependencies]
 backup = [
@@ -910,8 +910,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "appkit", extras = ["e2e"], marker = "extra == 'dev'", git = "https://github.com/jay-withers/appkit?tag=v0.9.7" },
-    { name = "appkit", extras = ["gcp", "backup", "web"], git = "https://github.com/jay-withers/appkit?tag=v0.9.7" },
+    { name = "appkit", extras = ["e2e"], marker = "extra == 'dev'", git = "https://github.com/jay-withers/appkit?tag=v0.9.11" },
+    { name = "appkit", extras = ["gcp", "backup", "web"], git = "https://github.com/jay-withers/appkit?tag=v0.9.11" },
     { name = "boto3", specifier = ">=1.44" },
     { name = "boto3-stubs", extras = ["s3"], marker = "extra == 'dev'", specifier = ">=1.44" },
     { name = "fastapi", specifier = ">=0.115" },
