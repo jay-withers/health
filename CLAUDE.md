@@ -73,8 +73,10 @@ git for it). Renovate raises the bump, `uv lock` included, like any other.
   token from `GET /login`.
 - `appkit.manifest`: the home-screen install manifest (`/manifest.json` in
   `api/routes.py`), which opens on `/` unless given another `start_url`.
-- `appkit.passcode`: the gate. `api/deps.py` names the cookie, and holds the
-  separate bearer-token gate for `/mcp`.
+- `appkit.passcode`: the gate. `api/deps.py` names the cookie.
+- `appkit.mcp`: the server behind `/mcp`, its bearer-token gate (wired in
+  `api/main.py`, reading `MCP-TOKEN`) and the record paging. `mcp.py` keeps
+  the tools, the instructions and `SENT`.
 - `appkit.secretmanager`: secret resolution. `settings.py` keeps `Settings` and
   the cached `secret`/`optional_secret`/`storage_client` wrappers the tests
   clear.

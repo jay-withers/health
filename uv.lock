@@ -46,7 +46,7 @@ wheels = [
 [[package]]
 name = "appkit"
 version = "0.0.0"
-source = { git = "https://github.com/jay-withers/appkit?tag=v0.9.11#bb7ebba70ca49d3a92bc26005672c3def17d1a83" }
+source = { git = "https://github.com/jay-withers/appkit?tag=v0.10.0#7d39e0ad99e010ded74e07474ba5f08f265a3428" }
 
 [package.optional-dependencies]
 backup = [
@@ -59,6 +59,9 @@ e2e = [
 gcp = [
     { name = "google-cloud-secret-manager" },
     { name = "python-dotenv" },
+]
+mcp = [
+    { name = "mcp" },
 ]
 web = [
     { name = "fastapi" },
@@ -882,7 +885,7 @@ name = "health"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "appkit", extra = ["backup", "gcp", "web"] },
+    { name = "appkit", extra = ["backup", "gcp", "mcp", "web"] },
     { name = "boto3" },
     { name = "fastapi" },
     { name = "garminconnect" },
@@ -910,8 +913,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "appkit", extras = ["e2e"], marker = "extra == 'dev'", git = "https://github.com/jay-withers/appkit?tag=v0.9.11" },
-    { name = "appkit", extras = ["gcp", "backup", "web"], git = "https://github.com/jay-withers/appkit?tag=v0.9.11" },
+    { name = "appkit", extras = ["e2e"], marker = "extra == 'dev'", git = "https://github.com/jay-withers/appkit?tag=v0.10.0" },
+    { name = "appkit", extras = ["gcp", "backup", "web", "mcp"], git = "https://github.com/jay-withers/appkit?tag=v0.10.0" },
     { name = "boto3", specifier = ">=1.44" },
     { name = "boto3-stubs", extras = ["s3"], marker = "extra == 'dev'", specifier = ">=1.44" },
     { name = "fastapi", specifier = ">=0.115" },
