@@ -5,7 +5,7 @@ description = "Twice-weekly full-body training log, with progression suggestions
 requires-python = ">=3.12"
 
 dependencies = [
-  "appkit[gcp,backup,web]",
+  "appkit[gcp,backup,web,mcp]",
   "pydantic>=2.9",
   "pydantic-settings>=2.5",
   "python-dotenv>=1.0",
@@ -45,7 +45,7 @@ build-backend = "hatchling.build"
 
 # A uv git source, not a direct reference: Renovate only bumps the former.
 [tool.uv.sources]
-appkit = { git = "https://github.com/jay-withers/appkit", tag = "v0.9.11" }
+appkit = { git = "https://github.com/jay-withers/appkit", tag = "v0.10.0" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/health"]
