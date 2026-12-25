@@ -9,6 +9,7 @@ from typing import Any
 
 from appkit import csrf, headers, health
 from appkit.integrity import IntegrityError
+from appkit.mcp import BearerGate
 from fastapi import Depends, FastAPI, status
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -16,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
 from .. import mcp, telemetry
-from ..settings import secret, settings
+from ..settings import optional_secret, secret, settings
 from . import deps, routes
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,8 @@ def create_app() -> FastAPI:
 
     # Outside the routers: its own token, never the session cookie.
     app.state.mcp = mcp.session_manager()
-    app.router.routes.append(Route("/mcp", deps.BearerGate(app.state.mcp.handle_request)))
+    gate = BearerGate(app.state.mcp.handle_request, lambda: optional_secret("MCP-TOKEN"))
+    app.router.routes.append(Route("/mcp", gate))
 
     app.include_router(routes.public)
     app.include_router(routes.router, dependencies=[Depends(deps.require_session)])
