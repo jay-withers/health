@@ -304,7 +304,8 @@ Everything is in the `jaywithers-health-dev` project, in europe-west1:
 - **Images stay on GHCR**, pulled through gcp-landingzone's Artifact Registry
   proxy.
 - **Monitoring** is Cloud Logging and Cloud Monitoring: email alerts for a
-  failed job run, a crashed container, and no verified backup in 25 hours.
+  crashed container and no verified backup in 25 hours. A failed job run shows
+  in gcp-observability, which the daily estate check reads each morning.
 - **Server-rendered Jinja2**, no build step, no SPA, one image.
 - **A passcode, then a signed cookie** valid for thirty days.
 
@@ -564,7 +565,8 @@ is `backup_age_recipient` in `environments/dev.tfvars` and whose private half
 lives only in a password manager. The other is a **drill key** in Secret Manager
 (`BACKUP-AGE-DRILL-KEY`). After every upload the job downloads the copy,
 decrypts it with the drill key, checks it matches byte for byte and parses
-it. Any failure fails the job, and the job-failure alert fires.
+it. Any failure fails the job, which gcp-observability shows, and the
+missing-backup alert fires once 25 hours pass without a verified copy.
 
 **Setup (once):**
 1. An R2 *Account API token* with **Object Read & Write** on `jw-app-backups`
