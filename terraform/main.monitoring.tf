@@ -8,28 +8,6 @@ resource "google_monitoring_notification_channel" "email" {
   }
 }
 
-resource "google_monitoring_alert_policy" "job_failed" {
-  display_name          = "health: a job run failed"
-  combiner              = "OR"
-  notification_channels = [google_monitoring_notification_channel.email.id]
-
-  conditions {
-    display_name = "A Cloud Run job execution failed"
-
-    condition_threshold {
-      filter          = "resource.type = \"cloud_run_job\" AND metric.type = \"run.googleapis.com/job/completed_execution_count\" AND metric.labels.result = \"failed\""
-      comparison      = "COMPARISON_GT"
-      threshold_value = 0
-      duration        = "0s"
-
-      aggregations {
-        alignment_period   = "300s"
-        per_series_aligner = "ALIGN_DELTA"
-      }
-    }
-  }
-}
-
 # Cloud Run has no restart metric, so its own log lines are what say a container died.
 resource "google_monitoring_alert_policy" "service_crashed" {
   display_name          = "health: the service's container crashed"
