@@ -1,6 +1,7 @@
 name: cd-terraform
 
-# Plans dev on merge; applies only when run by hand. The identity has no project
+# Applies dev on merge, unless the plan deletes or replaces anything: that opens a
+# `terraform-pending` issue and waits for a run by hand. The identity has no project
 # IAM: a grant that needs it belongs in gcp-landingzone.
 on:
   push:
@@ -9,7 +10,7 @@ on:
       - "terraform/**"
       - "mise.toml"
       - ".github/workflows/cd-terraform.yml"
-  # The manual apply: also re-runs a failed apply, or corrects drift.
+  # Applies a held plan, retries a failed apply, or corrects drift.
   workflow_dispatch:
 
 permissions:
@@ -21,8 +22,9 @@ jobs:
       id-token: write
       contents: read
       issues: write # the deploy-failed issue
-    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@5e97d4efdb2dce0968009aa987a3aede8b196de5 # v1.48.6
+    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@c3931ca6e70a103b41c093d4ecf0deb38a97bc6d # v1.50.0
     with:
       environment: dev
       cloud: gcp
       apply: ${{ github.event_name == 'workflow_dispatch' }}
+      apply-on-merge: true

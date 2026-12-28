@@ -464,7 +464,10 @@ and inventing one would put a lie at the head of the history.
 
 ## Deploying
 
-**Releases deploy themselves.** When a merge publishes a new image,
+**Releases deploy themselves**, except one with a major dependency update, or
+while Terraform is waiting to be applied or failed: those open a
+`deploy-pending` issue and wait for `cd-publish` to be run with the tag. When a
+merge publishes a new image,
 `cd-publish`'s `deploy` job runs this same `make deploy IMAGE_TAG=<release>`
 against dev, through the shared `container-apps-deploy.yml` with `cloud: gcp`
 (Workload Identity Federation in the `dev` GitHub environment). To redeploy an existing tag — after a failed deploy, or an
@@ -618,10 +621,11 @@ Renovate auto-merge a Python 3.15 base image that could not build.
 
 `ci-terraform` plans dev on every pull request that touches Terraform and posts
 the plan as a comment; `terraform-plan` is its always-reporting gate.
-`cd-terraform` plans dev on merge with the same shared workflow, in the `dev`
-GitHub environment holding the `GCP_*` variables, and applies only when run by
-hand (Actions → Run workflow). A merge whose plan has changes opens a
-`terraform-pending` issue until then. The pipeline identity is
+`cd-terraform` applies dev on merge with the same shared workflow, in the `dev`
+GitHub environment holding the `GCP_*` variables, so read the plan on the pull
+request. A plan that deletes or replaces anything applies nothing: it opens a
+`terraform-pending` issue and waits for a run by hand (Actions → Run workflow).
+A merge that changes both applies before it deploys. The pipeline identity is
 `health-deploy@jaywithers-health-dev`, granted by gcp-landingzone: it manages
 the service, jobs, schedules, secrets, buckets and monitoring and creates
 service accounts, but has no project IAM and can't change a service account's
