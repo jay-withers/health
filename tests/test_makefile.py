@@ -206,6 +206,21 @@ def test_deploy_gives_each_job_its_own_settings(stubs) -> None:
     assert [n for n, e in env.items() if "BACKUP_BUCKET" in e] == ["health-backup"]
 
 
+def test_deploy_tells_the_service_where_people_open_it(stubs) -> None:
+    """Google sign-in returns there. Terraform can't set it: it may be the service's own URL."""
+    stubs.make("deploy", "IMAGE_TAG=v1.2.3")
+    assert _env_vars(stubs.calls()[0])["PUBLIC_URL"] == "https://health.example.com"
+
+
+@pytest.mark.parametrize("how", ["fail_output", "empty_output"])
+def test_deploy_stops_without_a_public_url(stubs, how) -> None:
+    """Deployed empty, it would hide the Google button until the next deploy."""
+    result = stubs.make("deploy", "IMAGE_TAG=v1.2.3", check=False, **{how: "public_url"})
+    assert result.returncode != 0
+    assert "cd-terraform" in result.stderr
+    assert stubs.calls() == []
+
+
 @pytest.mark.parametrize("args", [(), ("IMAGE_TAG=latest",), ("IMAGE_TAG=main",)])
 def test_deploy_refuses_a_missing_or_moving_tag(stubs, args: tuple[str, ...]) -> None:
     assert stubs.make("deploy", *args, check=False).returncode != 0
@@ -329,12 +344,14 @@ UNREAD_SECRETS = {"DEEPSEEK-API-KEY"}
 
 
 def _secrets_the_code_reads() -> set[str]:
+    from appkit.googlesignin import GOOGLE_SECRET
     from appkit.passcode import PASSCODE_SECRET
 
     from health import selfcheck
 
-    # MCP-TOKEN is read by the service alone, and only once /mcp is called.
-    return {PASSCODE_SECRET, "MCP-TOKEN", *selfcheck.SECRETS, *selfcheck.BACKUP_SECRETS}
+    # These are read by the service alone, which works without the last two.
+    service = {PASSCODE_SECRET, "MCP-TOKEN", GOOGLE_SECRET}
+    return service | {*selfcheck.SECRETS, *selfcheck.BACKUP_SECRETS}
 
 
 def test_terraform_creates_every_secret_the_code_reads() -> None:

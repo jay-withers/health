@@ -54,7 +54,7 @@ No modules.
 | <a name="input_backup_age_recipient"></a> [backup\_age\_recipient](#input\_backup\_age\_recipient) | The owner's age public key (`age1...`). Every backup is encrypted to it, and its private half stays offline. Empty leaves the backup job failing until it is set. | `string` | `""` | no |
 | <a name="input_backup_bucket"></a> [backup\_bucket](#input\_backup\_bucket) | The R2 bucket the backup job writes to (the cloudflare repo's `jw-app-backups`). Empty turns the backup job's selfcheck checks off, and its runs fail as not configured. | `string` | `""` | no |
 | <a name="input_backup_r2_endpoint"></a> [backup\_r2\_endpoint](#input\_backup\_r2\_endpoint) | The bucket's S3 endpoint, `https://<account id>.eu.r2.cloudflarestorage.com` (the cloudflare repo's `backup_bucket` output). Empty leaves the backup job failing until it is set. | `string` | `""` | no |
-| <a name="input_custom_domain_name"></a> [custom\_domain\_name](#input\_custom\_domain\_name) | Hostname of the service's hand-made domain mapping, used in the links it emails. Empty uses the `run.app` address. | `string` | `""` | no |
+| <a name="input_custom_domain_name"></a> [custom\_domain\_name](#input\_custom\_domain\_name) | Hostname of the service's hand-made domain mapping, used by Google sign-in and in the links it emails. Empty uses the `run.app` address. | `string` | `""` | no |
 | <a name="input_environment"></a> [environment](#input\_environment) | Deployment environment. | `string` | n/a | yes |
 | <a name="input_image_proxy"></a> [image\_proxy](#input\_image\_proxy) | gcp-landingzone's Artifact Registry proxy of ghcr.io (its `repository` output): Cloud Run can't pull from ghcr.io itself. | `string` | `"europe-west1-docker.pkg.dev/jaywithers-platform/ghcr"` | no |
 | <a name="input_insight_email_from"></a> [insight\_email\_from](#input\_insight\_email\_from) | Sender of the weekly insight email, e.g. `Health <insights@jaywithers.uk>`. Must be on a domain verified in Resend. The recipient is the secret `INSIGHT-EMAIL-TO`, not a variable, so the address stays out of the repository and the state. | `string` | `""` | no |
@@ -75,7 +75,7 @@ No modules.
 | <a name="output_job_garmin_name"></a> [job\_garmin\_name](#output\_job\_garmin\_name) | The daily Garmin sync job. |
 | <a name="output_job_insight_name"></a> [job\_insight\_name](#output\_job\_insight\_name) | The weekly insight job. |
 | <a name="output_project_id"></a> [project\_id](#output\_project\_id) | The project, for `gcloud` and for `GCP_PROJECT` when the CLI runs locally. |
-| <a name="output_public_url"></a> [public\_url](#output\_public\_url) | The URL the insight email links back to, for `make deploy`. |
+| <a name="output_public_url"></a> [public\_url](#output\_public\_url) | Where people open the app, for `make deploy`: Google sign-in returns there and the insight email links to it. |
 | <a name="output_region"></a> [region](#output\_region) | Region of the service and jobs. |
 | <a name="output_service_name"></a> [service\_name](#output\_service\_name) | The Cloud Run service, which `make deploy` updates. |
 | <a name="output_state_bucket"></a> [state\_bucket](#output\_state\_bucket) | The bucket holding the training log. |

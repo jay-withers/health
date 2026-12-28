@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 from appkit import csrf
 from appkit import manifest as app_manifest
+from appkit.googlesignin import CALLBACK_PATH, Refusal
 from fastapi import APIRouter, Form, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -161,9 +162,26 @@ def _csrf_refusal(request: Request) -> str:
     return "Signing in needs cookies, over https or on localhost."
 
 
+REFUSALS = {
+    Refusal.CANCELLED: "Signing in with Google was cancelled.",
+    Refusal.EXPIRED: "That sign-in expired. Try again.",
+    Refusal.NOT_ALLOWED: "That Google account isn't allowed here.",
+    Refusal.FAILED: "Signing in with Google didn't work. Try again, or use the passcode.",
+}
+
+
+def _login_page(request: Request, error: str = "", code: int = 200) -> HTMLResponse:
+    # Absolute: the run.app address answers too, but the callback comes back to this one
+    # and needs the cookie the start sets.
+    google_url = f"{settings().public_origin}/login/google" if deps.google.available() else ""
+    return templates.TemplateResponse(
+        request, "login.html", {"error": error, "google_url": google_url}, status_code=code
+    )
+
+
 @public.get("/login", response_class=HTMLResponse, include_in_schema=False)
 def login_form(request: Request) -> Any:
-    return templates.TemplateResponse(request, "login.html", {"error": ""})
+    return _login_page(request)
 
 
 @public.post("/login", include_in_schema=False)
@@ -172,20 +190,10 @@ def login(
 ) -> Any:
     # Before the passcode, so a forged post can't even try one.
     if not csrf.valid(request, csrf_token):
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {"error": _csrf_refusal(request)},
-            status_code=status.HTTP_403_FORBIDDEN,
-        )
+        return _login_page(request, _csrf_refusal(request), status.HTTP_403_FORBIDDEN)
     if not deps.check_passcode(passcode):
         # Wrong and unconfigured passcodes get the same message.
-        return templates.TemplateResponse(
-            request,
-            "login.html",
-            {"error": "That is not it."},
-            status_code=status.HTTP_401_UNAUTHORIZED,
-        )
+        return _login_page(request, "That passcode isn't right.", status.HTTP_401_UNAUTHORIZED)
 
     response = RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
     response.set_cookie(
@@ -198,6 +206,20 @@ def login(
         secure=True,
     )
     return response
+
+
+@public.get("/login/google", include_in_schema=False)
+def google_start() -> Any:
+    return deps.google.start()
+
+
+@public.get(CALLBACK_PATH, include_in_schema=False)
+def google_callback(request: Request) -> Any:
+    return deps.google.finish(
+        request,
+        to="/",
+        refused=lambda why: _login_page(request, REFUSALS[why], status.HTTP_403_FORBIDDEN),
+    )
 
 
 # PNG: Android Chrome builds the installed app from a raster icon.

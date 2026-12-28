@@ -75,7 +75,7 @@ def test_the_wrong_passcode_is_refused_and_the_right_one_lets_you_in(
     # The 401 logs as a failed resource load, asynchronously, so it is waited for.
     with page.expect_console_message(lambda message: "401" in message.text):
         page.click('form[action="/login"] [type="submit"]')
-    expect(page.locator(".reason")).to_have_text("That is not it.")
+    expect(page.locator(".reason")).to_have_text("That passcode isn't right.")
     assert page.url.endswith("/login")
     assert all(
         error.startswith("Failed to load resource") and "401" in error for error in console_errors
@@ -84,6 +84,21 @@ def test_the_wrong_passcode_is_refused_and_the_right_one_lets_you_in(
 
     testing.log_in(page, PASSCODE)
     assert not page.url.endswith("/login")
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_the_google_button_signs_someone_in(page: Page, google_url: str, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 700})
+    page.goto(f"{google_url}/login")
+    button = page.get_by_role("link", name="Sign in with Google")
+    google, passcode = button.bounding_box(), page.get_by_label("Passcode").bounding_box()
+    assert google and passcode
+    assert google["y"] + google["height"] < passcode["y"]
+    assert google["height"] >= 44 and google["width"] == passcode["width"]
+    assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 0
+    button.click()
+    expect(page.locator(".tiles")).to_be_visible()
+    assert page.url == f"{google_url}/"
 
 
 @pytest.mark.parametrize("path", PAGES)

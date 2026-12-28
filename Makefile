@@ -79,9 +79,12 @@ deploy: ## Roll an image tag onto the service and every job (IMAGE_TAG required)
 	@case "$(IMAGE_TAG)" in latest|main|unset) \
 		echo "error: $(IMAGE_TAG) is a moving tag, so a rollback couldn't say what was live." >&2; exit 1;; esac
 	$(TF_INIT)
+	public_url="$$($(TF_OUTPUT) public_url)"; \
+	if [ -z "$$public_url" ]; then \
+		echo "error: Terraform has no public_url output yet: run cd-terraform first." >&2; exit 1; fi; \
 	gcloud run services update "$$($(TF_OUTPUT) service_name)" $(GCP_WHERE) \
 		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
-		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket)"
+		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),PUBLIC_URL=$$public_url"
 	gcloud run jobs update "$$($(TF_OUTPUT) job_insight_name)" $(GCP_WHERE) \
 		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
 		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),INSIGHT_EMAIL_FROM=$$($(TF_OUTPUT) insight_email_from),PUBLIC_URL=$$($(TF_OUTPUT) public_url)"
@@ -131,7 +134,7 @@ logs: ## Tail the deployed service's logs
 secrets: ## Print the commands that populate this project's secrets
 	@project="$$($(TF_OUTPUT) project_id)"; \
 	for name in APP-PASSCODE DEEPSEEK-API-KEY GARMIN-EMAIL GARMIN-PASSWORD RESEND-API-KEY \
-		INSIGHT-EMAIL-TO R2-ACCESS-KEY-ID R2-SECRET-ACCESS-KEY MCP-TOKEN; do \
+		INSIGHT-EMAIL-TO R2-ACCESS-KEY-ID R2-SECRET-ACCESS-KEY MCP-TOKEN GOOGLE-SIGN-IN; do \
 		echo "printf %s \"\$$(cat)\" | gcloud secrets versions add $$name --project $$project --data-file=-"; \
 	done; \
 	echo "uv run python -c 'import sys; from pyrage import x25519; sys.stdout.write(str(x25519.Identity.generate()))' | gcloud secrets versions add BACKUP-AGE-DRILL-KEY --project $$project --data-file=-"

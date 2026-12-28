@@ -16,9 +16,11 @@ from mcp.client.streamable_http import streamable_http_client
 
 from health import settings as settings_module
 from health import store
+from health.api import deps
 from health.api.main import create_app
 from health.model import Log
 
+from . import fake_google
 from .factories import (
     block,
     entry,
@@ -175,6 +177,20 @@ def test_the_session_cookie_does_not_open_mcp(client, reads):
     login(client)
     response = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert response.status_code == 401
+    assert reads == []
+
+
+def test_a_google_session_does_not_open_mcp(client, reads, monkeypatch):
+    fake_google.set_up(monkeypatch, fake_google.config(fake_google.PERSON))
+    client.get(fake_google.start(client))
+    session = client.cookies[deps.COOKIE_NAME]
+    for headers in ({}, {"Authorization": f"Bearer {session}"}):
+        response = client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={"Accept": HEADERS["Accept"], **headers},
+        )
+        assert response.status_code == 401
     assert reads == []
 
 

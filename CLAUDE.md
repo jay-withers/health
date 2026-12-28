@@ -50,6 +50,12 @@ the older `.gymlog*.json`, so neither set gets committed.
   stopped by it still fails.
 - **No `STATE_BUCKET` on Cloud Run is an error** (`store.py`), not the local
   file it means elsewhere.
+- **The Google button links to `PUBLIC_URL`, not a relative path.** The app also
+  answers on its `run.app` address, where the flow's cookie would never reach
+  the callback. No `PUBLIC_URL`, one that isn't an origin, or no
+  `GOOGLE-SIGN-IN` means no button.
+- **Only `make deploy` gives the service `PUBLIC_URL`**: in Terraform it can be
+  the service's own address, a cycle.
 
 ## The `command` decision — do not undo this
 
@@ -77,6 +83,9 @@ git for it). Renovate raises the bump, `uv lock` included, like any other.
 - `appkit.manifest`: the home-screen install manifest (`/manifest.json` in
   `api/routes.py`), which opens on `/` unless given another `start_url`.
 - `appkit.passcode`: the gate. `api/deps.py` names the cookie.
+- `appkit.googlesignin`: signing in with Google, beside the passcode. `api/deps.py`
+  wires it to the gate, and `/login/google` and its callback are in
+  `api/routes.py`. `tests/fake_google.py` stands in for Google.
 - `appkit.mcp`: the server behind `/mcp`, its bearer-token gate (wired in
   `api/main.py`, reading `MCP-TOKEN`) and the record paging. `mcp.py` keeps
   the tools, the instructions and `SENT`.
@@ -346,6 +355,7 @@ review finds them all in one place.
   record type fails `tests/test_mcp_records.py` until it is listed there, or in
   that test's `WITHHELD`. Every record list in the JSON tools is paged (slots,
   notes and rope heights are sent whole), and no tool writes.
+- `/mcp` opens with its own token only, never the passcode or a Google session.
 - `/mcp` has the SDK's DNS-rebinding protection off: it guards an
   unauthenticated server on localhost, every request here needs a token no
   browser holds, and a host list would have to track both domains.

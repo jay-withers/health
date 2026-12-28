@@ -1,14 +1,26 @@
 {% extends "base.html" %}
 {% block title %}Health{% endblock %}
-{# Not before the passcode: the release is for someone already signed in. #}
+{# Not before signing in: the release is for someone who has. #}
 {% block version %}{% endblock %}
 {% block body %}
-<form method="post" action="/login" class="card">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
-  {% if error %}<p class="reason stalled">{{ error }}</p>{% endif %}
-  <label class="slot" for="passcode">Passcode</label>
-  <input type="password" id="passcode" name="passcode" autocomplete="current-password"
-         autofocus inputmode="text">
-  <button type="submit">In</button>
-</form>
+<style>
+  .login .btn { font-family: inherit; line-height: inherit; }
+  .login .ghost { border-color: var(--dim); }
+  .login .btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .login .or { margin: 14px 0; color: var(--dim); font-size: 14px; text-align: center; }
+</style>
+<div class="card login">
+  {% if error %}<p class="reason stalled" role="alert">{{ error }}</p>{% endif %}
+  {% if google_url %}
+  <a class="btn" href="{{ google_url }}">Sign in with Google</a>
+  <p class="or">or use the passcode</p>
+  {% endif %}
+  <form method="post" action="/login">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <label class="slot" for="passcode">Passcode</label>
+    <input type="password" id="passcode" name="passcode" autocomplete="current-password"
+           inputmode="text"{% if not google_url or request.method == "POST" %} autofocus{% endif %}>
+    <button type="submit" class="btn{% if google_url %} ghost{% endif %}">In</button>
+  </form>
+</div>
 {% endblock %}

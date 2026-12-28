@@ -14,6 +14,7 @@ locals {
     "DEEPSEEK-API-KEY",
     "GARMIN-EMAIL",
     "GARMIN-PASSWORD",
+    "GOOGLE-SIGN-IN",
     "INSIGHT-EMAIL-TO",
     "MCP-TOKEN",
     "R2-ACCESS-KEY-ID",
@@ -21,6 +22,8 @@ locals {
     "RESEND-API-KEY",
   ])
 
+  # Not in the service's own env: it may be the service's address, which is a cycle.
+  # `make deploy` sets it there.
   public_url = var.custom_domain_name != "" ? "https://${var.custom_domain_name}" : google_cloud_run_v2_service.this.uri
 
   # IMAGE_TAG is set by `make deploy`: the placeholder has no release tag.

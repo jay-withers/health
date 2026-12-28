@@ -9,6 +9,7 @@ import pytest
 from hypothesis import HealthCheck, settings
 
 from health import settings as settings_module
+from health.api import deps
 
 # CI runs 1000 examples, locally 100. No deadline: shared runners pause. The
 # fixture health check is off because `fake_secrets` is autouse, which is only
@@ -40,6 +41,11 @@ def fake_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[None]:
     monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.delenv("CLOUD_RUN_JOB", raising=False)
     monkeypatch.setenv("LOCAL_STATE_PATH", str(tmp_path / "log.json"))
+    # Empty, not removed, or a developer's `.env` would be read instead.
+    monkeypatch.setenv("PUBLIC_URL", "")
+    monkeypatch.setenv("GOOGLE_SIGN_IN", "")
+    # A failed read of GOOGLE-SIGN-IN is remembered for a minute, across tests.
+    monkeypatch.setattr(deps.google, "_retry_at", 0.0)
 
     _clear()
     yield

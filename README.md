@@ -292,7 +292,7 @@ page; there is no Insights page any more, and `/insights` redirects to `/`.
 Everything is in the `jaywithers-health-dev` project, in europe-west1:
 
 - **A Cloud Run service, `health`**, from none to one instance. Anyone can reach
-  it; the passcode is the gate.
+  it; [signing in](#signing-in) is the gate.
 - **Three Cloud Run jobs** (`health-insight`, `health-garmin`,
   `health-backup`), each fired by Cloud Scheduler.
 - **One JSON object** in the `jaywithers-health-dev-log` bucket holds
@@ -313,7 +313,7 @@ Everything is in the `jaywithers-health-dev` project, in europe-west1:
   crashed container and no verified backup in 25 hours. A failed job run shows
   in gcp-observability, which the daily estate check reads each morning.
 - **Server-rendered Jinja2**, no build step, no SPA, one image.
-- **A passcode, then a signed cookie** valid for thirty days.
+- **Google or a passcode, then a signed cookie** valid for thirty days.
 
 The projects, the deploy identity, the state bucket and the image proxy come
 from [jay-withers/gcp-landingzone](https://github.com/jay-withers/gcp-landingzone).
@@ -321,8 +321,8 @@ from [jay-withers/gcp-landingzone](https://github.com/jay-withers/gcp-landingzon
 ### Cost
 
 Under $1 a month: Cloud Run, Cloud Scheduler (three free jobs), Logging and
-Monitoring fit their free tiers, Secret Manager is about $0.25 (ten secrets
-against six free versions) and the buckets are pennies.
+Monitoring fit their free tiers, Secret Manager is about $0.30 (eleven
+secrets against six free versions) and the buckets are pennies.
 
 **The cold start is paid once per workout, not once per set.** Open it before the
 first exercise and wait. Keeping an instance standing would cost more than
@@ -353,6 +353,77 @@ make secrets       # print the commands that set the secrets
 `make secrets` reads each value from the keyboard, so it is never part of a
 command: type it, press Enter, then Ctrl-D. A running service reads a changed
 secret on its next start.
+
+## Signing in
+
+The passcode always works. **Sign in with Google** appears above it once it is
+set up, and lets in only the email addresses you list.
+
+One Google OAuth client, in the project `jaywithers-platform`, serves every app.
+It stays in **Testing** on purpose, as publishing it needs a privacy policy. So
+everyone allowed in must be in two places: Google's list of test users and this
+app's `allowed_emails`.
+
+To set it up:
+
+1. Open the [Google Auth Platform](https://console.cloud.google.com/auth/overview?project=jaywithers-platform)
+   and check the project is `jaywithers-platform`.
+2. Under **Clients**, open the client that is there and add exactly this
+   authorised redirect URI:
+
+   ```text
+   https://health.jaywithers.uk/login/google/callback
+   ```
+
+3. Under **Audience > Test users**, add the address of everyone to let in.
+4. Take the line saved in your password manager when the client was made, and
+   change `allowed_emails` to who may open this app. Save it as this app's, on
+   one line:
+
+   ```json
+   {"client_id": "...", "client_secret": "...", "allowed_emails": ["...", "..."]}
+   ```
+
+5. Run `make secrets`, then the `GOOGLE-SIGN-IN` command it prints. The command
+   waits without saying anything: paste the line, press Enter, then Ctrl-D.
+6. Check it was stored whole. This prints how many people are allowed, and never
+   the line itself:
+
+   ```bash
+   gcloud secrets versions access latest --secret GOOGLE-SIGN-IN --project jaywithers-health-dev \
+     | python3 -c 'import json, sys; line = json.load(sys.stdin); line["client_id"], line["client_secret"]; print("OK, people allowed:", len(line["allowed_emails"]))'
+   ```
+
+7. Start a new revision, so the service reads it:
+
+   ```bash
+   gcloud run services update health --region europe-west1 \
+     --project jaywithers-health-dev --update-env-vars "GOOGLE_SIGN_IN_CHANGED=$(date +%s)"
+   ```
+
+8. Open <https://health.jaywithers.uk/login>, choose **Sign in with Google**, and
+   check you land on the home page.
+
+List Gmail or Google Workspace addresses: for any other, Google can't promise
+that the account is still its owner's.
+
+**To add someone**, do step 3, add them to `allowed_emails` in the saved line,
+then repeat steps 5 to 7.
+
+**To remove someone**, take them out of `allowed_emails` and repeat steps 5 to 7:
+step 7 signs them out. If they know the passcode they can still use it, so change
+`APP-PASSCODE` too, before step 7, which then signs everyone out. Take them out of
+the test users as well, unless they use another app.
+
+Either way, then destroy the previous versions, which are billed until you do.
+
+**To turn it off**, destroy every `GOOGLE-SIGN-IN` version and repeat step 7. The
+button goes, and everyone who used it is signed out.
+
+If the button is missing, look for a `GOOGLE-SIGN-IN` warning in the service's
+logs: the app writes one when the line is malformed or can't be read. If Google
+itself says access is blocked, the address isn't a test user, or the redirect URI
+in step 2 doesn't match.
 
 ## Asking Claude about your training
 
@@ -399,9 +470,9 @@ To set it up:
    `https://health.jaywithers.uk/mcp` and the request header
    `Authorization: Bearer <token>`.
 
-The token opens `/mcp` only, never the pages, and the passcode doesn't open
-`/mcp`. Without the right one it answers 401; with none set up, 404; and 503 when
-the secret can't be read.
+The token opens `/mcp` only, never the pages, and neither the passcode nor
+Google sign-in opens `/mcp`. Without the right one it answers 401; with none set
+up, 404; and 503 when the secret can't be read.
 
 **The service keeps what it read** until its instance stops, the finding that
 there was no token included, which is why step 3 doesn't wait for it to scale to
@@ -427,6 +498,9 @@ make e2e          # installs Chromium, then the browser tests in tests/e2e/
 make seed         # a sample log, shaped exactly like the one in the bucket
 make run          # http://localhost:8000 (PORT=8001 for another), passcode "local"
 ```
+
+The sign-in page shows only the passcode. To try Google sign-in locally, fill in
+`PUBLIC_URL` and `GOOGLE_SIGN_IN` in a `.env` copied from `.env.example`.
 
 `make seed` matters more than it sounds: an empty local file leaves the app with
 no block, and therefore no session screen, no suggestions and no history — the
@@ -543,7 +617,8 @@ Ordering-sensitive:
 4. Set the secrets: `make secrets` prints the commands for `APP-PASSCODE`,
    `DEEPSEEK-API-KEY` (unused, kept until the move to Gemini has settled), `GARMIN-EMAIL`, `GARMIN-PASSWORD`, `RESEND-API-KEY`,
    `INSIGHT-EMAIL-TO`, `MCP-TOKEN` (optional, see
-   [Asking Claude](#asking-claude-about-your-training)), and the backup's `R2-ACCESS-KEY-ID`,
+   [Asking Claude](#asking-claude-about-your-training)), `GOOGLE-SIGN-IN` (optional,
+   see [Signing in](#signing-in)), and the backup's `R2-ACCESS-KEY-ID`,
    `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY` (see
    [Backups](#backups)).
 5. **The GHCR package must be public**: there is no pull secret.

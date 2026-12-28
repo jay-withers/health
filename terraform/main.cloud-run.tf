@@ -81,7 +81,8 @@ resource "google_cloud_run_v2_service" "this" {
   depends_on = [google_secret_manager_secret_iam_member.runtime]
 }
 
-# Opened on a phone in a gym; the passcode gate is the front door.
+# Opened on a phone in a gym; the app's own sign-in, Google or the
+# passcode, is the front door.
 resource "google_cloud_run_v2_service_iam_member" "public" {
   # checkov:skip=CKV_GCP_102: public on purpose, as above.
   name     = google_cloud_run_v2_service.this.name
