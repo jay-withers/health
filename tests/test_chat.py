@@ -117,7 +117,7 @@ def test_only_the_most_recent_turns_are_resent(captured):
 
 def test_a_failed_call_propagates(monkeypatch):
     def boom(_messages):
-        raise OSError("deepseek down")
+        raise OSError("gemini down")
 
     monkeypatch.setattr("health.insights.complete", boom)
     with pytest.raises(OSError):

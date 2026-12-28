@@ -40,7 +40,7 @@ SYSTEM_PROMPT = (
 
 @dataclass(frozen=True)
 class Message:
-    role: str  # "user" or "assistant", as the chat completions API names them
+    role: str  # "user" or "assistant"
     content: str
     at: str
 

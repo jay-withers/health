@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import html
+import io
 import re
+import urllib.error
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from email.message import Message
 from urllib.parse import urlparse
 
 import pytest
@@ -4369,7 +4372,7 @@ def test_ai_insights_page_when_empty(client, seeded):
     assert client.get("/insights/ai").status_code == 200
 
 
-def test_generate_insight_now_calls_deepseek_and_redirects_back(client, seeded, monkeypatch):
+def test_generate_insight_now_calls_the_model_and_redirects_back(client, seeded, monkeypatch):
     """The button's route, not the scheduled job — mocked the same way test_cli.py mocks it."""
     monkeypatch.setattr(
         "health.insights.generate_insight",
@@ -4402,6 +4405,14 @@ def test_chat_page_when_empty(client, seeded):
     page = client.get("/chat").text
     assert 'action="/chat"' in page
     assert "Clear conversation" not in page
+
+
+@pytest.mark.parametrize("path", ["/chat", "/insights/ai"])
+def test_the_ai_pages_name_gemini_as_the_model(client, seeded, path):
+    login(client)
+    page = client.get(path).text
+    assert "live call to Gemini" in page
+    assert "DeepSeek" not in page
 
 
 def test_chat_is_behind_the_gate(client):
@@ -4438,15 +4449,42 @@ def test_a_failed_chat_reply_is_a_502_and_saves_nothing(client, seeded, monkeypa
     login(client)
 
     def boom(_messages):
-        raise OSError("deepseek down")
+        raise OSError("gemini down")
 
     monkeypatch.setattr("health.insights.complete", boom)
 
     response = client.post("/chat", data={"message": "hello"})
 
     assert response.status_code == 502
+    assert "Gemini" in response.json()["detail"]
     assert "not saved" in response.json()["detail"]
     assert chat.load() == ()
+
+
+def test_a_refused_model_call_logs_neither_the_message_nor_googles_answer(
+    client, seeded, monkeypatch, caplog
+):
+    login(client)
+
+    refusal = urllib.error.HTTPError(
+        "https://example.com", 400, "Bad Request", Message(), io.BytesIO(b"echo: private words")
+    )
+
+    def refused(_request, timeout):
+        raise refusal
+
+    monkeypatch.setenv("GCP_PROJECT", "test-project")
+    settings_module.settings.cache_clear()
+    monkeypatch.setattr("health.insights.google_auth_headers", lambda: {})
+    monkeypatch.setattr("urllib.request.urlopen", refused)
+
+    with caplog.at_level("DEBUG"):
+        response = client.post("/chat", data={"message": "private words"})
+    refusal.close()
+
+    assert response.status_code == 502
+    assert "HTTP Error 400" in caplog.text
+    assert "private words" not in caplog.text
 
 
 def test_clearing_the_chat_empties_it(client, seeded):

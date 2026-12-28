@@ -86,7 +86,8 @@ if "output" in sys.argv:
     "uv": """
 record()
 with open(os.environ["STUB_UV_ENV"], "w") as f:
-    json.dump({k: os.environ.get(k) for k in ("GCP_PROJECT", "STATE_BUCKET")}, f)
+    names = ("GCP_PROJECT", "STATE_BUCKET", "GOOGLE_CLOUD_QUOTA_PROJECT")
+    json.dump({k: os.environ[k] for k in names if k in os.environ}, f)
 """,
     "gcloud": """
 record()
@@ -280,10 +281,9 @@ LIVE = (("import", "FILE=log.xlsx"), ("show",), ("insight",), ("garmin-sync",))
 @pytest.mark.parametrize("args", LIVE, ids=lambda a: a[0])
 def test_a_live_target_runs_against_the_deployed_bucket(stubs, args) -> None:
     stubs.make(*args)
-    assert json.loads(stubs.uv.read_text()) == {
-        "GCP_PROJECT": "stub-project",
-        "STATE_BUCKET": "stub-bucket",
-    }
+    env = json.loads(stubs.uv.read_text())
+    assert env["GCP_PROJECT"] == "stub-project"
+    assert env["STATE_BUCKET"] == "stub-bucket"
 
 
 @pytest.mark.parametrize("args", LIVE, ids=lambda a: a[0])
@@ -295,6 +295,25 @@ def test_a_live_target_never_falls_back_to_the_local_file(stubs, args, how, outp
     assert stubs.calls() == []
 
 
+def test_insight_bills_gemini_to_the_deployed_project(stubs) -> None:
+    stubs.make("insight")
+    env = json.loads(stubs.uv.read_text())
+    assert env["GOOGLE_CLOUD_QUOTA_PROJECT"] == "stub-project"
+
+
+def test_insight_local_calls_gemini_in_the_given_project_on_the_local_log(
+    stubs, monkeypatch
+) -> None:
+    monkeypatch.setenv("GCP_PROJECT", "given-project")
+    monkeypatch.setenv("STATE_BUCKET", "live-bucket")
+    stubs.make("insight-local")
+    assert json.loads(stubs.uv.read_text()) == {
+        "GCP_PROJECT": "given-project",
+        "STATE_BUCKET": "",
+        "GOOGLE_CLOUD_QUOTA_PROJECT": "given-project",
+    }
+
+
 # --- the secrets -------------------------------------------------------------
 
 
@@ -303,6 +322,10 @@ def _terraform_secrets() -> set[str]:
     block = re.search(r"secret_ids\s*=\s*toset\(\[(.*?)\]\)", text, re.DOTALL)
     assert block
     return set(re.findall(r'"([A-Z0-9-]+)"', block.group(1)))
+
+
+# Kept so a revert is enough to go back to DeepSeek.
+UNREAD_SECRETS = {"DEEPSEEK-API-KEY"}
 
 
 def _secrets_the_code_reads() -> set[str]:
@@ -316,7 +339,7 @@ def _secrets_the_code_reads() -> set[str]:
 
 def test_terraform_creates_every_secret_the_code_reads() -> None:
     """A missing one reads as PermissionDenied, which raises even for an optional secret."""
-    assert _terraform_secrets() == _secrets_the_code_reads()
+    assert _terraform_secrets() == _secrets_the_code_reads() | UNREAD_SECRETS
 
 
 def test_secrets_prints_a_command_for_every_secret_and_no_value(stubs) -> None:
@@ -324,4 +347,4 @@ def test_secrets_prints_a_command_for_every_secret_and_no_value(stubs) -> None:
     named = re.findall(
         r"gcloud secrets versions add (\S+) --project stub-project --data-file=-", out
     )
-    assert sorted(named) == sorted(_secrets_the_code_reads())
+    assert sorted(named) == sorted(_secrets_the_code_reads() | UNREAD_SECRETS)

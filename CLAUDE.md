@@ -40,6 +40,9 @@ the older `.gymlog*.json`, so neither set gets committed.
 - **The placeholder image exits in a job only when `CONTAINER_APP_JOB_NAME` is
   set**, so each job's env carries it. Without it a scheduled run before the
   first deploy serves until it times out.
+- **Call Gemini at the `eu` endpoint only** (`insights.complete`). `global` may
+  process health data anywhere. The runtime account's grant is
+  gcp-landingzone's `modelCaller` role, and `selfcheck` can't tell it is missing.
 - **The bucket can't be deleted by anyone**: `prevent_destroy` here, and
   gcp-landingzone's deny policy.
 - **SIGTERM ends `serve` with exit 0** (`cli.py`). It is how Cloud Run stops an

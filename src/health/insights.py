@@ -7,6 +7,8 @@ import logging
 import urllib.request
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from itertools import dropwhile
+from typing import Any
 
 from .model import (
     GARMIN_ZONE_COUNT,
@@ -18,12 +20,11 @@ from .model import (
     exercise_key,
     merged_spellings,
 )
-from .settings import secret
+from .settings import google_auth_headers, settings
 
 logger = logging.getLogger(__name__)
 
-DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
-MODEL = "deepseek-chat"
+MODEL = "gemini-3.5-flash-lite"
 
 # 1 gives exactly one insight with next-block suggestions before the "due" banner.
 BLOCK_ENDING_SOON_WEEKS = 1
@@ -357,19 +358,51 @@ def _complete(prompt: str) -> str:
 
 
 def complete(messages: list[dict[str, str]]) -> str:
-    """One DeepSeek chat completion over `messages`, as the assistant's reply text."""
-    body = json.dumps({"model": MODEL, "messages": messages}).encode("utf-8")
+    """Gemini's reply to `messages`. Errors never quote the prompt or the reply."""
+    project = settings().gcp_project
+    if not project:
+        raise RuntimeError("GCP_PROJECT is not set, so there is no project to call Gemini in")
 
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    turns = [m for m in messages if m["role"] != "system"]
+    # Gemini wants the user to speak first; a trimmed chat can start mid-exchange.
+    turns = list(dropwhile(lambda m: m["role"] == "assistant", turns))
+    body = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [
+            {
+                "role": "model" if m["role"] == "assistant" else "user",
+                "parts": [{"text": m["content"]}],
+            }
+            for m in turns
+        ],
+        "generationConfig": {"thinkingConfig": {"thinkingLevel": "LOW"}},
+    }
     request = urllib.request.Request(
-        DEEPSEEK_URL,
-        data=body,
+        # The EU endpoint, so health data is processed there; `global` would not promise that.
+        f"https://aiplatform.eu.rep.googleapis.com/v1/projects/{project}/locations/eu"
+        f"/publishers/google/models/{MODEL}:generateContent",
+        data=json.dumps(body).encode("utf-8"),
         method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {secret('DEEPSEEK-API-KEY')}",
-        },
+        headers={"Content-Type": "application/json", **google_auth_headers()},
     )
-    # S310: a fixed https:// URL, not caller-supplied.
+    # S310: a fixed https:// host, not caller-supplied.
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
-        payload = json.loads(response.read().decode("utf-8"))
-    return str(payload["choices"][0]["message"]["content"]).strip()
+        return _reply_text(json.loads(response.read().decode("utf-8")))
+
+
+def _reply_text(payload: dict[str, Any]) -> str:
+    candidates = payload.get("candidates")
+    if not candidates:
+        reason = payload.get("promptFeedback", {}).get("blockReason", "no candidates")
+        raise RuntimeError(f"Gemini gave no reply: {reason}")
+
+    finish = candidates[0].get("finishReason", "no finish reason")
+    if finish != "STOP":
+        raise RuntimeError(f"Gemini did not finish its reply: {finish}")
+
+    parts = candidates[0].get("content", {}).get("parts", [])
+    text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+    if not text:
+        raise RuntimeError("Gemini's reply was empty")
+    return text

@@ -11,7 +11,7 @@ resource "google_cloud_run_v2_job" "insight" {
     template {
       service_account = google_service_account.runtime.email
       timeout         = "300s"
-      # A retry costs another DeepSeek call.
+      # A retry costs another Gemini call.
       max_retries = 1
 
       containers {

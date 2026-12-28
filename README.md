@@ -192,9 +192,9 @@ page; there is no Insights page any more, and `/insights` redirects to `/`.
   its start date, plus anything stopped in the last six weeks with the day
   it stopped (older ones are left out): a recent start or stop is the likely
   reason for a change in heart rate, sleep or performance. So medication
-  names reach DeepSeek. Both prompts tell the
+  names reach Gemini. Both prompts tell the
   model never to advise starting, stopping or changing a medication.
-- **Weekly summary** (`/insights/ai`, its own home tile) — a DeepSeek-generated
+- **Weekly summary** (`/insights/ai`, its own home tile) — a Gemini-generated
   summary of the week, dated by when it was generated rather than the week it
   covers, written on a weekly schedule by
   the `health-insight` Cloud Run job
@@ -203,7 +203,7 @@ page; there is no Insights page any more, and `/insights` redirects to `/`.
   weekly timer; the job exists specifically to run on a schedule regardless of
   whether anyone has opened the app that week. There is no cooldown between
   runs, so the page also has a "Generate insight now" button that calls
-  DeepSeek in-process and blocks the request for the few seconds that takes;
+  Gemini in-process and blocks the request for the few seconds that takes;
   `make insight` runs the same generation by hand against the real log, and
   `gcloud run jobs execute health-insight` triggers the deployed job directly. Each
   entry can be deleted individually. When Garmin data has been synced, the
@@ -272,7 +272,7 @@ page; there is no Insights page any more, and `/insights` redirects to `/`.
   run, which is the kind of thing an unofficial API punishes. Each sync also
   reads the birth date from the Garmin profile (`Log.birth_date`); the page
   shows the age it gives, and the insight and Chat read it.
-- **Chat** (`/chat`) — a conversation with DeepSeek about training, recovery
+- **Chat** (`/chat`) — a conversation with Gemini about training, recovery
   and health. Every turn re-sends the same context the weekly insight is built
   from, bar the previous insight (age, last 7 days of sessions, active and
   recently resolved conditions, goals, typical diet and what was given up
@@ -300,7 +300,13 @@ Everything is in the `jaywithers-health-dev` project, in europe-west1:
   there is no query to serve and nothing to justify a database. The bucket is
   versioned, keeps deleted objects for 30 days and has `prevent_destroy`.
 - **Secret Manager** for the secrets, read by one runtime service account with
-  access to each secret and to the log bucket, and nothing else.
+  access to each secret and to the log bucket, plus gcp-landingzone's grant to
+  call models.
+- **Gemini 3.5 Flash-Lite on Vertex AI** writes the insight and the Chat
+  replies, at the EU endpoint: health data is processed in the EU, and Google
+  doesn't train on it. It may cache a prompt for up to 24 hours, and keep one
+  its abuse checks flag for up to 90 days. It needs no key: the runtime service
+  account signs in.
 - **Images stay on GHCR**, pulled through gcp-landingzone's Artifact Registry
   proxy.
 - **Monitoring** is Cloud Logging and Cloud Monitoring: email alerts for a
@@ -442,9 +448,8 @@ It writes to the local file only, and **refuses outright when
 `GARMIN_PASSWORD` in the environment.
 
 `make insight-local` regenerates the weekly insight against that same local
-file — set `DEEPSEEK_API_KEY` in the environment first, since there is no
-secret store to fall back to locally. Without a key it fails with the same
-`secret()` error a missing `APP_PASSCODE` would.
+file. It calls Gemini as you, so run `gcloud auth application-default login`
+first, then `GCP_PROJECT=jaywithers-health-dev make insight-local`.
 
 Browsers treat `localhost` as a secure origin, so the `Secure` session cookie
 works over plain http there. `httpx` does not, which is why the tests point
@@ -536,7 +541,7 @@ Ordering-sensitive:
      --region=europe-west1 --project=jaywithers-health-dev
    ```
 4. Set the secrets: `make secrets` prints the commands for `APP-PASSCODE`,
-   `DEEPSEEK-API-KEY`, `GARMIN-EMAIL`, `GARMIN-PASSWORD`, `RESEND-API-KEY`,
+   `DEEPSEEK-API-KEY` (unused, kept until the move to Gemini has settled), `GARMIN-EMAIL`, `GARMIN-PASSWORD`, `RESEND-API-KEY`,
    `INSIGHT-EMAIL-TO`, `MCP-TOKEN` (optional, see
    [Asking Claude](#asking-claude-about-your-training)), and the backup's `R2-ACCESS-KEY-ID`,
    `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY` (see

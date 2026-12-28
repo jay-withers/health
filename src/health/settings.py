@@ -82,3 +82,16 @@ def storage_client() -> Any:
     from google.cloud import storage
 
     return storage.Client(project=settings().gcp_project or None)
+
+
+def google_auth_headers() -> dict[str, str]:
+    """Request headers carrying a fresh token from Application Default Credentials."""
+    import google.auth
+    from google.auth.transport.requests import Request
+
+    credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+    credentials.refresh(Request())
+    headers: dict[str, str] = {}
+    # Also names the quota project, which Vertex AI requires of a user's credentials.
+    credentials.apply(headers)
+    return headers
