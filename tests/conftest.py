@@ -9,6 +9,7 @@ import pytest
 from hypothesis import HealthCheck, settings
 
 from health import settings as settings_module
+from health.api import deps
 
 # CI runs 1000 examples, locally 100. No deadline: shared runners pause. The
 # fixture health check is off because `fake_secrets` is autouse, which is only
@@ -30,6 +31,15 @@ settings.register_profile(
 settings.load_profile("ci" if os.environ.get("CI", "").lower() in {"true", "1"} else "dev")
 
 
+@pytest.fixture(scope="session", autouse=True)
+def no_dotenv(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Run from an empty directory: the app reads `.env` from the working one, even
+    for a variable set to nothing, and a developer's holds real secrets."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(tmp_path_factory.mktemp("cwd"))
+        yield
+
+
 @pytest.fixture(autouse=True)
 def fake_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[None]:
     """Resolve every secret from the environment, never from Secret Manager."""
@@ -40,6 +50,10 @@ def fake_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[None]:
     monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.delenv("CLOUD_RUN_JOB", raising=False)
     monkeypatch.setenv("LOCAL_STATE_PATH", str(tmp_path / "log.json"))
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.delenv("GOOGLE_SIGN_IN", raising=False)
+    # A failed read of GOOGLE-SIGN-IN is remembered for a minute, across tests.
+    monkeypatch.setattr(deps.google, "_retry_at", 0.0)
 
     _clear()
     yield

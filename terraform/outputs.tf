@@ -50,7 +50,7 @@ output "insight_email_from" {
 }
 
 output "public_url" {
-  description = "The URL the insight email links back to, for `make deploy`."
+  description = "Where people open the app, for `make deploy`: Google sign-in returns there and the insight email links to it."
   value       = local.public_url
 }
 

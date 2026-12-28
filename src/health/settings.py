@@ -8,6 +8,7 @@ first.
 from __future__ import annotations
 
 import os
+import re
 from functools import cache, lru_cache
 from typing import Any
 
@@ -45,6 +46,7 @@ class Settings(BaseSettings):
 
     # FROM must be on a domain verified in Resend; the recipient is a secret.
     insight_email_from: str = ""
+    # The email links to this as it is; Google sign-in uses `public_origin`.
     public_url: str = ""
 
     # The owner's age public key; its private half never leaves their password manager.
@@ -52,6 +54,12 @@ class Settings(BaseSettings):
     backup_r2_endpoint: str = ""
     backup_age_recipient: str = ""
     log_level: str = Field(default="INFO")
+
+    @property
+    def public_origin(self) -> str:
+        """`public_url`, or empty when it isn't an origin: that hides Google, not the passcode."""
+        found = re.fullmatch(r"(https?://[\w.-]+(?::\d+)?)/?", self.public_url.strip())
+        return found.group(1) if found else ""
 
 
 def on_cloud_run() -> bool:

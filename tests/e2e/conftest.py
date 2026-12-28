@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from appkit import testing
@@ -25,34 +27,50 @@ def browser_type(browser_type: BrowserType) -> BrowserType:
 
 
 @pytest.fixture(scope="session")
-def base_url(browser_type: BrowserType, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    """pytest-playwright's base URL: health serving a freshly seeded log."""
-    env: dict[str, str | None] = {
+def server_env(
+    browser_type: BrowserType, no_dotenv: None, tmp_path_factory: pytest.TempPathFactory
+) -> dict[str, str]:
+    """The environment of a server with a freshly seeded log."""
+    env = {
         "APP_PASSCODE": PASSCODE,
         "REQUIRE_PASSCODE": "true",
         "LOCAL_STATE_PATH": str(tmp_path_factory.mktemp("e2e") / "log.json"),
-        # Set here: the server starts before `fake_secrets`. Empty, not removed,
-        # or Settings would read a developer's `.env`.
+        # Set here: the server starts before `fake_secrets`.
         "STATE_BUCKET": "",
         "GCP_PROJECT": "",
         "K_SERVICE": "",
         "CLOUD_RUN_JOB": "",
         "CSP_FORM_ACTION": "",
+        "PUBLIC_URL": "",
+        "GOOGLE_SIGN_IN": "",
         # Shown beside the app's name, so the header is as wide as when deployed.
         "IMAGE_TAG": "v0.100.0",
     }
-    health = testing.console_script("health")
     seeded = subprocess.run(
-        [health, "seed", "--force"],
-        env={k: v for k, v in {**os.environ, **env}.items() if v is not None},
+        [testing.console_script("health"), "seed", "--force"],
+        env={**os.environ, **env},
         capture_output=True,
         text=True,
     )
     if seeded.returncode != 0:
         pytest.fail(f"health seed failed:\n{seeded.stdout}{seeded.stderr}", pytrace=False)
-    with testing.live_server(
-        [health, "serve", "--host", "{host}", "--port", "{port}"], env=env
-    ) as url:
+    return env
+
+
+@pytest.fixture(scope="session")
+def base_url(server_env: dict[str, str]) -> Iterator[str]:
+    """pytest-playwright's base URL: health serving the seeded log."""
+    argv = [testing.console_script("health"), "serve", "--host", "{host}", "--port", "{port}"]
+    with testing.live_server(argv, env=server_env) as url:
+        yield url
+
+
+@pytest.fixture(scope="session")
+def google_url(server_env: dict[str, str]) -> Iterator[str]:
+    """The app again, with Google sign-in set up."""
+    argv = [sys.executable, "-m", "tests.e2e.google_app", "{port}"]
+    root = str(Path(__file__).resolve().parents[2])
+    with testing.live_server(argv, env={**server_env, "PYTHONPATH": root}) as url:
         yield url
 
 

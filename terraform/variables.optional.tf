@@ -19,7 +19,7 @@ variable "administrators" {
 # --- the custom domain --------------------------------------------------------
 
 variable "custom_domain_name" {
-  description = "Hostname of the service's hand-made domain mapping, used in the links it emails. Empty uses the `run.app` address."
+  description = "Hostname of the service's hand-made domain mapping, used by Google sign-in and in the links it emails. Empty uses the `run.app` address."
   type        = string
   default     = ""
 }

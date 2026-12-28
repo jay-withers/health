@@ -74,6 +74,14 @@ def test_links_back_to_the_insights_page_when_public_url_is_set(sent, monkeypatc
     assert text == "Solid week.\n\nhttps://health.example.com/insights/ai"
 
 
+def test_a_public_url_google_sign_in_would_refuse_is_still_linked_to(sent, monkeypatch):
+    monkeypatch.setenv("PUBLIC_URL", "https://example.com/health/")
+
+    send_insight(insight(summary="Solid week."))
+
+    assert json.loads(sent[0].data)["text"].endswith("https://example.com/health/insights/ai")
+
+
 @pytest.mark.parametrize("missing", ["INSIGHT_EMAIL_TO", "INSIGHT_EMAIL_FROM"])
 def test_refuses_to_send_without_an_address(sent, monkeypatch, missing):
     monkeypatch.delenv(missing)
