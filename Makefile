@@ -136,11 +136,12 @@ secrets: ## Print the commands that populate this project's secrets
 	done; \
 	echo "uv run python -c 'import sys; from pyrage import x25519; sys.stdout.write(str(x25519.Identity.generate()))' | gcloud secrets versions add BACKUP-AGE-DRILL-KEY --project $$project --data-file=-"
 
-insight: ## Generate a weekly insight against the real log (needs DEEPSEEK-API-KEY set)
-	$(LIVE) uv run health insight
+# Vertex AI refuses a user's credentials without a quota project.
+insight: ## Generate a weekly insight against the real log
+	$(LIVE) GOOGLE_CLOUD_QUOTA_PROJECT="$$project" uv run health insight
 
-insight-local: ## Generate a weekly insight against the local log (needs DEEPSEEK_API_KEY)
-	STATE_BUCKET= uv run health insight
+insight-local: ## Generate a weekly insight against the local log (needs GCP_PROJECT and gcloud auth application-default login)
+	STATE_BUCKET= GOOGLE_CLOUD_QUOTA_PROJECT="$(GCP_PROJECT)" uv run health insight
 
 # DAYS= backfills: the daily job's window never re-fetches older records.
 garmin-sync: ## Sync the trailing GARMIN_SYNC_DAYS from Garmin against the real log (DAYS=N to widen, needs GARMIN-EMAIL/PASSWORD set)

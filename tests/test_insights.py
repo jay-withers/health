@@ -1,11 +1,16 @@
-"""AI insight generation: the prompt shape. `_complete` is always mocked."""
+"""AI insight generation: the prompt shape, and the call to Gemini, never really made."""
 
 from __future__ import annotations
 
+import json
 from datetime import date
 
+import pytest
+
+from health import chat, insights
 from health.insights import BLOCK_ENDING_SOON_WEEKS, RECENTLY_ENDED_WEEKS, _prompt, generate_insight
 from health.model import Entry, Log, SetLog
+from health.settings import settings
 
 from .factories import (
     achievement,
@@ -464,3 +469,150 @@ def test_another_spelling_in_the_same_session_does_not_drop_the_struggle():
     again = entry("cable flyes", "chest", (10, 40.0))
     log = Log(sessions=(session("2026-09-14", "b", "A", _hard(), again),))
     assert "don't suggest going heavier" in _prompt(log, date(2026, 9, 15))
+
+
+# --- the call to Gemini ------------------------------------------------------
+
+
+def _reply(*parts: dict[str, object], finish: str = "STOP") -> dict[str, object]:
+    return {"candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": finish}]}
+
+
+@pytest.fixture
+def gemini(monkeypatch):
+    """Requests passed to urlopen, captured instead of sent; set `.reply` to choose the answer."""
+
+    class _Gemini:
+        def __init__(self):
+            self.reply = _reply({"text": "Solid week."})
+            self.requests = []
+            self.timeouts = []
+
+        def body(self):
+            return json.loads(self.requests[-1].data)
+
+    fake = _Gemini()
+
+    class _Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def read(self):
+            return json.dumps(fake.reply).encode()
+
+    def _urlopen(request, timeout):
+        fake.requests.append(request)
+        fake.timeouts.append(timeout)
+        return _Response()
+
+    monkeypatch.setattr("urllib.request.urlopen", _urlopen)
+    monkeypatch.setattr(insights, "google_auth_headers", lambda: {"authorization": "Bearer tok"})
+    monkeypatch.setenv("GCP_PROJECT", "test-project")
+    settings.cache_clear()
+    return fake
+
+
+def _user(text: str) -> list[dict[str, str]]:
+    return [{"role": "user", "content": text}]
+
+
+def test_the_model_is_called_in_the_eu_as_the_projects_identity(gemini):
+    assert insights.complete(_user("hi")) == "Solid week."
+
+    (request,) = gemini.requests
+    assert request.get_method() == "POST"
+    assert request.full_url == (
+        "https://aiplatform.eu.rep.googleapis.com/v1/projects/test-project/locations/eu"
+        "/publishers/google/models/gemini-3.5-flash-lite:generateContent"
+    )
+    assert request.get_header("Authorization") == "Bearer tok"
+    assert request.get_header("Content-type") == "application/json"
+    assert gemini.timeouts == [60]
+
+
+def test_no_project_is_refused_before_any_credential_or_network_call(gemini, monkeypatch):
+    monkeypatch.delenv("GCP_PROJECT")
+    settings.cache_clear()
+    monkeypatch.setattr(insights, "google_auth_headers", lambda: pytest.fail("asked for a token"))
+
+    with pytest.raises(RuntimeError, match="GCP_PROJECT"):
+        insights.complete(_user("hi"))
+    assert gemini.requests == []
+
+
+def test_messages_are_sent_in_geminis_shape(gemini):
+    insights.complete(
+        [
+            {"role": "system", "content": "Be kind."},
+            {"role": "system", "content": "The log."},
+            {"role": "user", "content": "How am I doing?"},
+            {"role": "assistant", "content": "Well."},
+            {"role": "user", "content": "Really?"},
+        ]
+    )
+
+    assert gemini.body() == {
+        "systemInstruction": {"parts": [{"text": "Be kind.\n\nThe log."}]},
+        "contents": [
+            {"role": "user", "parts": [{"text": "How am I doing?"}]},
+            {"role": "model", "parts": [{"text": "Well."}]},
+            {"role": "user", "parts": [{"text": "Really?"}]},
+        ],
+        "generationConfig": {"thinkingConfig": {"thinkingLevel": "LOW"}},
+    }
+
+
+def test_leading_assistant_turns_are_dropped(gemini):
+    assistant = {"role": "assistant", "content": "Earlier reply."}
+
+    insights.complete([assistant, assistant, *_user("And now?")])
+
+    assert gemini.body()["contents"] == [{"role": "user", "parts": [{"text": "And now?"}]}]
+
+
+def test_a_long_chat_still_starts_with_the_users_turn(gemini):
+    history = tuple(
+        chat.Message(role="user" if i % 2 == 0 else "assistant", content=f"m{i}", at="")
+        for i in range(chat.CONTEXT_MESSAGES + 10)
+    )
+
+    conversation = chat.send(Log(), history, "latest", today=date(2026, 9, 15))
+
+    contents = gemini.body()["contents"]
+    assert len(contents) == chat.CONTEXT_MESSAGES - 1
+    assert contents[0] == {"role": "user", "parts": [{"text": "m12"}]}
+    assert contents[-1] == {"role": "user", "parts": [{"text": "latest"}]}
+    assert conversation[-1].content == "Solid week."
+
+
+def test_the_reply_is_every_text_part_without_the_thinking(gemini):
+    gemini.reply = _reply(
+        {"text": "Let me think.", "thought": True},
+        {"text": " Solid "},
+        {"text": "week.\n", "thoughtSignature": "c2ln"},
+    )
+    assert insights.complete(_user("hi")) == "Solid week."
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        ({"promptFeedback": {"blockReason": "PROHIBITED_CONTENT"}}, "PROHIBITED_CONTENT"),
+        ({}, "no candidates"),
+        (_reply({"text": "private reply"}, finish="MAX_TOKENS"), "MAX_TOKENS"),
+        ({"candidates": [{"finishReason": "SAFETY"}]}, "SAFETY"),
+        ({"candidates": [{"content": {"parts": [{"text": "private reply"}]}}]}, "no finish reason"),
+        (_reply({"text": " \n"}), "empty"),
+        (_reply({"text": "private reply", "thought": True}), "empty"),
+        ({"candidates": [{"finishReason": "STOP"}]}, "empty"),
+    ],
+)
+def test_an_unusable_reply_raises_without_quoting_it_or_the_prompt(gemini, reply, reason):
+    gemini.reply = reply
+
+    with pytest.raises(RuntimeError, match=reason) as raised:
+        insights.complete(_user("private prompt"))
+    assert "private" not in str(raised.value)

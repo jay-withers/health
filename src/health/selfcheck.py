@@ -12,7 +12,6 @@ from appkit import selfcheck as kit
 from appkit.backup import SECRETS as BACKUP_SECRETS
 
 SECRETS = (
-    "DEEPSEEK-API-KEY",
     "RESEND-API-KEY",
     "INSIGHT-EMAIL-TO",
     "GARMIN-EMAIL",

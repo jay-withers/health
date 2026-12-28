@@ -621,6 +621,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/7a/f0/f735cbd6be62225e1ad0672eb96840dee2513dbe3ade2b69d69050abf0de/google_auth-2.63.7-py3-none-any.whl", hash = "sha256:f16b9bebc3ce358cbc1196d2ce052c8aad0742a0ab869ec07f85de586abb6058", size = 283441, upload-time = "2026-12-15T19:15:47.048Z" },
 ]
 
+[package.optional-dependencies]
+requests = [
+    { name = "requests" },
+]
+
 [[package]]
 name = "google-cloud-core"
 version = "2.9.2"
@@ -889,6 +894,7 @@ dependencies = [
     { name = "boto3" },
     { name = "fastapi" },
     { name = "garminconnect" },
+    { name = "google-auth", extra = ["requests"] },
     { name = "google-cloud-storage" },
     { name = "jinja2" },
     { name = "mcp" },
@@ -919,6 +925,7 @@ requires-dist = [
     { name = "boto3-stubs", extras = ["s3"], marker = "extra == 'dev'", specifier = ">=1.44" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "garminconnect", specifier = ">=0.2.12" },
+    { name = "google-auth", extras = ["requests"], specifier = ">=2.40" },
     { name = "google-cloud-storage", specifier = ">=3.0" },
     { name = "httpx2", marker = "extra == 'dev'", specifier = ">=0.28" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.140" },

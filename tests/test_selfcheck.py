@@ -31,6 +31,13 @@ def test_passes_when_every_secret_and_the_storage_resolve(secrets_set, storage_o
     assert selfcheck.run() == 0
 
 
+def test_needs_no_model_key_and_never_calls_the_model(secrets_set, storage_ok, monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.setattr("health.insights.complete", lambda _messages: pytest.fail("called"))
+    assert "DEEPSEEK-API-KEY" not in selfcheck.SECRETS
+    assert selfcheck.run() == 0
+
+
 def test_fails_on_a_missing_secret_and_names_it(secrets_set, storage_ok, monkeypatch, caplog):
     monkeypatch.delenv("GARMIN_PASSWORD")
     with caplog.at_level(logging.INFO):

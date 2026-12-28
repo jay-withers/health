@@ -15,6 +15,7 @@ dependencies = [
   # FastAPI's Form() parsing needs it, and the failure without it is a 500 at
   # the first login rather than anything at import time.
   "python-multipart>=0.0.20",
+  "google-auth[requests]>=2.40",
   "google-cloud-storage>=3.0",
   # Garmin has no public API for personal accounts; this wraps its web endpoints.
   "garminconnect>=0.2.12",

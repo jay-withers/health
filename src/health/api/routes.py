@@ -1937,7 +1937,7 @@ def ai_insights_list(request: Request) -> Any:
 
 @router.post("/insights/ai", include_in_schema=False)
 def generate_insight_now() -> Any:
-    """The same generation the scheduled job runs, blocking on the DeepSeek call."""
+    """The same generation the scheduled job runs, blocking on the Gemini call."""
     from ..insights import generate_insight
 
     log, _generation = store.load()
@@ -1985,7 +1985,7 @@ def chat_send(message: str = Form(default="")) -> Any:
     except Exception as exc:
         logger.exception("chat reply failed")
         raise ChatFailed(
-            "could not get a reply from DeepSeek — your message was not saved. Try again shortly."
+            "could not get a reply from Gemini — your message was not saved. Try again shortly."
         ) from exc
     chat.save(conversation)
     return RedirectResponse("/chat#latest", status_code=status.HTTP_303_SEE_OTHER)

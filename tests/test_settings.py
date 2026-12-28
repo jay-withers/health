@@ -5,7 +5,10 @@ from __future__ import annotations
 import types
 from typing import ClassVar
 
+import google.auth
+import google.auth.transport.requests
 import google.cloud.storage
+import google.oauth2.credentials
 import pytest
 from google.api_core.exceptions import NotFound, PermissionDenied
 from google.cloud import secretmanager
@@ -125,6 +128,28 @@ def test_the_storage_client_is_for_the_configured_project(monkeypatch):
 
     settings_module.storage_client()
     assert projects == ["test-project"]
+
+
+@pytest.mark.parametrize(
+    ("quota_project", "extra"),
+    [(None, {}), ("my-project", {"x-goog-user-project": "my-project"})],
+)
+def test_google_auth_headers_carry_a_fresh_token(monkeypatch, quota_project, extra):
+    class _Credentials(google.oauth2.credentials.Credentials):
+        def refresh(self, request):
+            assert isinstance(request, google.auth.transport.requests.Request)
+            self.token = "fresh"
+
+    asked: list[list[str]] = []
+
+    def _default(scopes):
+        asked.append(scopes)
+        return _Credentials(token=None, quota_project_id=quota_project), "some-project"
+
+    monkeypatch.setattr(google.auth, "default", _default)
+
+    assert settings_module.google_auth_headers() == {"authorization": "Bearer fresh", **extra}
+    assert asked == [["https://www.googleapis.com/auth/cloud-platform"]]
 
 
 # --- .env --------------------------------------------------------------------
