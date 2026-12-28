@@ -28,15 +28,14 @@ def browser_type(browser_type: BrowserType) -> BrowserType:
 
 @pytest.fixture(scope="session")
 def server_env(
-    browser_type: BrowserType, tmp_path_factory: pytest.TempPathFactory
+    browser_type: BrowserType, no_dotenv: None, tmp_path_factory: pytest.TempPathFactory
 ) -> dict[str, str]:
     """The environment of a server with a freshly seeded log."""
     env = {
         "APP_PASSCODE": PASSCODE,
         "REQUIRE_PASSCODE": "true",
         "LOCAL_STATE_PATH": str(tmp_path_factory.mktemp("e2e") / "log.json"),
-        # Set here: the server starts before `fake_secrets`. Empty, not removed,
-        # or Settings would read a developer's `.env`.
+        # Set here: the server starts before `fake_secrets`.
         "STATE_BUCKET": "",
         "GCP_PROJECT": "",
         "K_SERVICE": "",

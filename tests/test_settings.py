@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import types
+from pathlib import Path
 from typing import ClassVar
 
 import google.auth
@@ -15,6 +16,12 @@ from google.cloud import secretmanager
 
 from health import settings as settings_module
 from health.settings import optional_secret, secret, settings
+
+
+def test_the_suite_runs_where_there_is_no_dotenv(pytestconfig):
+    """The app reads `.env` from the working directory: a developer's holds real secrets."""
+    assert Path.cwd() != pytestconfig.rootpath
+    assert not Path(".env").exists()
 
 
 def test_a_secret_comes_from_the_environment_first(monkeypatch):
