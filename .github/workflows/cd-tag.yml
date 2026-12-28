@@ -11,7 +11,7 @@ jobs:
   tag:
     permissions:
       contents: write
-    uses: jay-withers/workflows/.github/workflows/release.yml@5e97d4efdb2dce0968009aa987a3aede8b196de5 # v1.48.6
+    uses: jay-withers/workflows/.github/workflows/release.yml@c3931ca6e70a103b41c093d4ecf0deb38a97bc6d # v1.50.0
 
   # Diffs against the previous release tag, not this push's range, so an image
   # change on a push that minted no version is still picked up later. Keep the
@@ -51,7 +51,8 @@ jobs:
       packages: write
       id-token: write # cd-publish's deploy job
       attestations: write # cd-publish's provenance attestations
-      issues: write # cd-publish's deploy-failed issue
+      issues: write # cd-publish's deploy-failed and deploy-pending issues
+      actions: read # cd-publish's wait-for-terraform
       security-events: write # cd-publish's Trivy upload
     uses: ./.github/workflows/cd-publish.yml
     with:
