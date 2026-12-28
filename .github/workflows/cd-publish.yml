@@ -30,7 +30,7 @@ jobs:
       id-token: write # provenance and SBOM attestations
       attestations: write
       security-events: write # Trivy findings to code scanning
-    uses: jay-withers/workflows/.github/workflows/docker.yml@c3931ca6e70a103b41c093d4ecf0deb38a97bc6d # v1.50.0
+    uses: jay-withers/workflows/.github/workflows/docker.yml@3d9c1b0fa0c55d692fd8ea379e598082acb951e5 # v1.50.5
     with:
       images: |
         [{"name": "health", "context": "."}]
@@ -49,7 +49,7 @@ jobs:
       contents: read
       issues: write # the deploy-failed and deploy-pending issues
       actions: read # wait-for-terraform
-    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@c3931ca6e70a103b41c093d4ecf0deb38a97bc6d # v1.50.0
+    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@3d9c1b0fa0c55d692fd8ea379e598082acb951e5 # v1.50.5
     with:
       version: ${{ inputs.version }}
       deploy-on-merge: no-majors
