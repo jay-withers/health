@@ -60,7 +60,7 @@ variable "backup_age_recipient" {
 # --- failing over to Azure ----------------------------------------------------
 
 variable "failover_url" {
-  description = "Address of the Cloudflare Worker that knows which cloud is active. Empty turns copying to the Azure standby off. Before setting it, the Worker must answer there and `FAILOVER-ADMIN-TOKEN` must be set, or saves are refused and releases roll back."
+  description = "Address of the Cloudflare Worker that knows which cloud is active. Empty turns copying to the Azure standby off. Follow the README's steps to set or empty it: a deploy must follow, and a rollback doesn't undo it."
   type        = string
   default     = ""
 

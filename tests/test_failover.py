@@ -545,14 +545,13 @@ def test_replicate_leaves_current_copies_alone(running, caplog):
     assert running.azure.blobs == before
 
 
-@pytest.mark.parametrize("writer", ["azure", "failback"])
-def test_replicate_copies_nothing_while_google_isnt_the_writer(running, caplog, writer):
+@pytest.mark.parametrize("writer, exits", [("azure", 0), ("failback", 1)])
+def test_replicate_copies_nothing_while_google_isnt_the_writer(running, caplog, writer, exits):
     running.set_writer(writer)
     running.bucket.put(LOG, b"newer")
     before = dict(running.azure.blobs)
     code, text = _run(running, caplog, "replicate")
-    assert code == 0
-    assert "the standby is the writer" in text
+    assert code == exits
     assert CURRENT not in text
     assert running.azure.blobs == before
 
@@ -571,6 +570,15 @@ def test_the_alert_counts_a_run_with_nothing_left_to_copy(running, caplog, write
         assert exact[1] in said
     else:
         assert any(line.startswith(prefix[1]) for line in said)
+
+
+@pytest.mark.parametrize("writer", ["failback", "nonsense"])
+def test_the_alert_hears_about_a_writer_that_lets_neither_side_save(running, caplog, writer):
+    """A failback that stopped, or a corrupt writer: every save is being refused."""
+    running.set_writer(writer)
+    code, text = _run(running, caplog, "replicate")
+    assert code == 1
+    assert "the standby is the writer" not in text and CURRENT not in text
 
 
 def test_replicate_fails_when_one_document_cant_be_copied_but_still_copies_the_other(

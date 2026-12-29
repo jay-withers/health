@@ -710,10 +710,19 @@ to the service and the jobs, and `make import`, `make insight` and `make garmin-
 pass them too, so those also check who may save. From a laptop they can't sign in to
 Azure, so they ask the Worker instead, and `health-replicate` makes the copy.
 
-To switch it on: store `FAILOVER-ADMIN-TOKEN` (`make secrets` prints the command), set
-`failover_url`, merge, and deploy. Without the token every job's selfcheck fails and
-the release rolls back. To switch it off, empty `failover_url`, merge and deploy; not
-while the standby is the writer, or Google would save beside it.
+To switch it on, once the Worker answers:
+
+1. Store `FAILOVER-ADMIN-TOKEN` (`make secrets` prints the command). Without it every
+   job's selfcheck fails.
+2. Set `failover_url` and merge. That applies it, but deploys nothing.
+3. Within the hour, run `cd-publish` with the live tag, or the alert emails. A failed
+   deploy doesn't switch it off again: only the steps below do.
+
+To switch it off, while Google is the writer:
+
+1. Stop the Worker failing over. The standby still has an old log, and would take
+   saves on top of it.
+2. Empty `failover_url`, merge, and run `cd-publish` with the live tag.
 
 Only one cloud may save at a time. `writer.json`, beside the copies, names it: `gcp`
 (or never written), `azure`, or `failback` while the data moves back, when neither
