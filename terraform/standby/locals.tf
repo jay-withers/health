@@ -1,6 +1,8 @@
 locals {
+  environment = "dev"
+
   tags = {
-    environment = "dev"
+    environment = local.environment
     managed-by  = "terraform"
     repo        = "health"
   }
@@ -12,6 +14,11 @@ locals {
   placeholder_image = "ghcr.io/jay-withers/dev-containers/placeholder:latest"
 
   port = 8000
+
+  # checkov:skip=CKV_SECRET_6: the secret's name, not its value.
+  microsoft_sign_in_key_secret = "microsoft-sign-in-key"
+
+  app_url = "https://${azurerm_container_app.this.ingress[0].fqdn}"
 
   # Built by hand: the container's `id` is the data-plane URL, which a role
   # assignment rejects.

@@ -11,7 +11,7 @@ from typing import Any
 from appkit import csrf, headers, health
 from appkit.integrity import IntegrityError
 from appkit.mcp import BearerGate
-from fastapi import Depends, FastAPI, status
+from fastapi import Depends, FastAPI, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -20,13 +20,13 @@ from starlette.routing import Route
 
 from .. import mcp, telemetry
 from ..failover import NotWriterError
-from ..settings import optional_secret, secret, settings
+from ..settings import on_standby, optional_secret, secret, settings
 from . import deps, routes
 
 logger = logging.getLogger(__name__)
 
 # Short of the startup probe's minute, which a failing lookup can use up.
-GOOGLE_WAIT_SECONDS = 10
+SIGN_IN_WAIT_SECONDS = 10
 
 
 @asynccontextmanager
@@ -35,8 +35,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if settings().require_passcode:
         secret("APP-PASSCODE")
         # Now, not in a request, or the first sign-in page waits for it.
-        google = asyncio.create_task(run_in_threadpool(deps.google.available))
-        await asyncio.wait({google}, timeout=GOOGLE_WAIT_SECONDS)
+        _provider, sign_in = deps.offered()
+        looked_up = asyncio.create_task(run_in_threadpool(sign_in.available))
+        await asyncio.wait({looked_up}, timeout=SIGN_IN_WAIT_SECONDS)
     async with app.state.mcp.run():
         yield
 
@@ -45,10 +46,27 @@ def _ready() -> None:
     """Readiness: the cheapest read that proves storage is reachable."""
     from .. import store
 
-    _log, version = store.load()
-    if version is None and settings().log_container_url:
-        # The Worker must not send anyone to a standby that would show an empty log.
-        raise RuntimeError("Google has never copied the log here")
+    store.load()
+
+
+def _takeover(response: Response) -> dict[str, bool]:
+    """Whether the failover Worker may send people here. It matches this body exactly, as
+    the placeholder image answers 200 to everything."""
+    from .. import store
+
+    try:
+        if not on_standby():
+            raise RuntimeError("this isn't the standby")
+        if not settings().failover_url:
+            raise RuntimeError("without FAILOVER_URL it would refuse every save")
+        _log, version = store.load()
+        if version is None:
+            raise RuntimeError("Google has never copied the log here")
+    except Exception as exc:
+        logger.warning("not ready to take over: %s", exc)
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {"ready": False}
+    return {"ready": True}
 
 
 def _alias_probes(app: FastAPI) -> None:
@@ -77,6 +95,7 @@ def create_app() -> FastAPI:
 
     health.install(app, environment=cfg.environment, ready=_ready)
     _alias_probes(app)
+    app.add_api_route("/takeover", _takeover, include_in_schema=False)
 
     # Outside the routers: its own token, never the session cookie.
     app.state.mcp = mcp.session_manager()
@@ -124,6 +143,13 @@ def create_app() -> FastAPI:
                 "detail": "Not saved: saving is paused while health moves between its two "
                 "homes. Try again in a few minutes."
             },
+        )
+
+    @app.exception_handler(routes.UnavailableOnStandby)
+    async def _unavailable(_request: Any, exc: routes.UnavailableOnStandby) -> JSONResponse:
+        """Refused before anything was called or written."""
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": str(exc)}
         )
 
     @app.exception_handler(routes.GarminSyncFailed)

@@ -11,11 +11,15 @@ import google.auth.transport.requests
 import google.cloud.storage
 import google.oauth2.credentials
 import pytest
+import requests
+from azure.core.exceptions import AzureError, HttpResponseError, ResourceNotFoundError
 from google.api_core.exceptions import NotFound, PermissionDenied
 from google.cloud import secretmanager
 
 from health import settings as settings_module
 from health.settings import optional_secret, secret, settings
+
+from . import fake_azure
 
 
 def test_the_suite_runs_where_there_is_no_dotenv(pytestconfig):
@@ -157,6 +161,74 @@ def test_google_auth_headers_carry_a_fresh_token(monkeypatch, quota_project, ext
 
     assert settings_module.google_auth_headers() == {"authorization": "Bearer fresh", **extra}
     assert asked == [["https://www.googleapis.com/auth/cloud-platform"]]
+
+
+# --- Key Vault, on the Azure standby --------------------------------------------
+
+
+@pytest.fixture
+def azure(monkeypatch):
+    """The standby's settings, against a vault holding a passcode."""
+    monkeypatch.setenv("KEY_VAULT_URI", fake_azure.VAULT_URL)
+    monkeypatch.setenv("AZURE_CLIENT_ID", "the-app-identity")
+    monkeypatch.setenv("IDENTITY_ENDPOINT", fake_azure.IDENTITY_URL)
+    monkeypatch.setenv("IDENTITY_HEADER", "identity-header")
+    monkeypatch.delenv("APP_PASSCODE", raising=False)
+    settings.cache_clear()
+    secret.cache_clear()
+    optional_secret.cache_clear()
+    network = fake_azure.install(monkeypatch)
+    network.vault.secrets["APP-PASSCODE"] = "from-the-vault"
+    return network
+
+
+@pytest.mark.parametrize("read", [secret, optional_secret])
+def test_the_standby_reads_a_secret_from_its_vault_as_its_own_identity(azure, read):
+    assert read("APP-PASSCODE") == "from-the-vault"
+    assert set(azure.identities) == {"the-app-identity"}
+
+
+def test_the_environment_wins_over_the_vault(azure, monkeypatch):
+    monkeypatch.setenv("APP_PASSCODE", "from-env")
+    assert (secret("APP-PASSCODE"), optional_secret("APP-PASSCODE")) == ("from-env", "from-env")
+    assert azure.hosts == []
+
+
+def test_a_secret_missing_from_the_vault_is_none_only_where_that_is_allowed(azure):
+    assert optional_secret("MCP-TOKEN") is None
+    with pytest.raises(ResourceNotFoundError):
+        secret("MCP-TOKEN")
+
+
+@pytest.mark.parametrize("read", [secret, optional_secret])
+def test_a_vault_that_refuses_is_not_a_missing_secret(azure, read):
+    azure.vault.refuse = 403
+    with pytest.raises(HttpResponseError):
+        read("APP-PASSCODE")
+
+
+@pytest.mark.parametrize("read", [secret, optional_secret])
+def test_a_vault_out_of_reach_is_not_a_missing_secret_and_is_tried_twice(azure, read):
+    azure.vault.down = requests.ConnectTimeout("no route")
+    with pytest.raises(AzureError):
+        read("APP-PASSCODE")
+    assert azure.hosts.count(fake_azure.VAULT) == 2
+
+
+def test_an_identity_out_of_reach_raises_after_a_few_tries(azure):
+    azure.identity_down = requests.ConnectTimeout("no route")
+    with pytest.raises(AzureError):
+        optional_secret("APP-PASSCODE")
+    # Twice for each of the lookup's own two tries.
+    assert 2 <= azure.hosts.count("identity.test") <= 4
+
+
+def test_a_hung_vault_or_identity_gives_up_in_seconds(azure):
+    """The SDK's own limit is five minutes a try, which a start-up or a page would wait out."""
+    secret("APP-PASSCODE")
+    assert set(azure.hosts) == {fake_azure.VAULT, "identity.test"}
+    limit = settings_module.AZURE_TIMEOUT_SECONDS
+    assert azure.timeouts == {(limit, limit)} and limit <= 5
 
 
 # --- .env --------------------------------------------------------------------

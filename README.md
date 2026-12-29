@@ -358,7 +358,9 @@ secret on its next start.
 ## Signing in
 
 The passcode always works. **Sign in with Google** appears above it once it is
-set up, and lets in only the email addresses you list.
+set up, and lets in only the email addresses you list. The
+[Azure standby](#signing-in-on-the-standby) shows **Sign in with Microsoft**
+instead, as Google may be what is down.
 
 One Google OAuth client, in the project `jaywithers-platform`, serves every app.
 It stays in **Testing** on purpose, as publishing it needs a privacy policy. So
@@ -426,6 +428,24 @@ logs: the app writes one when the line is malformed or can't be read. If Google
 itself says access is blocked, the address isn't a test user, or the redirect URI
 in step 2 doesn't match.
 
+### Signing in on the standby
+
+It takes the same passcode, so a browser signed in that way stays signed in when
+health moves. Someone signed in with Google has to sign in again, and the other
+way round. Microsoft lets in the Azure accounts in
+`key_vault_administrator_object_ids`. To set it up:
+
+1. Run `make microsoft-sign-in` once `cd-terraform-standby` has applied. It prints
+   the commands that register the app, for you to paste into a shell signed in to
+   Azure as the owner. They register two addresses to return to: the standby's own
+   and `https://health.jaywithers.uk`.
+2. Put the `microsoft_client_id` line they print in
+   `terraform/standby/terraform.tfvars` and merge it.
+3. Deploy the standby again, so the app is told.
+
+To turn it off, empty `microsoft_client_id`, merge and deploy. If the button is
+missing, look for `microsoft sign-in is off` in the standby's logs.
+
 ## Asking Claude about your training
 
 `/mcp` is a read-only [MCP](https://modelcontextprotocol.io) server, so a Claude
@@ -472,7 +492,7 @@ To set it up:
    `Authorization: Bearer <token>`.
 
 The token opens `/mcp` only, never the pages, and neither the passcode nor
-Google sign-in opens `/mcp`. Without the right one it answers 401; with none set
+any other sign-in opens `/mcp`. Without the right one it answers 401; with none set
 up, 404; and 503 when the secret can't be read.
 
 **The service keeps what it read** until its instance stops, the finding that
@@ -734,6 +754,7 @@ may. A refused save shows "saving is paused" (a 503) and writes nothing.
 | `FAILOVER_URL` | both | The Cloudflare Worker that knows which side is active. It must be `https://`. Without it the standby is read-only |
 | `FAILOVER-ADMIN-TOKEN` | Google, `failback` only | The secret the Worker's `freeze` and `activate` need |
 | `LOG_CONTAINER_URL` | the standby | The container that is its only store |
+| `KEY_VAULT_URI`, `AZURE_CLIENT_ID` | the standby | The vault its secrets are in, and the identity it reads them as |
 
 Google needs all four of its settings or none. If Azure is down, a save still
 succeeds while the Worker says Google is active, and logs `replica: behind`.
@@ -748,8 +769,14 @@ succeeds while the Worker says Google is active, and logs `replica: behind`.
   bucket's or container's older versions. `KEEP=google` also settles a log on Azure
   that doesn't parse.
 
-The standby isn't ready (`/readyz` fails) until the log has been copied to it, so run
-`health replicate` before deploying it.
+**`/takeover` says whether the standby may take over**: 200 and `{"ready": true}` once
+the log has been copied to it and can be read and it has a `FAILOVER_URL`, otherwise 503 and `{"ready": false}`, with
+the reason in its logs. The Worker has to check for that exact answer. `/readyz` doesn't
+tell it: the standby is ready to be deployed as soon as its container can be read, even
+empty.
+
+On the standby the chat, new insights and Garmin syncing are unavailable, and say so.
+What is already saved still shows, and training can be logged as usual.
 
 ## CI
 
@@ -793,6 +820,19 @@ app on the shared Azure environment that will take over when Google Cloud is dow
 with its own copy of the log and its own secrets. **Nothing copies to it or sends
 traffic to it yet** ([failing over](#failing-over-to-azure) is off); it runs the
 placeholder image ([the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
+
+Nothing deploys it yet either. These do it by hand, signed in with `az login`, and none
+of them needs Google:
+
+```bash
+make secrets-standby                     # print the commands that set its secrets
+make deploy-standby IMAGE_TAG=v0.1.0     # after its Terraform is applied
+make smoke-standby IMAGE_TAG=v0.1.0
+make deployed-tag-standby
+```
+
+It won't start without `APP-PASSCODE`, so set that before the first deploy, to the same
+passcode as Google's. A running standby reads a changed secret on its next start.
 
 `ci-terraform` plans whichever root a pull request changes, and
 `cd-terraform-standby` applies this one, signed in to Azure with the `AZURE_*`

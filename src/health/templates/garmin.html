@@ -4,9 +4,13 @@
 {% block back %}<a class="back" href="/"><span class="arrow">&larr;</span> Home</a>{% endblock %}
 {% block body %}
 
+{% if unavailable %}
+<div class="banner">{{ unavailable }}</div>
+{% else %}
 <form method="post" action="/garmin/sync" data-loading-label="Syncing…">
   <button type="submit" class="btn small">Sync Past 7 Days</button>
 </form>
+{% endif %}
 <p class="last" style="margin-top:8px">{% if synced_at %}Last synced {{ synced_at }}{% else %}Never synced yet{% endif %}{% if age is not none %} · age {{ age }}, from your Garmin profile{% endif %}</p>
 
 {% if activity_types %}
