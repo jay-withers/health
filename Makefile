@@ -4,7 +4,7 @@ ENV ?= dev
 IMAGE_REGISTRY ?= ghcr.io/jay-withers/health
 IMAGE_TAG ?= $(shell git rev-parse --short HEAD)
 # `file` means the ?= default fired rather than the caller passing one.
-IMAGE_TAG_EXPLICIT := $(filter-out file,$(origin IMAGE_TAG))
+IMAGE_TAG_EXPLICIT := $(if $(strip $(IMAGE_TAG)),$(filter-out file,$(origin IMAGE_TAG)))
 
 TF_OUTPUT = terraform -chdir=$(TF_DIR) output -raw
 TF_INIT = terraform -chdir=$(TF_DIR) init -reconfigure -backend-config=backends/$(ENV).hcl
@@ -228,9 +228,9 @@ secrets-standby: ## Print the az commands that set the standby's own secrets
 	@$(STANDBY_INIT) >/dev/null
 	@$(STANDBY_OUT); \
 	vault="$$(out key_vault_name)"; \
-	echo "APP-PASSCODE is required, the same as Google's. MCP-TOKEN and FAILOVER-ADMIN-TOKEN are optional." >&2; \
+	echo "APP-PASSCODE is required, the same as Google's. MCP-TOKEN is optional." >&2; \
 	echo "Each command waits for the value: type or paste it, press Enter, then Ctrl-D." >&2; \
-	for name in APP-PASSCODE MCP-TOKEN FAILOVER-ADMIN-TOKEN; do \
+	for name in APP-PASSCODE MCP-TOKEN; do \
 		echo "printf %s \"\$$(cat)\" | az keyvault secret set --vault-name $$vault --name $$name --file /dev/stdin -o none"; \
 	done
 

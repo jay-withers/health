@@ -57,6 +57,8 @@ def _takeover(response: Response) -> dict[str, bool]:
     try:
         if not on_standby():
             raise RuntimeError("this isn't the standby")
+        if not settings().failover_url:
+            raise RuntimeError("without FAILOVER_URL it would refuse every save")
         _log, version = store.load()
         if version is None:
             raise RuntimeError("Google has never copied the log here")

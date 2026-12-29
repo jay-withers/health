@@ -1261,6 +1261,13 @@ def test_the_standby_may_take_over_once_google_has_copied_the_log_to_it(estate, 
         assert _takeover(visitor) == (200, {"ready": True})
 
 
+def test_a_standby_that_would_refuse_every_save_may_not_take_over(running, visitor, caplog):
+    """It asks the Worker before its first save, so it needs the Worker's address."""
+    with running.on({**STANDBY, "FAILOVER_URL": ""}):
+        assert _takeover(visitor) == (503, {"ready": False})
+    assert "FAILOVER_URL" in caplog.text
+
+
 def _missing(estate) -> None:
     estate.azure.exists = False
 

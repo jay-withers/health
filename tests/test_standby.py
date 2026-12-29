@@ -14,9 +14,9 @@ from health.settings import settings
 
 from . import fake_azure
 
-CHAT = "Chat isn't available while health is on its standby."
-INSIGHT = "A new insight isn't available while health is on its standby."
-GARMIN = "Syncing from Garmin isn't available while health is on its standby."
+CHAT = "Chat isn't available while health is running on its backup site."
+INSIGHT = "A new insight isn't available while health is running on its backup site."
+GARMIN = "Syncing from Garmin isn't available while health is running on its backup site."
 
 LOG = Log(
     insights=(Insight("i1", "2026-12-20", "A steady week.", "2026-12-20"),),
@@ -103,3 +103,10 @@ def test_off_the_standby_the_form_is_there(client, path, post):
     text = client.get(path).text
     assert f'action="{post}"' in text
     assert "standby" not in text
+
+
+def test_an_empty_summary_page_promises_no_insight_the_standby_cant_write(client, standby):
+    standby.container.put(store.BLOB_NAME, Log().to_json().encode())
+    page = client.get("/insights/ai").text
+    assert "No insight yet" in page
+    assert "insight job" not in page

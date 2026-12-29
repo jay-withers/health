@@ -635,7 +635,6 @@ def test_secrets_standby_prints_a_command_for_each_secret_that_keeps_it_unseen(s
     assert [re.search(r"--name (\S+)", line)[1] for line in lines] == [  # type: ignore[index]
         "APP-PASSCODE",
         "MCP-TOKEN",
-        "FAILOVER-ADMIN-TOKEN",
     ]
     for line in lines:
         paste, _, store = line.partition(" | ")
@@ -647,7 +646,7 @@ def test_secrets_standby_prints_a_command_for_each_secret_that_keeps_it_unseen(s
         piped = subprocess.run(["sh", "-c", paste], input=b"typed\n", capture_output=True)
         assert piped.stdout == b"typed"
     assert "APP-PASSCODE is required" in printed.stderr
-    assert "MCP-TOKEN and FAILOVER-ADMIN-TOKEN are optional" in printed.stderr
+    assert "MCP-TOKEN is optional" in printed.stderr
     assert stubs.calls() == []
 
 
@@ -716,3 +715,52 @@ def test_an_address_that_could_break_out_of_the_commands_is_refused(bad: str) ->
         [script, TENANT, PRINCIPAL, "https://a.example.com", bad], capture_output=True, text=True
     )
     assert (result.returncode, result.stdout) == (2, "")
+
+
+STANDBY_TARGETS = (
+    ("deploy-standby", "IMAGE_TAG=v1.2.3"),
+    ("deployed-tag-standby",),
+    ("smoke-standby", "IMAGE_TAG=v1.2.3"),
+    ("secrets-standby",),
+    ("microsoft-sign-in",),
+)
+
+
+@pytest.mark.parametrize("args", STANDBY_TARGETS, ids=lambda a: a[0])
+def test_every_standby_target_works_while_google_is_down(stubs, args) -> None:
+    live = f"{STANDBY_IMAGE}:v1.2.3"
+    result = stubs.make(*args, live_image=live, STUB_GOOGLE_DOWN="1")
+    assert "Google can't be reached" not in result.stderr
+    assert "gcloud" not in {call[0] for call in stubs.calls()}
+    assert PERSON not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("output", ["container_app_name", "resource_group_name"])
+@pytest.mark.parametrize("how", ["fail_output", "empty_output"])
+@pytest.mark.parametrize("args", STANDBY_TARGETS[1:3], ids=lambda a: a[0])
+def test_reading_the_standby_stops_before_azure_without_its_name(stubs, args, how, output) -> None:
+    result = stubs.make(*args, check=False, **{how: output})
+    assert result.returncode != 0
+    assert f"can't read {output}" in result.stderr
+    assert result.stdout == ""
+    assert stubs.calls() == []
+
+
+def test_a_failed_standby_deploy_fails_and_still_doesnt_say_who_may_sign_in(stubs) -> None:
+    result = stubs.make("deploy-standby", "IMAGE_TAG=v1.2.3", check=False, STUB_AZ_FAILS="1")
+    assert result.returncode != 0
+    assert PERSON not in result.stdout + result.stderr
+
+
+def test_deploy_standby_stops_for_an_environment_that_doesnt_exist(stubs) -> None:
+    result = stubs.make("deploy-standby", "IMAGE_TAG=v1.2.3", "ENV=nowhere", check=False)
+    assert result.returncode != 0
+    assert stubs.calls() == []
+
+
+@pytest.mark.parametrize("target", ["deploy-standby", "smoke-standby"])
+def test_an_empty_tag_is_a_missing_one(stubs, target) -> None:
+    """What a workflow passes when the step that works the tag out came back with nothing."""
+    result = stubs.make(target, "IMAGE_TAG=", check=False)
+    assert result.returncode != 0
+    assert stubs.calls() == []

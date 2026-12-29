@@ -152,9 +152,11 @@ class UnavailableOnStandby(Exception):
     """Something that needs Google or Garmin, asked of the standby: a 503 with the message."""
 
 
-CHAT_UNAVAILABLE = "Chat isn't available while health is on its standby."
-INSIGHT_UNAVAILABLE = "A new insight isn't available while health is on its standby."
-GARMIN_UNAVAILABLE = "Syncing from Garmin isn't available while health is on its standby."
+CHAT_UNAVAILABLE = "Chat isn't available while health is running on its backup site."
+INSIGHT_UNAVAILABLE = "A new insight isn't available while health is running on its backup site."
+GARMIN_UNAVAILABLE = (
+    "Syncing from Garmin isn't available while health is running on its backup site."
+)
 
 
 def _if_standby(unavailable: str) -> str:

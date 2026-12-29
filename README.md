@@ -770,7 +770,7 @@ succeeds while the Worker says Google is active, and logs `replica: behind`.
   that doesn't parse.
 
 **`/takeover` says whether the standby may take over**: 200 and `{"ready": true}` once
-the log has been copied to it and can be read, otherwise 503 and `{"ready": false}`, with
+the log has been copied to it and can be read and it has a `FAILOVER_URL`, otherwise 503 and `{"ready": false}`, with
 the reason in its logs. The Worker has to check for that exact answer. `/readyz` doesn't
 tell it: the standby is ready to be deployed as soon as its container can be read, even
 empty.

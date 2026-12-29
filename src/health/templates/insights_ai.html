@@ -27,6 +27,6 @@
 </div>
 {% endfor %}
 {% else %}
-<p class="last">No insight yet — the insight job writes the first one after enough sessions are logged.</p>
+<p class="last">No insight yet{% if not unavailable %} — the insight job writes the first one after enough sessions are logged{% endif %}.</p>
 {% endif %}
 {% endblock %}
