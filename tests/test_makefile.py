@@ -339,10 +339,6 @@ def _terraform_secrets() -> set[str]:
     return set(re.findall(r'"([A-Z0-9-]+)"', block.group(1)))
 
 
-# Kept so a revert is enough to go back to DeepSeek.
-UNREAD_SECRETS = {"DEEPSEEK-API-KEY"}
-
-
 def _secrets_the_code_reads() -> set[str]:
     from appkit.googlesignin import GOOGLE_SECRET
     from appkit.passcode import PASSCODE_SECRET
@@ -356,7 +352,7 @@ def _secrets_the_code_reads() -> set[str]:
 
 def test_terraform_creates_every_secret_the_code_reads() -> None:
     """A missing one reads as PermissionDenied, which raises even for an optional secret."""
-    assert _terraform_secrets() == _secrets_the_code_reads() | UNREAD_SECRETS
+    assert _terraform_secrets() == _secrets_the_code_reads()
 
 
 def test_secrets_prints_a_command_for_every_secret_and_no_value(stubs) -> None:
@@ -364,4 +360,4 @@ def test_secrets_prints_a_command_for_every_secret_and_no_value(stubs) -> None:
     named = re.findall(
         r"gcloud secrets versions add (\S+) --project stub-project --data-file=-", out
     )
-    assert sorted(named) == sorted(_secrets_the_code_reads() | UNREAD_SECRETS)
+    assert sorted(named) == sorted(_secrets_the_code_reads())
