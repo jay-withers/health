@@ -93,6 +93,10 @@ run "microsoft_sign_in_has_its_own_long_random_key" {
 run "microsoft_sign_in_is_off_until_it_has_a_client_id" {
   command = plan
 
+  variables {
+    microsoft_client_id = ""
+  }
+
   assert {
     condition     = output.microsoft_client_id == ""
     error_message = "with no app registration there is nothing to sign in with"
@@ -133,6 +137,10 @@ run "a_client_id_that_isnt_a_guid_is_refused" {
 
 run "people_open_the_standby_at_its_own_address_until_it_is_given_another" {
   command = plan
+
+  variables {
+    public_url = ""
+  }
 
   assert {
     condition     = output.public_url == "https://ca-health-dev.example.com" && output.app_url == output.public_url
