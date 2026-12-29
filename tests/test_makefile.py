@@ -279,6 +279,7 @@ def test_smoke_runs_the_cloud_run_script_the_deploy_workflow_pins(stubs) -> None
 SIGNING_IN = (
     "cd-publish",
     "cd-terraform",
+    "cd-terraform-standby",
     "ci-terraform",
     "manual-terraform-unlock",
     "schedule-drift",
@@ -286,12 +287,27 @@ SIGNING_IN = (
 
 
 @pytest.mark.parametrize("workflow", SIGNING_IN)
-def test_the_workflows_that_sign_in_to_a_cloud_choose_gcp(workflow: str) -> None:
-    """Left at its default, a shared workflow looks for Azure variables that are gone."""
+def test_every_job_that_signs_in_to_a_cloud_names_its_own(workflow: str) -> None:
+    """Left at its default, a shared workflow signs in to Azure, where only the standby is."""
     text = (ROOT / f".github/workflows/{workflow}.yml").read_text()
-    callers = re.findall(r"(?:terraform-deploy|terraform-unlock|container-apps-deploy)\.yml@", text)
+    shared = r"(?:terraform-deploy|terraform-unlock|container-apps-deploy)\.yml@"
+    callers = re.split(shared, text)[1:]
     assert callers
-    assert text.count("cloud: gcp") == len(callers)
+    for settings in callers:
+        cloud = re.search(r"^      cloud: (.+)$", settings, re.M)
+        assert cloud, "names no cloud"
+        if "inputs.root" in settings:
+            assert cloud[1] == "${{ inputs.root == 'standby' && 'azure' || 'gcp' }}"
+        else:
+            standby = "directory: terraform/standby" in settings
+            assert cloud[1] == ("azure" if standby else "gcp")
+
+
+def test_the_standby_never_holds_up_googles_releases() -> None:
+    """cd-publish waits for the whole cd-terraform run, so the standby can't be in it."""
+    google = (ROOT / ".github/workflows/cd-terraform.yml").read_text()
+    assert "directory: terraform/standby" not in google
+    assert '"!terraform/standby/**"' in google
 
 
 # --- the targets that run the CLI against the deployed log --------------------

@@ -66,8 +66,8 @@ the older `.gymlog*.json`, so neither set gets committed.
   `terraform.tfvars` has the new one.
 - **The copying identity is apart from the app's**, so Google never reaches the
   standby's secrets.
-- It has its own `.tflint.hcl` (Azure rules); `scripts/tflint-per-env.sh` treats
-  any directory with one as a separate root.
+- **Its apply stays in its own workflow.** `cd-publish` waits for all of
+  `cd-terraform`, and a run by hand there would apply both roots on one yes.
 
 ## The `command` decision — do not undo this
 

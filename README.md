@@ -737,9 +737,11 @@ with its own copy of the log and its own secrets. **Nothing copies to it or send
 traffic to it yet**; it runs the placeholder image
 ([the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
 
-The same workflows plan, apply and drift-check it as separate jobs, signed in to
-Azure with the `AZURE_*` variables github-repos sets. Its state is in Azure, so a
-Google outage can't block it. A local plan needs `az login` and
+`ci-terraform` plans whichever root a pull request changes, and
+`cd-terraform-standby` applies this one, signed in to Azure with the `AZURE_*`
+variables github-repos sets. Its state is in Azure, so a Google outage can't block
+it. An Azure failure doesn't hold Google's releases, but an open
+`terraform-pending` issue for either root does. A local plan needs `az login` and
 `TF_VAR_key_vault_administrator_object_ids`, then `terraform init` and
 `terraform plan` in that directory.
 

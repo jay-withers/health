@@ -18,11 +18,35 @@ jobs:
       directories: '["terraform", "terraform/standby"]'
       test-directories: '["terraform", "terraform/standby"]'
 
-  # Reuses validate's path filter rather than a second one, so it starts after
-  # validate.
+  # Which root changed: with one cloud down, the other's changes must still merge.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      google: ${{ steps.filter.outputs.google }}
+      standby: ${{ steps.filter.outputs.standby }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        id: filter
+        with:
+          filters: |
+            shared: &shared
+              - 'mise.toml'
+              - '.github/workflows/ci-terraform.yml'
+            google:
+              - *shared
+              - 'terraform/*'
+              - 'terraform/!(standby)/**'
+            standby:
+              - *shared
+              - 'terraform/standby/**'
+
   plan:
-    needs: terraform
-    if: needs.terraform.outputs.changed == 'true'
+    needs: [terraform, changes]
+    if: needs.changes.outputs.google == 'true'
     permissions:
       id-token: write
       contents: read
@@ -34,8 +58,8 @@ jobs:
     secrets: inherit
 
   plan-standby:
-    needs: terraform
-    if: needs.terraform.outputs.changed == 'true'
+    needs: [terraform, changes]
+    if: needs.changes.outputs.standby == 'true'
     permissions:
       id-token: write
       contents: read
@@ -43,25 +67,30 @@ jobs:
     uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@d35a9bf19743a722fe716475c3eded689e502e41 # v1.51.2
     with:
       environment: dev
+      cloud: azure
       environment-files: false
       directory: terraform/standby
     secrets: inherit
 
   # Required check for the plans, which the shared workflow's gate doesn't cover.
-  # Skipped counts as success.
+  # A plan skipped because its files didn't change counts as success.
   terraform-plan:
-    needs: [plan, plan-standby]
+    needs: [changes, plan, plan-standby]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Verify the plan jobs
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
           PLAN_RESULT: ${{ needs.plan.result }}
           STANDBY_RESULT: ${{ needs.plan-standby.result }}
         run: |
-          echo "plan=$PLAN_RESULT standby=$STANDBY_RESULT"
-          if [ "$PLAN_RESULT" = "failure" ] || [ "$STANDBY_RESULT" = "failure" ]; then
-            echo "::error::A Terraform plan failed."
-            exit 1
-          fi
+          echo "changes=$CHANGES_RESULT plan=$PLAN_RESULT standby=$STANDBY_RESULT"
+          [ "$CHANGES_RESULT" = success ] || { echo "::error::Couldn't tell what changed."; exit 1; }
+          for result in "$PLAN_RESULT" "$STANDBY_RESULT"; do
+            case "$result" in
+              success | skipped) ;;
+              *) echo "::error::A Terraform plan didn't finish: $result."; exit 1 ;;
+            esac
+          done
