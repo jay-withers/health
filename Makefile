@@ -20,13 +20,30 @@ LIVE = project="$$($(TF_OUTPUT) project_id)" && bucket="$$($(TF_OUTPUT) state_bu
 
 comma := ,
 
+STANDBY_DIR := terraform/standby
+STANDBY_INIT = terraform -chdir=$(STANDBY_DIR) init -reconfigure -input=false
+# `out <name>` prints one of the standby's outputs, or ends the recipe. Read each into a
+# variable of its own first: among a command's arguments, a failed read would go unseen.
+# Only microsoft_client_id may be empty, which turns Microsoft sign-in off.
+STANDBY_OUT = set -eu; out() { \
+	v="$$(terraform -chdir=$(STANDBY_DIR) output -raw "$$1")" && { [ -n "$$v" ] || [ "$$1" = microsoft_client_id ]; } \
+		|| { echo "error: can't read $$1 from the standby's Terraform: run cd-terraform-standby first" >&2; exit 1; }; \
+	printf %s "$$v"; }
+
+define TAG_GUARD
+@if [ -z "$(IMAGE_TAG_EXPLICIT)" ]; then \
+	echo "error: pass a tag explicitly, e.g. make $@ IMAGE_TAG=v0.1.0" >&2; exit 1; fi
+@case "$(IMAGE_TAG)" in latest|main|unset) \
+	echo "error: $(IMAGE_TAG) is a moving tag, so a rollback couldn't say what was live." >&2; exit 1;; esac
+endef
+
 .DEFAULT_GOAL := help
 
-.PHONY: help install lint test e2e typecheck run seed restore-local build push deploy deployed-tag smoke url logs failback import show insight insight-local garmin-sync garmin-sync-local init fmt validate plan apply secrets
+.PHONY: help install lint test e2e typecheck run seed restore-local build push deploy deployed-tag smoke url logs deploy-standby deployed-tag-standby smoke-standby secrets-standby microsoft-sign-in failback import show insight insight-local garmin-sync garmin-sync-local init fmt validate plan apply secrets
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
-		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
+		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
 install: ## Install mise tools, pre-commit hooks and Python dependencies
 	mise install
@@ -84,10 +101,7 @@ push: ## Push the image to ghcr.io (needs write:packages)
 
 # No default tag: the local SHA may never have been pushed.
 deploy: ## Roll an image tag onto the service and every job (IMAGE_TAG required)
-	@if [ -z "$(IMAGE_TAG_EXPLICIT)" ]; then \
-		echo "error: pass a tag explicitly, e.g. make deploy IMAGE_TAG=v0.1.0" >&2; exit 1; fi
-	@case "$(IMAGE_TAG)" in latest|main|unset) \
-		echo "error: $(IMAGE_TAG) is a moving tag, so a rollback couldn't say what was live." >&2; exit 1;; esac
+	$(TAG_GUARD)
 	$(TF_INIT)
 	@if [ -z "$$($(TF_OUTPUT) failover_env)" ]; then \
 		echo "error: Terraform has no failover_env output yet: run cd-terraform first." >&2; exit 1; fi
@@ -122,16 +136,18 @@ deployed-tag: ## Print the image tag live on the service
 
 # The shared script, at the commit cd-publish pins the deploy workflow to.
 WORKFLOWS_SHA = $(shell sed -n 's|.*container-apps-deploy\.yml@\([0-9a-f]\{40\}\).*|\1|p' .github/workflows/cd-publish.yml | head -n 1)
-SMOKE_SH_URL = https://raw.githubusercontent.com/jay-withers/workflows/$(WORKFLOWS_SHA)/scripts/smoke-cloud-run.sh
+SMOKE_SH_URL = https://raw.githubusercontent.com/jay-withers/workflows/$(WORKFLOWS_SHA)/scripts/$(SMOKE_SCRIPT)
+FETCH_SMOKE = [ -n "$(WORKFLOWS_SHA)" ] || { echo "smoke: no container-apps-deploy.yml@<sha> pin in .github/workflows/cd-publish.yml" >&2; exit 1; }; \
+	script="$$(mktemp)"; trap 'rm -f "$$script"' EXIT; \
+	curl -fsSL --retry 3 -o "$$script" "$(SMOKE_SH_URL)" || { echo "smoke: can't fetch $(SMOKE_SH_URL)" >&2; exit 1; }
 
+smoke: SMOKE_SCRIPT = smoke-cloud-run.sh
 # Not /healthz and /readyz: Cloud Run's front end may answer those itself.
 smoke: ## Check IMAGE_TAG is live and ready, and selfcheck every job (IMAGE_TAG required)
 	@if [ -z "$(IMAGE_TAG_EXPLICIT)" ]; then \
 		echo "error: pass the tag to check, e.g. make smoke IMAGE_TAG=v0.1.0" >&2; exit 1; fi
 	@$(TF_INIT) >/dev/null
-	@[ -n "$(WORKFLOWS_SHA)" ] || { echo "smoke: no container-apps-deploy.yml@<sha> pin in .github/workflows/cd-publish.yml" >&2; exit 1; }
-	@script="$$(mktemp)"; trap 'rm -f "$$script"' EXIT; \
-	curl -fsSL --retry 3 -o "$$script" "$(SMOKE_SH_URL)" || { echo "smoke: can't fetch $(SMOKE_SH_URL)" >&2; exit 1; }; \
+	@$(FETCH_SMOKE); \
 	SMOKE_HEALTH_PATH=/health SMOKE_READY_PATH=/ready bash "$$script" $(IMAGE_TAG) \
 		"$$($(TF_OUTPUT) project_id)" \
 		"$$($(TF_OUTPUT) region)" \
@@ -148,6 +164,83 @@ url: ## Print the application's URL
 
 logs: ## Tail the deployed service's logs
 	gcloud beta run services logs tail "$$($(TF_OUTPUT) service_name)" $(GCP_WHERE)
+
+# --- the Azure standby: nothing here reaches Google, which may be down -------
+
+# failover_url comes from the committed file, as reading its output means signing in to
+# Google. az prints nothing, or the object IDs would be in a public log.
+deploy-standby: ## Roll an image tag onto the Azure standby (IMAGE_TAG required)
+	$(TAG_GUARD)
+	$(STANDBY_INIT)
+	@$(STANDBY_OUT); \
+	app="$$(out container_app_name)"; \
+	group="$$(out resource_group_name)"; \
+	environment="$$(out environment)"; \
+	public_url="$$(out public_url)"; \
+	log="$$(out log_container_url)"; \
+	vault="$$(out key_vault_uri)"; \
+	identity="$$(out app_client_id)"; \
+	ms_client="$$(out microsoft_client_id)"; \
+	ms_tenant="$$(out tenant_id)"; \
+	ms_allowed="$$(out microsoft_allowed_object_ids)"; \
+	ms_key="$$(out microsoft_sign_in_key_secret)"; \
+	line="$$(sed -n 's/^[[:space:]]*failover_url[[:space:]]*=[[:space:]]*//p' "$(TF_DIR)/environments/$(ENV).tfvars")"; \
+	failover="$$(printf %s "$$line" | sed -n 's|^"\(https://[^"[:space:]]*\)"$$|\1|p')"; \
+	if [ -z "$$failover" ] && [ -n "$$line" ] && [ "$$line" != '""' ]; then \
+		echo 'error: failover_url in $(ENV).tfvars must be "https://..." with nothing after it' >&2; exit 1; fi; \
+	echo "updating $$app to $(IMAGE_TAG)"; \
+	az containerapp update --name "$$app" --resource-group "$$group" --output none \
+		--image "$(IMAGE_REGISTRY)/health:$(IMAGE_TAG)" \
+		--set-env-vars IMAGE_TAG="$(IMAGE_TAG)" \
+		ENVIRONMENT="$$environment" \
+		PUBLIC_URL="$$public_url" \
+		LOG_CONTAINER_URL="$$log" \
+		KEY_VAULT_URI="$$vault" \
+		AZURE_CLIENT_ID="$$identity" \
+		FAILOVER_URL="$$failover" \
+		MICROSOFT_CLIENT_ID="$$ms_client" \
+		MICROSOFT_TENANT_ID="$$ms_tenant" \
+		MICROSOFT_ALLOWED_OBJECT_IDS="$$ms_allowed" \
+		MICROSOFT_SIGN_IN_KEY="secretref:$$ms_key"
+
+# Empty while the standby still runs Terraform's placeholder image.
+deployed-tag-standby: ## Print the image tag live on the standby
+	@$(STANDBY_INIT) >/dev/null
+	@$(STANDBY_OUT); \
+	app="$$(out container_app_name)"; \
+	group="$$(out resource_group_name)"; \
+	image="$$(az containerapp show --name "$$app" --resource-group "$$group" \
+		--query 'properties.template.containers[0].image' -o tsv)"; \
+	printf '%s\n' "$$image" | sed -n 's|^$(IMAGE_REGISTRY)/health:||p'
+
+smoke-standby: SMOKE_SCRIPT = smoke.sh
+smoke-standby: ## Check IMAGE_TAG is live and ready on the standby (IMAGE_TAG required)
+	@if [ -z "$(IMAGE_TAG_EXPLICIT)" ]; then \
+		echo "error: pass the tag to check, e.g. make smoke-standby IMAGE_TAG=v0.1.0" >&2; exit 1; fi
+	@$(STANDBY_INIT) >/dev/null
+	@$(STANDBY_OUT); \
+	app="$$(out container_app_name)"; \
+	group="$$(out resource_group_name)"; \
+	$(FETCH_SMOKE); \
+	bash "$$script" "$(IMAGE_TAG)" "$$group" "$(IMAGE_REGISTRY)/health" "app:$$app"
+
+secrets-standby: ## Print the az commands that set the standby's own secrets
+	@$(STANDBY_INIT) >/dev/null
+	@$(STANDBY_OUT); \
+	vault="$$(out key_vault_name)"; \
+	echo "APP-PASSCODE is required, the same as Google's. MCP-TOKEN and FAILOVER-ADMIN-TOKEN are optional." >&2; \
+	echo "Each command waits for the value: type or paste it, press Enter, then Ctrl-D." >&2; \
+	for name in APP-PASSCODE MCP-TOKEN FAILOVER-ADMIN-TOKEN; do \
+		echo "printf %s \"\$$(cat)\" | az keyvault secret set --vault-name $$vault --name $$name --file /dev/stdin -o none"; \
+	done
+
+microsoft-sign-in: ## Print the az commands that set up Microsoft sign-in on the standby, for the owner to run once
+	@$(STANDBY_INIT) >/dev/null
+	@$(STANDBY_OUT); \
+	tenant="$$(out tenant_id)"; \
+	principal="$$(out app_principal_id)"; \
+	url="$$(out app_url)"; \
+	scripts/microsoft-sign-in.sh "$$tenant" "$$principal" "$$url" https://health.jaywithers.uk
 
 # KEEP settles a divergence it stopped on: that side's version wins.
 failback: ## Bring the Azure standby's saves back to Google and make Google active (KEEP=azure|google)

@@ -66,6 +66,23 @@ the older `.gymlog*.json`, so neither set gets committed.
   `terraform.tfvars` has the new one.
 - **The copying identity is apart from the app's**, so Google never reaches the
   standby's secrets.
+- **One sign-in provider per home**: Google's off the standby, Microsoft's on it, each
+  useless where the other cloud may be down. appkit's `SignIn` sets `gate.people` when it
+  is constructed, so the second replaces the first and would sign everyone out of the
+  live site. `api/deps.py` keeps both and picks one on each use. The passcode is the same
+  on both, so its sessions carry over.
+- **The Microsoft button needs `PUBLIC_URL` too**, which `make deploy-standby` sets from
+  `public_url`, by default the standby's own address.
+- **`/takeover` is what the Worker asks**, never `/readyz`, which passes on an empty
+  container so that the standby can be deployed before copying is on. The Worker must
+  match `{"ready": true}` exactly: the placeholder image answers 200 to everything.
+- **What needs Google or Garmin refuses on the standby before it calls or writes**
+  (`_refuse_on_standby` in `api/routes.py`), and its page shows the same sentence.
+- **`make deploy-standby` may not read Google's state**, so it takes `failover_url` from
+  the committed `dev.tfvars`. Its log is public: never print the object IDs, az's output
+  included.
+- **Key Vault lookups go through `settings._from_vault`**, not `appkit.keyvault`'s, which
+  can't be given time limits.
 - **Its apply stays in its own workflow.** `cd-publish` waits for all of
   `cd-terraform`, and a run by hand there would apply both roots on one yes.
 
@@ -143,6 +160,8 @@ git for it). Renovate raises the bump, `uv lock` included, like any other.
 - `appkit.googlesignin`: signing in with Google, beside the passcode. `api/deps.py`
   wires it to the gate, and `/login/google` and its callback are in
   `api/routes.py`. `tests/fake_google.py` stands in for Google.
+- `appkit.microsoftsignin`: the same for the Azure standby, with
+  `tests/fake_microsoft.py`.
 - `appkit.mcp`: the server behind `/mcp`, its bearer-token gate (wired in
   `api/main.py`, reading `MCP-TOKEN`) and the record paging. `mcp.py` keeps
   the tools, the instructions and `SENT`.
@@ -281,9 +300,9 @@ test that only asserts a mock.
 
 Two things the fixtures exist to guarantee:
 
-- `conftest.py` clears `GCP_PROJECT`, `STATE_BUCKET` and the failover settings. Any
-  one set would let a missing value fall through to a real network call, and the suite
-  would pass or fail depending on whose machine it ran on.
+- `conftest.py` clears `GCP_PROJECT`, `STATE_BUCKET` and the failover, Key Vault and
+  sign-in settings. Any one set would let a missing value fall through to a real network
+  call, and the suite would pass or fail depending on whose machine it ran on.
 - `TestClient` points at `https://testserver`. The session cookie is `Secure`, and
   an http client accepts it and then never sends it back — every gated request
   would 303 and the cause would look like a bug in the gate.
@@ -413,7 +432,7 @@ review finds them all in one place.
   record type fails `tests/test_mcp_records.py` until it is listed there, or in
   that test's `WITHHELD`. Every record list in the JSON tools is paged (slots,
   notes and rope heights are sent whole), and no tool writes.
-- `/mcp` opens with its own token only, never the passcode or a Google session.
+- `/mcp` opens with its own token only, never the passcode or a signed-in session.
 - `/mcp` has the SDK's DNS-rebinding protection off: it guards an
   unauthenticated server on localhost, every request here needs a token no
   browser holds, and a host list would have to track both domains.
