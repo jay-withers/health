@@ -158,19 +158,31 @@ def load_raw(name: str) -> bytes | None:
 
 
 def replace_local(log: bytes, chat: bytes | None) -> None:
-    """Make the local files a restored backup's bytes, readable only by their owner.
+    """Make the local files a restored backup's bytes.
 
-    With no chat the old one goes, as it was about another log.
+    With no chat the old one goes, as it was about another log. Everything is
+    written before anything is replaced, so a full disk changes nothing.
     """
-    for path, raw in ((_local_side_path(CHAT_BLOB_NAME), chat), (local_path(), log)):
-        if raw is None:
-            path.unlink(missing_ok=True)
-            continue
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.unlink(missing_ok=True)
-        tmp.touch(mode=0o600)
-        tmp.write_bytes(raw)
+    chat_path = _local_side_path(CHAT_BLOB_NAME)
+    staged = [(_stage(local_path(), log), local_path())]
+    if chat is not None:
+        staged.append((_stage(chat_path, chat), chat_path))
+    for tmp, path in staged:
         tmp.replace(path)
+    if chat is None:
+        chat_path.unlink(missing_ok=True)
+
+
+def _stage(path: pathlib.Path, raw: bytes) -> pathlib.Path:
+    """`raw` in a temporary file beside `path`, ready to rename over it.
+
+    Readable only by its owner: a restored log is the real one.
+    """
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.unlink(missing_ok=True)
+    tmp.touch(mode=0o600)
+    tmp.write_bytes(raw)
+    return tmp
 
 
 def _local_side_path(name: str) -> pathlib.Path:
@@ -187,9 +199,7 @@ def _save_side(name: str, text: str) -> None:
     blob = _blob(name)
     if blob is None:
         path = _local_side_path(name)
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
+        _stage(path, text.encode("utf-8")).replace(path)
         return
 
     blob.upload_from_string(text.encode("utf-8"), content_type="application/json")
@@ -206,7 +216,5 @@ def _load_local() -> tuple[Log, int | None]:
 def _save_local(log: Log) -> None:
     """Write via a temporary file and rename, which is atomic."""
     path = local_path()
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(log.to_json(), encoding="utf-8")
-    tmp.replace(path)
+    _stage(path, log.to_json().encode("utf-8")).replace(path)
     return None

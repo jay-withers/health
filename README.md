@@ -499,6 +499,9 @@ make seed         # a sample log, shaped exactly like the one in the bucket
 make run          # http://localhost:8000 (PORT=8001 for another), passcode "local"
 ```
 
+`make run` answers only this machine, because that passcode is public. To open
+it on a phone, set your own: `APP_PASSCODE=... make run BIND=0.0.0.0`.
+
 The sign-in page shows only the passcode. To try Google sign-in locally, fill in
 `PUBLIC_URL` and `GOOGLE_SIGN_IN` in a `.env` copied from `.env.example`.
 
@@ -675,10 +678,21 @@ checks the files first and writes nothing if one is bad, and the key is never
 saved or shown. This needs no cloud, so it is also how to use health while Google
 Cloud is down. What you log then stays on the laptop.
 
-To put it back, once `make run` looks right:
-`gcloud storage cp .health.json gs://jaywithers-health-dev-log/gymlog.json`;
-the version it replaces is kept. Then delete `.health.json` and
-`.health.chat.json`: they are your health records, unencrypted.
+To put it back once the cloud is:
+
+1. If the live log still exists, look for sessions newer than the backup
+   (`make show`) and add them on the laptop first. Copying replaces the whole
+   log, so they would vanish from the app.
+2. Copy the log, and the chat if you restored or used it. The versions they
+   replace are kept:
+
+   ```bash
+   gcloud storage cp .health.json gs://jaywithers-health-dev-log/gymlog.json
+   gcloud storage cp .health.chat.json gs://jaywithers-health-dev-log/chat.json
+   ```
+
+3. Delete `.health.json` and `.health.chat.json`: they are your health records,
+   unencrypted.
 
 ## CI
 

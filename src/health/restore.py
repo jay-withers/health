@@ -7,8 +7,12 @@ key is typed at a prompt, so it reaches no command line, file or log.
 from __future__ import annotations
 
 import getpass
+import json
 import logging
 import pathlib
+from collections.abc import Callable
+
+from appkit import integrity as kit
 
 from . import chat, integrity, store
 from .settings import settings
@@ -36,7 +40,11 @@ def run(log_file: str, chat_file: str | None = None, *, force: bool = False) -> 
         logger.error("restore: %s", exc)
         return 1
 
-    store.replace_local(log, conversation)
+    try:
+        store.replace_local(log, conversation)
+    except OSError as exc:
+        logger.error("restore: can't write the local log: %s", exc.strerror)
+        return 1
     logger.info("restored %s", store.local_path())
     return 0
 
@@ -49,7 +57,8 @@ def _open(log_file: str, chat_file: str | None) -> tuple[bytes, bytes | None]:
     sealed = {}
     for path in filter(None, (log_file, chat_file)):
         try:
-            sealed[path] = pathlib.Path(path).read_bytes()
+            # zsh leaves the ~ in `FILE=~/...` alone.
+            sealed[path] = pathlib.Path(path).expanduser().read_bytes()
         except OSError as exc:
             raise ValueError(f"can't read {path}: {exc.strerror}") from None
 
@@ -66,18 +75,29 @@ def _open(log_file: str, chat_file: str | None) -> tuple[bytes, bytes | None]:
             raise ValueError(f"this key doesn't open {path}, or the file is damaged") from None
 
     log = opened[log_file]
-    try:
-        parsed = integrity.parse(log)
-    except Exception as exc:
-        raise ValueError(f"{log_file} is not a training log ({type(exc).__name__})") from None
-    # Still restored: a flawed log beats none.
-    for problem in integrity.check_parsed(parsed):
-        logger.warning("restore: the log breaks a rule: %s", problem)
+    _expect(log_file, log, "sessions", "a training log", integrity.parse)
+    # Still restored: a flawed log beats none. "dropped" means the backup is from a
+    # newer release, and the next save here would lose that field.
+    for problem in kit.problems(log, integrity.parse, integrity.dump, integrity.check_parsed):
+        logger.warning("restore: check the log: %s", problem)
 
     if chat_file is None:
         return log, None
+    conversation = opened[chat_file]
+    _expect(chat_file, conversation, "messages", "a chat", lambda raw: chat.parse(raw.decode()))
+    return log, conversation
+
+
+def _expect(path: str, raw: bytes, key: str, what: str, parse: Callable[[bytes], object]) -> None:
+    """Raise ValueError unless `raw` is `what`.
+
+    The parsers forgive missing keys, so without `key` the wrong file would
+    restore as an empty one.
+    """
     try:
-        chat.parse(opened[chat_file].decode("utf-8"))
+        found = key in json.loads(raw)
+        parse(raw)
     except Exception as exc:
-        raise ValueError(f"{chat_file} is not a chat ({type(exc).__name__})") from None
-    return log, opened[chat_file]
+        raise ValueError(f"{path} is not {what} ({type(exc).__name__})") from None
+    if not found:
+        raise ValueError(f"{path} is not {what}: it has no {key}")

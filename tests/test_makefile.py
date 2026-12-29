@@ -41,6 +41,12 @@ def test_run_serves_on_8000_by_default() -> None:
     assert '--port "8000"' in _run_recipe()
 
 
+def test_run_is_reachable_only_from_this_machine_unless_asked() -> None:
+    """Its passcode is public, and after a restore the log is the real one."""
+    assert '--host "127.0.0.1"' in _run_recipe()
+    assert '--host "0.0.0.0"' in _run_recipe("BIND=0.0.0.0")
+
+
 def test_run_serves_on_the_port_given() -> None:
     assert '--port "8123"' in _run_recipe("PORT=8123")
 
