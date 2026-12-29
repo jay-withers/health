@@ -662,19 +662,23 @@ missing-backup alert fires once 25 hours pass without a verified copy.
    smoke test and rolls the release back.
 
 **Restoring.** Download the newest copy from the R2 dashboard (or any S3
-client). Then decrypt it with the private key from the password manager,
-saved for the moment to a file outside any repository (never `echo` it on a
-command line, where shell history keeps it):
+client). Then decrypt it, pasting the private key from the password manager when
+asked:
 
 ```bash
-age -d -i ~/backup.key gymlog.json.age > gymlog.json && rm ~/backup.key
+make restore-local FILE=~/Downloads/gymlog.json.age CHAT=~/Downloads/chat.json.age
+make run
 ```
 
-`mise exec age@latest -- age …` works where age isn't installed. Before
-uploading the result over a live log, check it reads:
-`LOCAL_STATE_PATH=gymlog.json uv run health show | head`. Then put it back
-with `gcloud storage cp gymlog.json gs://jaywithers-health-dev-log/gymlog.json`;
-the version it replaces is kept.
+`CHAT` is optional, and `FORCE=1` replaces a local log that's already there. It
+checks the files first and writes nothing if one is bad, and the key is never
+saved or shown. This needs no cloud, so it is also how to use health while Google
+Cloud is down. What you log then stays on the laptop.
+
+To put it back, once `make run` looks right:
+`gcloud storage cp .health.json gs://jaywithers-health-dev-log/gymlog.json`;
+the version it replaces is kept. Then delete `.health.json` and
+`.health.chat.json`: they are your health records, unencrypted.
 
 ## CI
 

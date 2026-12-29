@@ -157,6 +157,22 @@ def load_raw(name: str) -> bytes | None:
     return _download(blob)
 
 
+def replace_local(log: bytes, chat: bytes | None) -> None:
+    """Make the local files a restored backup's bytes, readable only by their owner.
+
+    With no chat the old one goes, as it was about another log.
+    """
+    for path, raw in ((_local_side_path(CHAT_BLOB_NAME), chat), (local_path(), log)):
+        if raw is None:
+            path.unlink(missing_ok=True)
+            continue
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.unlink(missing_ok=True)
+        tmp.touch(mode=0o600)
+        tmp.write_bytes(raw)
+        tmp.replace(path)
+
+
 def _local_side_path(name: str) -> pathlib.Path:
     return local_path().with_suffix(_LOCAL_SUFFIXES[name])
 
