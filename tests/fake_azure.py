@@ -61,7 +61,7 @@ def _json(request: requests.PreparedRequest, body: object, status: int = 200) ->
 
 
 class Container:
-    """One blob container. `before` holds what happens just before a request is judged."""
+    """One blob container. `before` and `after` hold what happens either side of a request."""
 
     def __init__(self) -> None:
         self.exists = True
@@ -69,6 +69,7 @@ class Container:
         self.versions: list[tuple[str, bytes]] = []
         self.requests: list[tuple[str, str]] = []
         self.before: list[tuple[str, str, Callable[[], object]]] = []
+        self.after: list[tuple[str, str, Callable[[], object]]] = []
         self.wrote: Callable[[], object] = lambda: None
         self._writes = 0
 
@@ -92,11 +93,23 @@ class Container:
         method = request.method or ""
         name = urlsplit(request.url or "").path.removeprefix("/log/")
         self.requests.append((method, name))
-        for waiting in self.before:
-            if waiting[:2] == (method, name):
-                self.before.remove(waiting)
-                waiting[2]()
-                break
+        self._happen(self.before, method, name)
+        response = self._judge(request, method, name)
+        self._happen(self.after, method, name)
+        return response
+
+    def _happen(
+        self, waiting: list[tuple[str, str, Callable[[], object]]], method: str, name: str
+    ) -> None:
+        for event in waiting:
+            if event[:2] == (method, name):
+                waiting.remove(event)
+                event[2]()
+                return
+
+    def _judge(
+        self, request: requests.PreparedRequest, method: str, name: str
+    ) -> requests.Response:
         assert request.headers["Authorization"] == f"Bearer {AZURE_TOKEN}"
         if not self.exists:
             return self._error(request, 404, "ContainerNotFound")

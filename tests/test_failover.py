@@ -447,18 +447,19 @@ def test_a_late_copy_from_google_never_replaces_what_the_standby_saved(running, 
     assert f"replica: behind {name} (ChangedOnAzureError)" in caplog.text
 
 
-@pytest.mark.parametrize("name", [LOG, CHAT])
-def test_a_standby_save_never_replaces_a_copy_it_hasnt_read(running, name):
-    """The copy lands between the standby's writer check and its write."""
+def test_a_standby_save_never_replaces_a_copy_it_hasnt_read(running):
+    """Google's last save is copied between the standby's writer check and its write."""
     running.set_writer("azure")
+    newer = Log(blocks=(block(),)).with_session(session("2026-09-15", "2026-09-01", "A"))
 
     def late_copy() -> None:
-        running.azure.put(name, running.azure.blobs[name].data, gcs_generation="999999")
+        running.azure.put(LOG, newer.to_json().encode(), gcs_generation="1002")
 
     with running.standby():
-        running.azure.once_before("GET", "writer.json", late_copy)
-        _save(name, "2026-09-18")
-    assert running.azure.blobs[name].metadata["gcs_generation"] == "999999"
+        running.azure.after.append(("GET", "writer.json", late_copy))
+        _train("2026-09-18")
+    assert _days(running.on_azure()) == ["2026-09-15", "2026-09-18"]
+    assert running.azure.blobs[LOG].metadata["gcs_generation"] == "1002"
 
 
 def test_the_standby_keeps_no_garmin_session(running):
@@ -773,7 +774,8 @@ def test_a_divergence_is_settled_by_naming_the_side_to_keep(diverged, caplog, ke
 
 @pytest.mark.parametrize("name", [LOG, CHAT])
 @pytest.mark.parametrize("first", [LOG, CHAT])
-def test_a_standby_save_caught_by_a_whole_failback_is_refused(running, caplog, name, first):
+@pytest.mark.parametrize("moment", ["after the check", "before the write"])
+def test_a_standby_save_caught_by_a_whole_failback_is_refused(running, caplog, name, first, moment):
     """It passed the writer check, then writes only once the failback has finished."""
     running.fail_over()
     with running.standby():
@@ -783,7 +785,10 @@ def test_a_standby_save_caught_by_a_whole_failback_is_refused(running, caplog, n
         assert _run(running, caplog, "failback")[0] == 0
 
     with running.standby():
-        running.azure.once_before("PUT", name, fail_back)
+        if moment == "before the write":
+            running.azure.once_before("PUT", name, fail_back)
+        else:
+            running.azure.after.append(("GET", "writer.json", fail_back))
         with pytest.raises(NotWriterError):
             _save(name, "2026-09-18")
     assert b"2026-09-18" not in (running.on_google(name) or b"")
