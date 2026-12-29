@@ -18,7 +18,7 @@ LIVE = project="$$($(TF_OUTPUT) project_id)" && bucket="$$($(TF_OUTPUT) state_bu
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install lint test e2e typecheck run seed build push deploy deployed-tag smoke url logs import show insight insight-local garmin-sync garmin-sync-local init fmt validate plan apply secrets
+.PHONY: help install lint test e2e typecheck run seed restore-local build push deploy deployed-tag smoke url logs import show insight insight-local garmin-sync garmin-sync-local init fmt validate plan apply secrets
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -46,14 +46,20 @@ lint: ## Run every pre-commit hook against every file
 	pre-commit run --all-files
 
 # Browsers treat localhost as secure, so the Secure cookie works over http.
-run: ## Serve locally on PORT (default 8000) against a local log file
-	APP_PASSCODE=$${APP_PASSCODE:-local} uv run health serve --reload --port "$(or $(PORT),8000)"
+# This machine only: that passcode is public, and a restored log is the real one.
+run: ## Serve locally on PORT (default 8000) against a local log file (BIND=0.0.0.0 for other devices)
+	APP_PASSCODE=$${APP_PASSCODE:-local} uv run health serve --reload --host "$(or $(BIND),127.0.0.1)" --port "$(or $(PORT),8000)"
 
 # STATE_BUCKET is cleared so this never overwrites the real log.
 seed: ## Write a sample log to the local file (FORCE=1 replaces an existing one)
 	@STATE_BUCKET= uv run health seed $(if $(FORCE),--force,) || { \
 		echo "hint: make seed FORCE=1   # replaces the existing local log" >&2; \
 		exit 1; }
+
+# Asks for the owner's age key, so it is never on a command line. Then `make run`.
+restore-local: ## Decrypt a downloaded backup into the local log (FILE=gymlog.json.age, CHAT=chat.json.age, FORCE=1 to replace)
+	@if [ -z "$(FILE)" ]; then echo "error: pass FILE=/path/to/gymlog.json.age" >&2; exit 1; fi
+	STATE_BUCKET= uv run health restore "$(FILE)" $(if $(CHAT),--chat "$(CHAT)") $(if $(FORCE),--force)
 
 # Against the real bucket, as your own `gcloud auth application-default login`.
 import: ## Import a block from an .xlsx (FILE=path, NAME=label)

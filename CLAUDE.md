@@ -318,7 +318,8 @@ every activity it recorded).
 
 `health backup` (backup.py, main.cloud-run-job.backup.tf) copies the log
 and chat to R2, encrypted with age, and proves each copy decrypts and parses.
-README's Backups section covers setup and restoring.
+README's Backups section covers setup and restoring (`health restore`, which
+only ever writes local files).
 
 - **Copy bytes, not the model.** `store.load_raw` returns the object exactly as
   stored. Round-tripping through `Log` would back up what *this* version

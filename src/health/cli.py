@@ -1,4 +1,4 @@
-"""One entrypoint: `health serve|import|show|seed|insight|garmin-sync|backup|selfcheck`.
+"""One entrypoint: `health serve|import|show|seed|insight|garmin-sync|backup|restore|selfcheck`.
 
 Terraform sets no `command`, only `args`: the Dockerfile's ENTRYPOINT is the
 one place this script is named.
@@ -78,6 +78,11 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("backup", help="copy the log to R2, encrypted, and verify the copy restores")
 
+    restore = sub.add_parser("restore", help="decrypt a downloaded backup into the local log")
+    restore.add_argument("log", help="path to gymlog.json.age")
+    restore.add_argument("--chat", help="path to chat.json.age, to bring the chat back too")
+    restore.add_argument("--force", action="store_true", help="replace an existing local log")
+
     sub.add_parser(
         "selfcheck",
         help="check settings, secrets and storage as a job would, doing nothing",
@@ -104,6 +109,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import backup
 
         return backup.run()
+    if args.command == "restore":
+        from . import restore as restoring
+
+        return restoring.run(args.log, args.chat, force=args.force)
     if args.command == "selfcheck":
         from . import selfcheck
 
