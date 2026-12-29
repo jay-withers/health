@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import pathlib
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -555,6 +557,22 @@ def test_replicate_copies_nothing_while_google_isnt_the_writer(running, caplog, 
     assert running.azure.blobs == before
 
 
+@pytest.mark.parametrize("writer", ["gcp", "azure"])
+def test_the_alert_counts_a_run_with_nothing_left_to_copy(running, caplog, writer):
+    """Reworded, the line would no longer hold off the alert."""
+    terraform = (pathlib.Path(__file__).parents[1] / "terraform/main.monitoring.tf").read_text()
+    exact = re.search(r'message="(replica: [^"]+)"', terraform)
+    prefix = re.search(r'message=~"\^(replica: [^"]+)"', terraform)
+    assert exact and prefix
+    running.set_writer(writer)
+    assert _run(running, caplog, "replicate")[0] == 0
+    said = _messages(caplog)
+    if writer == "gcp":
+        assert exact[1] in said
+    else:
+        assert any(line.startswith(prefix[1]) for line in said)
+
+
 def test_replicate_fails_when_one_document_cant_be_copied_but_still_copies_the_other(
     running, caplog
 ):
@@ -915,6 +933,21 @@ def test_selfcheck_fails_on_half_the_failover_settings(running, missing, caplog)
     text = _failover_check(running, {**GOOGLE, missing: ""}, caplog)
     assert "selfcheck: FAIL failover: RuntimeError: copying to the standby is half" in text
     assert f"{missing} not set" in text
+
+
+@pytest.mark.parametrize("side, wanted", [({}, False), (STANDBY, False), (GOOGLE, True)])
+def test_selfcheck_wants_the_workers_token_only_where_failback_runs(
+    estate, monkeypatch, side, wanted
+):
+    """Missing, it would be found out during a failback."""
+    monkeypatch.delenv("FAILOVER_ADMIN_TOKEN", raising=False)
+    with estate.on(side):
+        assert any("FAILOVER-ADMIN-TOKEN" in name for name, _check in selfcheck.checks()) is wanted
+
+
+def test_selfcheck_still_reports_when_the_settings_cant_be_read(estate, caplog):
+    with estate.on({**GOOGLE, "REPLICA_CLIENT_ID": ""}):
+        assert selfcheck.run() == 1
 
 
 @pytest.mark.parametrize("breaks", [_no_container, _azure_down])

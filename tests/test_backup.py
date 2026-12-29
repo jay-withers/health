@@ -106,7 +106,7 @@ def test_the_missed_backup_alert_counts_the_line_a_successful_run_logs(
     assert backup.run(client=r2, now=MID_MONTH) == 0
 
     terraform = (ROOT / "terraform/main.monitoring.tf").read_text()
-    (counted,) = re.findall(r'jsonPayload\.message="([^"]+)"', terraform)
+    (counted,) = re.findall(r'jsonPayload\.message="(backup: [^"]+)"', terraform)
     assert counted in [r.getMessage() for r in caplog.records if r.name == "appkit.backup"]
 
 

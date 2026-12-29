@@ -11,6 +11,7 @@ locals {
   secret_ids = toset([
     "APP-PASSCODE",
     "BACKUP-AGE-DRILL-KEY",
+    "FAILOVER-ADMIN-TOKEN",
     "GARMIN-EMAIL",
     "GARMIN-PASSWORD",
     "GOOGLE-SIGN-IN",
@@ -32,6 +33,17 @@ locals {
     STATE_BUCKET = google_storage_bucket.log.name
   }
 
+  # One switch: with only some of these the app refuses every save. Off, they are
+  # given empty, so that a deploy clears them.
+  failover_on = var.failover_url != ""
+  failover_env = {
+    REPLICA_CONTAINER_URL = local.failover_on ? var.replica.container_url : ""
+    REPLICA_TENANT_ID     = local.failover_on ? var.replica.tenant_id : ""
+    REPLICA_CLIENT_ID     = local.failover_on ? var.replica.client_id : ""
+    FAILOVER_URL          = var.failover_url
+  }
+  failover_job_env = merge(local.common_env, local.failover_env)
+
   insight_env = merge(local.common_env, {
     INSIGHT_EMAIL_FROM = var.insight_email_from
     PUBLIC_URL         = local.public_url
@@ -46,8 +58,10 @@ locals {
   # Each job's env carries its name as CONTAINER_APP_JOB_NAME: the placeholder
   # exits, rather than serving until the task times out, only when it sees that.
   job_names = {
-    insight = "health-insight"
-    garmin  = "health-garmin"
-    backup  = "health-backup"
+    insight   = "health-insight"
+    garmin    = "health-garmin"
+    backup    = "health-backup"
+    replicate = "health-replicate"
+    failback  = "health-failback"
   }
 }

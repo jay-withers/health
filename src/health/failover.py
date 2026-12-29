@@ -17,6 +17,7 @@ from .settings import secret, settings
 logger = logging.getLogger(__name__)
 
 WRITER_BLOB = "writer.json"
+ADMIN_TOKEN = "FAILOVER-ADMIN-TOKEN"  # noqa: S105
 GOOGLE_WRITES = "gcp"
 AZURE_WRITES = "azure"
 FAILING_BACK = "failback"
@@ -157,7 +158,7 @@ def tell_worker(action: str, side: str | None = None) -> None:
     response = requests.post(
         f"{settings().failover_url.rstrip('/')}/{action}",
         json={"side": side} if side else None,
-        headers={"Authorization": f"Bearer {secret('FAILOVER-ADMIN-TOKEN').strip()}"},
+        headers={"Authorization": f"Bearer {secret(ADMIN_TOKEN).strip()}"},
         timeout=TIMEOUT,
         allow_redirects=False,
     )

@@ -294,7 +294,8 @@ Everything is in the `jaywithers-health-dev` project, in europe-west1:
 - **A Cloud Run service, `health`**, from none to one instance. Anyone can reach
   it; [signing in](#signing-in) is the gate.
 - **Three Cloud Run jobs** (`health-insight`, `health-garmin`,
-  `health-backup`), each fired by Cloud Scheduler.
+  `health-backup`), each fired by Cloud Scheduler, and two for
+  [failing over](#failing-over-to-azure) that do nothing yet.
 - **One JSON object** in the `jaywithers-health-dev-log` bucket holds
   everything. Two sessions a week is about 2 KB, so a year is about 100 KB:
   there is no query to serve and nothing to justify a database. The bucket is
@@ -696,16 +697,23 @@ To put it back once the cloud is:
 
 ## Failing over to Azure
 
-**Off until the settings below are given**, and nothing deployed has them yet
-([the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
+**Off until `failover_url` is set** in `terraform/environments/dev.tfvars`, which waits
+for the Worker ([the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
 With them, Google copies the log and the chat to the
 [Azure standby](#the-azure-standbys-terraform) after each save, and the standby can
 take over saving. The rule throughout: a save reported as successful is never
 silently lost.
 
-Don't switch it on until `make import`, `make insight` and `make garmin-sync` pass these
-settings too: today they give only the bucket, so they would save to Google without
-checking who may.
+That one setting turns on the copying, the hourly `health-replicate` job and the alert
+that emails when the copy has been behind for 3 hours. `make deploy` gives the settings
+to the service and the jobs, and `make import`, `make insight` and `make garmin-sync`
+pass them too, so those also check who may save. From a laptop they can't sign in to
+Azure, so they ask the Worker instead, and `health-replicate` makes the copy.
+
+To switch it on: store `FAILOVER-ADMIN-TOKEN` (`make secrets` prints the command), set
+`failover_url`, merge, and deploy. Without the token every job's selfcheck fails and
+the release rolls back. To switch it off, empty `failover_url`, merge and deploy; not
+while the standby is the writer, or Google would save beside it.
 
 Only one cloud may save at a time. `writer.json`, beside the copies, names it: `gcp`
 (or never written), `azure`, or `failback` while the data moves back, when neither
@@ -721,14 +729,14 @@ may. A refused save shows "saving is paused" (a 503) and writes nothing.
 Google needs all four of its settings or none. If Azure is down, a save still
 succeeds while the Worker says Google is active, and logs `replica: behind`.
 
-- `health replicate` catches the copies up. It logs `replica: all documents current`,
+- `health replicate` (`health-replicate`, hourly) catches the copies up. It logs `replica: all documents current`,
   or exits 1. `ChangedOnAzureError` means a save was stranded on Azure: run
   `health failback`, even though Google is active.
-- `health failback` freezes saves, brings the standby's data to Google and makes
+- `make failback` runs `health failback` as the `health-failback` job. It freezes saves, brings the standby's data to Google and makes
   Google active. If it stops part-way, run it again. Where both sides hold saves the
   other lacks it moves nothing, reactivates the side that was saving and names both versions:
-  choose with `--keep azure` or `--keep google`. The other version stays in its
-  bucket's or container's older versions. `--keep google` also settles a log on Azure
+  choose with `make failback KEEP=azure` or `KEEP=google`. The other version stays in its
+  bucket's or container's older versions. `KEEP=google` also settles a log on Azure
   that doesn't parse.
 
 The standby isn't ready (`/readyz` fails) until the log has been copied to it, so run

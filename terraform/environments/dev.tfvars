@@ -9,3 +9,10 @@ insight_email_from = "Health <insights@jaywithers.uk>"
 backup_bucket        = "jw-app-backups"
 backup_r2_endpoint   = "https://4984ee9defcc3f275ef47f477222beba.eu.r2.cloudflarestorage.com"
 backup_age_recipient = "age1fkakxklnyl37d64j8e3g3y3llsgjqrc9cqpch7ltkp3gef7a2qmqwvq7ry"
+
+# terraform/standby's outputs. Unused until failover_url is set.
+replica = {
+  container_url = "https://sthealthdevvzb0.blob.core.windows.net/log"
+  tenant_id     = "28196807-fbf1-46c7-b662-310b49e6b582"
+  client_id     = "795c0364-2931-45f4-a616-893fd3a4f79a"
+}

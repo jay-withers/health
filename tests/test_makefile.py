@@ -78,7 +78,14 @@ OUTPUTS = {
     "backup_bucket": "stub-backups",
     "backup_r2_endpoint": "https://r2.example.com",
     "backup_age_recipient": "age1stub",
+    "job_replicate_name": "health-replicate",
+    "job_failback_name": "health-failback",
+    "failover_env": (
+        "REPLICA_CONTAINER_URL=https://stub.blob.example/log,REPLICA_TENANT_ID=stub-tenant,"
+        "REPLICA_CLIENT_ID=stub-client,FAILOVER_URL=https://stub.example"
+    ),
 }
+FAILOVER = dict(pair.split("=", 1) for pair in OUTPUTS["failover_env"].split(","))
 
 # Each records its argv; none reads stdin.
 STUBS = {
@@ -92,7 +99,8 @@ if "output" in sys.argv:
     "uv": """
 record()
 with open(os.environ["STUB_UV_ENV"], "w") as f:
-    names = ("GCP_PROJECT", "STATE_BUCKET", "GOOGLE_CLOUD_QUOTA_PROJECT")
+    names = ("GCP_PROJECT", "STATE_BUCKET", "GOOGLE_CLOUD_QUOTA_PROJECT", "FAILOVER_URL")
+    names += ("REPLICA_CONTAINER_URL", "REPLICA_TENANT_ID", "REPLICA_CLIENT_ID")
     json.dump({k: os.environ[k] for k in names if k in os.environ}, f)
 """,
     "gcloud": """
@@ -190,6 +198,8 @@ def test_deploy_rolls_the_tag_onto_the_service_and_every_job(stubs) -> None:
         ["run", "jobs", "update", "health-insight"],
         ["run", "jobs", "update", "health-garmin"],
         ["run", "jobs", "update", "health-backup"],
+        ["run", "jobs", "update", "health-replicate"],
+        ["run", "jobs", "update", "health-failback"],
     ]
     for call in calls:
         assert _flag(call, "--project") == "stub-project"
@@ -212,16 +222,25 @@ def test_deploy_gives_each_job_its_own_settings(stubs) -> None:
     assert [n for n, e in env.items() if "BACKUP_BUCKET" in e] == ["health-backup"]
 
 
+def test_everything_that_can_save_the_log_is_told_who_may(stubs) -> None:
+    """A process without these saves to Google even while the standby is the writer."""
+    stubs.make("deploy", "IMAGE_TAG=v1.2.3")
+    for call in stubs.calls():
+        if call[4] != "health-backup":  # it only reads
+            assert _env_vars(call).items() >= FAILOVER.items(), call[4]
+
+
 def test_deploy_tells_the_service_where_people_open_it(stubs) -> None:
     """Google sign-in returns there. Terraform can't set it: it may be the service's own URL."""
     stubs.make("deploy", "IMAGE_TAG=v1.2.3")
     assert _env_vars(stubs.calls()[0])["PUBLIC_URL"] == "https://health.example.com"
 
 
+@pytest.mark.parametrize("output", ["public_url", "failover_env"])
 @pytest.mark.parametrize("how", ["fail_output", "empty_output"])
-def test_deploy_stops_without_a_public_url(stubs, how) -> None:
-    """Deployed empty, it would hide the Google button until the next deploy."""
-    result = stubs.make("deploy", "IMAGE_TAG=v1.2.3", check=False, **{how: "public_url"})
+def test_deploy_stops_without_an_output_it_cant_go_without(stubs, how, output) -> None:
+    """Deployed empty, one hides the Google button and the other skips the writer check."""
+    result = stubs.make("deploy", "IMAGE_TAG=v1.2.3", check=False, **{how: output})
     assert result.returncode != 0
     assert "cd-terraform" in result.stderr
     assert stubs.calls() == []
@@ -273,6 +292,8 @@ def test_smoke_runs_the_cloud_run_script_the_deploy_workflow_pins(stubs) -> None
         "job:health-insight",
         "job:health-garmin",
         "job:health-backup",
+        "job:health-replicate",
+        "job:health-failback",
     ]
 
 
@@ -321,11 +342,12 @@ def test_a_live_target_runs_against_the_deployed_bucket(stubs, args) -> None:
     env = json.loads(stubs.uv.read_text())
     assert env["GCP_PROJECT"] == "stub-project"
     assert env["STATE_BUCKET"] == "stub-bucket"
+    assert env.items() >= FAILOVER.items()
 
 
 @pytest.mark.parametrize("args", LIVE, ids=lambda a: a[0])
 @pytest.mark.parametrize("how", ["fail_output", "empty_output"])
-@pytest.mark.parametrize("output", ["project_id", "state_bucket"])
+@pytest.mark.parametrize("output", ["project_id", "state_bucket", "failover_env"])
 def test_a_live_target_never_falls_back_to_the_local_file(stubs, args, how, output) -> None:
     result = stubs.make(*args, check=False, **{how: output})
     assert result.returncode != 0
@@ -366,10 +388,11 @@ def _secrets_the_code_reads() -> set[str]:
     from appkit.passcode import PASSCODE_SECRET
 
     from health import selfcheck
+    from health.failover import ADMIN_TOKEN
 
     # These are read by the service alone, which works without the last two.
     service = {PASSCODE_SECRET, "MCP-TOKEN", GOOGLE_SECRET}
-    return service | {*selfcheck.SECRETS, *selfcheck.BACKUP_SECRETS}
+    return service | {ADMIN_TOKEN, *selfcheck.SECRETS, *selfcheck.BACKUP_SECRETS}
 
 
 def test_terraform_creates_every_secret_the_code_reads() -> None:
@@ -383,3 +406,19 @@ def test_secrets_prints_a_command_for_every_secret_and_no_value(stubs) -> None:
         r"gcloud secrets versions add (\S+) --project stub-project --data-file=-", out
     )
     assert sorted(named) == sorted(_secrets_the_code_reads())
+
+
+@pytest.mark.parametrize(
+    "keep, args", [((), "failback"), (("KEEP=azure",), "failback,--keep,azure")]
+)
+def test_failback_runs_the_job_and_waits(stubs, keep, args) -> None:
+    stubs.make("failback", *keep)
+    (call,) = stubs.calls()
+    assert call[1:5] == ["run", "jobs", "execute", "health-failback"]
+    assert _flag(call, "--args") == args
+    assert "--wait" in call
+
+
+def test_failback_refuses_a_side_that_doesnt_exist(stubs) -> None:
+    assert stubs.make("failback", "KEEP=aws", check=False).returncode != 0
+    assert stubs.calls() == []

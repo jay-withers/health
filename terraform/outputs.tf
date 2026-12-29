@@ -68,3 +68,18 @@ output "backup_age_recipient" {
   description = "The owner's age public key, which `make deploy` sets on the backup job."
   value       = var.backup_age_recipient
 }
+
+output "job_replicate_name" {
+  description = "The hourly job that catches up copies to the Azure standby."
+  value       = google_cloud_run_v2_job.replicate.name
+}
+
+output "job_failback_name" {
+  description = "The job `make failback` runs."
+  value       = google_cloud_run_v2_job.failback.name
+}
+
+output "failover_env" {
+  description = "The failover settings as `NAME=value` pairs, for `make deploy` and the targets that save to the deployed log. Never empty: off, the values are."
+  value       = join(",", [for name in ["REPLICA_CONTAINER_URL", "REPLICA_TENANT_ID", "REPLICA_CLIENT_ID", "FAILOVER_URL"] : "${name}=${local.failover_env[name]}"])
+}

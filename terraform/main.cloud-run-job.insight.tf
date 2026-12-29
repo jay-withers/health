@@ -26,7 +26,7 @@ resource "google_cloud_run_v2_job" "insight" {
         }
 
         dynamic "env" {
-          for_each = merge(local.insight_env, { CONTAINER_APP_JOB_NAME = local.job_names.insight })
+          for_each = merge(local.insight_env, local.failover_env, { CONTAINER_APP_JOB_NAME = local.job_names.insight })
           content {
             name  = env.key
             value = env.value

@@ -26,7 +26,7 @@ resource "google_cloud_run_v2_job" "garmin" {
         }
 
         dynamic "env" {
-          for_each = merge(local.common_env, { CONTAINER_APP_JOB_NAME = local.job_names.garmin })
+          for_each = merge(local.common_env, local.failover_env, { CONTAINER_APP_JOB_NAME = local.job_names.garmin })
           content {
             name  = env.key
             value = env.value

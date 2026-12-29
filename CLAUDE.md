@@ -8,7 +8,7 @@ code in this repository.
 ## What this repo does
 
 A training log for two full-body sessions a week, replacing `Gym_3.xlsx`. One
-Cloud Run service and three jobs, one runtime service account, Secret Manager
+Cloud Run service and five jobs, one runtime service account, Secret Manager
 and one bucket, in the `jaywithers-health-dev` project (europe-west1). The
 projects, the deploy identity, the state bucket and the ghcr.io proxy are
 `jay-withers/gcp-landingzone`'s.
@@ -71,7 +71,7 @@ the older `.gymlog*.json`, so neither set gets committed.
 
 ## Copying to the standby, and who may save
 
-Off by default: with no `REPLICA_*`, `FAILOVER_URL` or `LOG_CONTAINER_URL`, no Azure
+Off until `failover_url` is set in `dev.tfvars`: with no `REPLICA_*`, `FAILOVER_URL` or `LOG_CONTAINER_URL`, no Azure
 module is even imported. `failover.py` holds the rules, `failback.py` the two
 commands and `azure_blobs.py` the container. README has the settings.
 
@@ -99,8 +99,13 @@ commands and `azure_blobs.py` the container. README has the settings.
 - **Azure calls on Google give up in 3 seconds with no SDK retries.** The SDK's defaults
   would turn an Azure outage into minutes on every save. The standby does retry, and
   `azure_blobs.write` recognises its own write when the first answer was lost.
-- **Nothing may be switched on until the `$(LIVE)` Makefile targets have the settings**:
-  with only `STATE_BUCKET` they save to Google without checking the writer.
+- **Anything that saves to the bucket needs the `failover_env` output**, a new job or
+  Makefile target included: with only `STATE_BUCKET` it saves to Google without
+  checking the writer. Off, its values are empty rather than absent, because
+  `--update-env-vars` leaves what it isn't given.
+- **The alert watches two log lines** of `health replicate`: all current, or the
+  standby is the writer. Rewording either breaks its filter (`tests/test_failover.py`
+  catches it).
 - **The Worker's contract.** `GET /status`, `POST /freeze` and `POST /activate` all answer
   200 with `{"active": "google"|"azure", "frozen": true|false}`, the state after the
   call; anything else, a redirect included, counts as no answer. The POSTs need
