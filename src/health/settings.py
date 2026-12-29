@@ -34,6 +34,18 @@ class Settings(BaseSettings):
 
     local_state_path: str = ".health.json"
 
+    # Only on the Azure standby: the container that is its one store.
+    log_container_url: str = ""
+    azure_client_id: str = ""
+
+    # Only on Google, and set together: where each save is copied, and as whom.
+    replica_container_url: str = ""
+    replica_tenant_id: str = ""
+    replica_client_id: str = ""
+
+    # The Worker that knows which side is active. The standby uses it too.
+    failover_url: str = ""
+
     # On by default, so forgetting to configure it fails closed.
     require_passcode: bool = True
 
@@ -56,6 +68,13 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO")
 
     @property
+    def remote_store(self) -> str:
+        """The variable that puts the log somewhere other than a local file, or empty."""
+        if self.state_bucket:
+            return "STATE_BUCKET"
+        return "LOG_CONTAINER_URL" if self.log_container_url else ""
+
+    @property
     def public_origin(self) -> str:
         """`public_url`, or empty when it isn't an origin: that hides Google, not the passcode."""
         found = re.fullmatch(r"(https?://[\w.-]+(?::\d+)?)/?", self.public_url.strip())
@@ -67,9 +86,28 @@ def on_cloud_run() -> bool:
     return bool(os.environ.get("K_SERVICE") or os.environ.get("CLOUD_RUN_JOB"))
 
 
+def on_container_app() -> bool:
+    """Whether this process is an Azure container app, so the standby."""
+    return bool(os.environ.get("CONTAINER_APP_NAME"))
+
+
 @lru_cache(maxsize=1)
 def settings() -> Settings:
     return Settings()
+
+
+def replicating() -> bool:
+    """Whether this process copies its saves to the standby. Raises if only half set up."""
+    cfg = settings()
+    if cfg.log_container_url:
+        return False
+    needed = ("replica_container_url", "replica_tenant_id", "replica_client_id", "failover_url")
+    missing = [name.upper() for name in needed if not getattr(cfg, name)]
+    if len(missing) == len(needed):
+        return False
+    if missing:
+        raise RuntimeError(f"copying to the standby is half set up: {', '.join(missing)} not set")
+    return True
 
 
 @cache

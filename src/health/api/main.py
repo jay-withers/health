@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
 from .. import mcp, telemetry
+from ..failover import NotWriterError
 from ..settings import optional_secret, secret, settings
 from . import deps, routes
 
@@ -108,6 +109,18 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={"detail": f"Not saved: {exc}"},
+        )
+
+    @app.exception_handler(NotWriterError)
+    async def _paused(_request: Any, exc: NotWriterError) -> JSONResponse:
+        """A save refused because the other cloud may be the one saving; nothing was written."""
+        logger.warning("write refused: %s", exc)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "detail": "Not saved: saving is paused while health moves between its two "
+                "homes. Try again in a few minutes."
+            },
         )
 
     @app.exception_handler(routes.GarminSyncFailed)

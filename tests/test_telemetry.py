@@ -92,7 +92,7 @@ def test_the_chatty_loggers_are_quietened(configure, monkeypatch):
     monkeypatch.setenv("LOG_LEVEL", "DEBUG")
     settings_module.settings.cache_clear()
     configure()
-    for name in ("httpx", "httpcore", "google.auth", "urllib3"):
+    for name in ("httpx", "httpcore", "google.auth", "urllib3", "azure"):
         assert logging.getLogger(name).level == logging.WARNING
 
 
