@@ -15,7 +15,8 @@ jobs:
       pull-requests: read
     uses: jay-withers/workflows/.github/workflows/terraform.yml@d35a9bf19743a722fe716475c3eded689e502e41 # v1.51.2
     with:
-      test-directories: '["terraform"]'
+      directories: '["terraform", "terraform/standby"]'
+      test-directories: '["terraform", "terraform/standby"]'
 
   # Reuses validate's path filter rather than a second one, so it starts after
   # validate.
@@ -32,20 +33,35 @@ jobs:
       cloud: gcp
     secrets: inherit
 
-  # Required check for the plan, which the shared workflow's gate doesn't cover.
+  plan-standby:
+    needs: terraform
+    if: needs.terraform.outputs.changed == 'true'
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write # the plan comment
+    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@d35a9bf19743a722fe716475c3eded689e502e41 # v1.51.2
+    with:
+      environment: dev
+      environment-files: false
+      directory: terraform/standby
+    secrets: inherit
+
+  # Required check for the plans, which the shared workflow's gate doesn't cover.
   # Skipped counts as success.
   terraform-plan:
-    needs: plan
+    needs: [plan, plan-standby]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify the plan job
+      - name: Verify the plan jobs
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
+          STANDBY_RESULT: ${{ needs.plan-standby.result }}
         run: |
-          echo "plan=$PLAN_RESULT"
-          if [ "$PLAN_RESULT" = "failure" ]; then
-            echo "::error::The Terraform plan failed."
+          echo "plan=$PLAN_RESULT standby=$STANDBY_RESULT"
+          if [ "$PLAN_RESULT" = "failure" ] || [ "$STANDBY_RESULT" = "failure" ]; then
+            echo "::error::A Terraform plan failed."
             exit 1
           fi

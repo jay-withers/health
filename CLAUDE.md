@@ -57,6 +57,18 @@ the older `.gymlog*.json`, so neither set gets committed.
 - **Only `make deploy` gives the service `PUBLIC_URL`**: in Terraform it can be
   the service's own address, a cycle.
 
+## The Azure standby (`terraform/standby`)
+
+- **It must never depend on Google Cloud**: no Google provider, state or
+  `needs:` on the Google jobs. It exists for when Google is down.
+- **Google signs in as `google_runtime_account_id`, the runtime service account's
+  numeric ID.** Recreating that account changes it, and copying stops until
+  `terraform.tfvars` has the new one.
+- **The copying identity is apart from the app's**, so Google never reaches the
+  standby's secrets.
+- It has its own `.tflint.hcl` (Azure rules); `scripts/tflint-per-env.sh` treats
+  any directory with one as a separate root.
+
 ## The `command` decision — do not undo this
 
 **The containers set no `command`.** The Dockerfile's `ENTRYPOINT` names the

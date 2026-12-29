@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Runs tflint once per directory and environment tfvars; it doesn't recurse.
+# A directory with its own .tflint.hcl is a separate root: that config, its own tfvars.
 set -euo pipefail
 
 repo_root=$(git rev-parse --show-toplevel)
@@ -29,6 +30,12 @@ tflint --init --chdir="$tf_dir" --config="$tflint_config"
 
 status=0
 for dir in "${lint_dirs[@]}"; do
+  if [[ "$dir" != "$tf_dir" && -f "$dir/.tflint.hcl" ]]; then
+    echo "==> tflint (${dir#"$repo_root"/})"
+    tflint --init --chdir="$dir"
+    tflint --chdir="$dir" || status=1
+    continue
+  fi
   for tfvars in "${tfvars_files[@]}"; do
     env=$(basename "$tfvars" .tfvars)
     echo "==> tflint (${dir#"$repo_root"/}, $env)"

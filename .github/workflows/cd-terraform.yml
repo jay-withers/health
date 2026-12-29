@@ -29,3 +29,18 @@ jobs:
       apply: ${{ github.event_name == 'workflow_dispatch' }}
       apply-on-merge: true
     secrets: inherit
+
+  # Never `needs: apply`: it has to work while Google Cloud is down.
+  apply-standby:
+    permissions:
+      id-token: write
+      contents: read
+      issues: write # the deploy-failed issue
+    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@d35a9bf19743a722fe716475c3eded689e502e41 # v1.51.2
+    with:
+      environment: dev
+      environment-files: false
+      directory: terraform/standby
+      apply: ${{ github.event_name == 'workflow_dispatch' }}
+      apply-on-merge: true
+    secrets: inherit

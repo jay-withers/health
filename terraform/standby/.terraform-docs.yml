@@ -1,0 +1,18 @@
+formatter: markdown table
+
+output:
+  file: README.md
+  mode: inject
+  template: |-
+    <!-- BEGIN_TF_DOCS -->
+    {{ .Content }}
+    <!-- END_TF_DOCS -->
+
+sort:
+  enabled: true
+  by: name
+
+settings:
+  # Not from the lock file: Renovate's lock maintenance PRs can't run hooks to
+  # regenerate the README.
+  lockfile: false
