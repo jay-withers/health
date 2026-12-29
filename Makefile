@@ -133,7 +133,7 @@ logs: ## Tail the deployed service's logs
 # so it is never part of a command line.
 secrets: ## Print the commands that populate this project's secrets
 	@project="$$($(TF_OUTPUT) project_id)"; \
-	for name in APP-PASSCODE DEEPSEEK-API-KEY GARMIN-EMAIL GARMIN-PASSWORD RESEND-API-KEY \
+	for name in APP-PASSCODE GARMIN-EMAIL GARMIN-PASSWORD RESEND-API-KEY \
 		INSIGHT-EMAIL-TO R2-ACCESS-KEY-ID R2-SECRET-ACCESS-KEY MCP-TOKEN GOOGLE-SIGN-IN; do \
 		echo "printf %s \"\$$(cat)\" | gcloud secrets versions add $$name --project $$project --data-file=-"; \
 	done; \

@@ -615,7 +615,7 @@ Ordering-sensitive:
      --region=europe-west1 --project=jaywithers-health-dev
    ```
 4. Set the secrets: `make secrets` prints the commands for `APP-PASSCODE`,
-   `DEEPSEEK-API-KEY` (unused, kept until the move to Gemini has settled), `GARMIN-EMAIL`, `GARMIN-PASSWORD`, `RESEND-API-KEY`,
+   `GARMIN-EMAIL`, `GARMIN-PASSWORD`, `RESEND-API-KEY`,
    `INSIGHT-EMAIL-TO`, `MCP-TOKEN` (optional, see
    [Asking Claude](#asking-claude-about-your-training)), `GOOGLE-SIGN-IN` (optional,
    see [Signing in](#signing-in)), and the backup's `R2-ACCESS-KEY-ID`,

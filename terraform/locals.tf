@@ -11,7 +11,6 @@ locals {
   secret_ids = toset([
     "APP-PASSCODE",
     "BACKUP-AGE-DRILL-KEY",
-    "DEEPSEEK-API-KEY",
     "GARMIN-EMAIL",
     "GARMIN-PASSWORD",
     "GOOGLE-SIGN-IN",
