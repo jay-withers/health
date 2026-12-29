@@ -90,7 +90,7 @@ the older `.gymlog*.json`, so neither set gets committed.
 
 ## Copying to the standby, and who may save
 
-Off until `failover_url` is set in `dev.tfvars`: with no `REPLICA_*`, `FAILOVER_URL` or `LOG_CONTAINER_URL`, no Azure
+On while `failover_url` is set in `dev.tfvars`. With no `REPLICA_*`, `FAILOVER_URL` or `LOG_CONTAINER_URL`, no Azure
 module is even imported. `failover.py` holds the rules, `failback.py` the two
 commands and `azure_blobs.py` the container. README has the settings.
 
