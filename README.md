@@ -729,4 +729,20 @@ the service, jobs, schedules, secrets, buckets and monitoring and creates
 service accounts, but has no project IAM and can't change a service account's
 policy. State is `health/dev` in the `jaywithers-tfstate` bucket.
 
+### The Azure standby's Terraform
+
+[`terraform/standby/`](terraform/standby/README.md) is a second root: a container
+app on the shared Azure environment that will take over when Google Cloud is down,
+with its own copy of the log and its own secrets. **Nothing copies to it or sends
+traffic to it yet**; it runs the placeholder image
+([the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
+
+`ci-terraform` plans whichever root a pull request changes, and
+`cd-terraform-standby` applies this one, signed in to Azure with the `AZURE_*`
+variables github-repos sets. Its state is in Azure, so a Google outage can't block
+it. An Azure failure doesn't hold Google's releases, but an open
+`terraform-pending` issue for either root does. A local plan needs `az login` and
+`TF_VAR_key_vault_administrator_object_ids`, then `terraform init` and
+`terraform plan` in that directory.
+
 Generated Terraform reference: [`terraform/README.md`](terraform/README.md).

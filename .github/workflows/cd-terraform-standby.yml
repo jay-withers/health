@@ -1,0 +1,32 @@
+name: cd-terraform-standby
+
+# Applies the Azure standby on merge, holding a plan that deletes or replaces, as
+# cd-terraform does for Google. Apart from it so that a failure in Azure doesn't hold
+# Google's releases, and a run by hand applies only the plan that was reviewed.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "terraform/standby/**"
+      - "mise.toml"
+      - ".github/workflows/cd-terraform-standby.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apply:
+    permissions:
+      id-token: write
+      contents: read
+      issues: write # the deploy-failed issue
+    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@d35a9bf19743a722fe716475c3eded689e502e41 # v1.51.2
+    with:
+      environment: dev
+      cloud: azure
+      environment-files: false
+      directory: terraform/standby
+      apply: ${{ github.event_name == 'workflow_dispatch' }}
+      apply-on-merge: true
+    secrets: inherit

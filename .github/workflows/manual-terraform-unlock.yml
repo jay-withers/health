@@ -9,6 +9,11 @@ on:
         description: Lock ID from the "Error acquiring the state lock" message
         required: true
         type: string
+      root:
+        description: Which configuration is locked
+        type: choice
+        options: [google, standby]
+        default: google
 
 permissions:
   contents: read
@@ -23,4 +28,6 @@ jobs:
     with:
       lock-id: ${{ inputs.lock-id }}
       environment: dev
-      cloud: gcp
+      cloud: ${{ inputs.root == 'standby' && 'azure' || 'gcp' }}
+      directory: ${{ inputs.root == 'standby' && 'terraform/standby' || 'terraform' }}
+      environment-files: ${{ inputs.root != 'standby' }}
