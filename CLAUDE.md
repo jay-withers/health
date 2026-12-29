@@ -69,6 +69,46 @@ the older `.gymlog*.json`, so neither set gets committed.
 - **Its apply stays in its own workflow.** `cd-publish` waits for all of
   `cd-terraform`, and a run by hand there would apply both roots on one yes.
 
+## Copying to the standby, and who may save
+
+Off by default: with no `REPLICA_*`, `FAILOVER_URL` or `LOG_CONTAINER_URL`, no Azure
+module is even imported. `failover.py` holds the rules, `failback.py` the two
+commands and `azure_blobs.py` the container. README has the settings.
+
+- **`writer.json` is `gcp`, `azure` or `failback`** (neither side saves). A missing
+  blob means `gcp`. A missing container or any other error is *unreadable*, never
+  `gcp`: Google then saves only if the Worker says Google is active and not frozen.
+- **On the standby, read the document's ETag before checking the writer**, and write
+  against that ETag. Checked first, a save could pass, wait out a whole failback and
+  land on Azure after Google took over.
+- **Failback rewrites every Azure blob, even one that already matches**, for the same
+  reason: only a new ETag refuses that late save.
+- **Failback judges every document before it writes any**, and marks Azure's blob only
+  after Google has the bytes, so a rerun after a crash sees equal bytes, not a
+  divergence.
+- **Google copies after its own save, never before**, and a failed copy never fails the
+  save. A copy never replaces a blob marked `changed_on_azure` or a newer
+  `gcs_generation`.
+- **A document the standby creates has no ETag to protect it**, so it checks the writer
+  again after the write and deletes the new blob unless it still says `azure`.
+- **Failback rewrites `writer.json` even when it already says `gcp`**, so a standby's
+  first claim that passed its checks is refused.
+- **The chat is changed through `store.update_chat`, on every store**: read, change,
+  write against that version. Never write back a conversation read before the model
+  replied.
+- **Azure calls on Google give up in 3 seconds with no SDK retries.** The SDK's defaults
+  would turn an Azure outage into minutes on every save. The standby does retry, and
+  `azure_blobs.write` recognises its own write when the first answer was lost.
+- **Nothing may be switched on until the `$(LIVE)` Makefile targets have the settings**:
+  with only `STATE_BUCKET` they save to Google without checking the writer.
+- **The Worker's contract.** `GET /status`, `POST /freeze` and `POST /activate` all answer
+  200 with `{"active": "google"|"azure", "frozen": true|false}`, the state after the
+  call; anything else, a redirect included, counts as no answer. The POSTs need
+  `Authorization: Bearer <FAILOVER-ADMIN-TOKEN>`. `freeze` has no body; `activate` sends
+  `{"side": "google"|"azure"}` and also unfreezes.
+- `tests/test_failover.py` runs Azure's real SDK against `fake_azure.py`, which stands
+  in at the HTTP layer. Add a fault there, not a mock of our own functions.
+
 ## The `command` decision — do not undo this
 
 **The containers set no `command`.** The Dockerfile's `ENTRYPOINT` names the
@@ -236,8 +276,8 @@ test that only asserts a mock.
 
 Two things the fixtures exist to guarantee:
 
-- `conftest.py` clears `GCP_PROJECT` and `STATE_BUCKET`. Either one set
-  would let a missing value fall through to a real network call, and the suite
+- `conftest.py` clears `GCP_PROJECT`, `STATE_BUCKET` and the failover settings. Any
+  one set would let a missing value fall through to a real network call, and the suite
   would pass or fail depending on whose machine it ran on.
 - `TestClient` points at `https://testserver`. The session cookie is `Secure`, and
   an http client accepts it and then never sends it back — every gated request

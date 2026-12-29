@@ -694,6 +694,46 @@ To put it back once the cloud is:
 3. Delete `.health.json` and `.health.chat.json`: they are your health records,
    unencrypted.
 
+## Failing over to Azure
+
+**Off until the settings below are given**, and nothing deployed has them yet
+([the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
+With them, Google copies the log and the chat to the
+[Azure standby](#the-azure-standbys-terraform) after each save, and the standby can
+take over saving. The rule throughout: a save reported as successful is never
+silently lost.
+
+Don't switch it on until `make import`, `make insight` and `make garmin-sync` pass these
+settings too: today they give only the bucket, so they would save to Google without
+checking who may.
+
+Only one cloud may save at a time. `writer.json`, beside the copies, names it: `gcp`
+(or never written), `azure`, or `failback` while the data moves back, when neither
+may. A refused save shows "saving is paused" (a 503) and writes nothing.
+
+| Setting | Where | What |
+| --- | --- | --- |
+| `REPLICA_CONTAINER_URL`, `REPLICA_TENANT_ID`, `REPLICA_CLIENT_ID` | Google | The container to copy to, and the identity to do it as. There is no key |
+| `FAILOVER_URL` | both | The Cloudflare Worker that knows which side is active. It must be `https://`. Without it the standby is read-only |
+| `FAILOVER-ADMIN-TOKEN` | Google, `failback` only | The secret the Worker's `freeze` and `activate` need |
+| `LOG_CONTAINER_URL` | the standby | The container that is its only store |
+
+Google needs all four of its settings or none. If Azure is down, a save still
+succeeds while the Worker says Google is active, and logs `replica: behind`.
+
+- `health replicate` catches the copies up. It logs `replica: all documents current`,
+  or exits 1. `ChangedOnAzureError` means a save was stranded on Azure: run
+  `health failback`, even though Google is active.
+- `health failback` freezes saves, brings the standby's data to Google and makes
+  Google active. If it stops part-way, run it again. Where both sides hold saves the
+  other lacks it moves nothing, reactivates the side that was saving and names both versions:
+  choose with `--keep azure` or `--keep google`. The other version stays in its
+  bucket's or container's older versions. `--keep google` also settles a log on Azure
+  that doesn't parse.
+
+The standby isn't ready (`/readyz` fails) until the log has been copied to it, so run
+`health replicate` before deploying it.
+
 ## CI
 
 Every workflow is a thin caller of a reusable workflow in
@@ -734,8 +774,8 @@ policy. State is `health/dev` in the `jaywithers-tfstate` bucket.
 [`terraform/standby/`](terraform/standby/README.md) is a second root: a container
 app on the shared Azure environment that will take over when Google Cloud is down,
 with its own copy of the log and its own secrets. **Nothing copies to it or sends
-traffic to it yet**; it runs the placeholder image
-([the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
+traffic to it yet** ([failing over](#failing-over-to-azure) is off); it runs the
+placeholder image ([the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
 
 `ci-terraform` plans whichever root a pull request changes, and
 `cd-terraform-standby` applies this one, signed in to Azure with the `AZURE_*`

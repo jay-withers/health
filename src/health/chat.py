@@ -69,8 +69,24 @@ def parse(raw: str) -> tuple[Message, ...]:
 
 
 def save(messages: tuple[Message, ...]) -> None:
+    store.save_chat(_dump(messages))
+
+
+def _dump(messages: tuple[Message, ...]) -> str:
     kept = messages[-STORED_MESSAGES:]
-    store.save_chat(json.dumps({"messages": [m.to_json() for m in kept]}, indent=2))
+    return json.dumps({"messages": [m.to_json() for m in kept]}, indent=2)
+
+
+def append(exchange: tuple[Message, ...]) -> None:
+    """Add a turn to whatever the stored conversation holds by now."""
+
+    def add(raw: str | None) -> str:
+        current = parse(raw) if raw is not None else ()
+        # Already there if an earlier try's answer was lost.
+        new = tuple(m for m in exchange if m not in current)
+        return _dump((*current, *new))
+
+    store.update_chat(add)
 
 
 def clear() -> None:
@@ -80,13 +96,13 @@ def clear() -> None:
 def send(
     log: Log, history: tuple[Message, ...], text: str, today: date | None = None
 ) -> tuple[Message, ...]:
-    """`history` plus `text` and the model's reply. Raises, saving nothing, if the call fails."""
+    """`text` and the model's reply to it after `history`. Raises if the call fails."""
     today = today or datetime.now(UTC).date()
     now = datetime.now(UTC).isoformat(timespec="seconds")
     asked = Message(role="user", content=text, at=now)
     reply = insights.complete(_messages(log, (*history, asked), today))
     answered = Message(role="assistant", content=reply, at=now)
-    return (*history, asked, answered)
+    return (asked, answered)
 
 
 def _messages(log: Log, conversation: tuple[Message, ...], today: date) -> list[dict[str, str]]:

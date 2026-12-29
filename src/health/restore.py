@@ -22,8 +22,9 @@ logger = logging.getLogger(__name__)
 
 def run(log_file: str, chat_file: str | None = None, *, force: bool = False) -> int:
     """Decrypt and check every file, then write them all or none. 0 when restored."""
-    if settings().state_bucket:
-        logger.error("refusing to restore: STATE_BUCKET is set, and this only writes local files")
+    remote = settings().remote_store
+    if remote:
+        logger.error("refusing to restore: %s is set, and this only writes local files", remote)
         return 1
 
     existing = [n for n in (store.BLOB_NAME, store.CHAT_BLOB_NAME) if store.load_raw(n) is not None]

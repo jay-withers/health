@@ -1,4 +1,4 @@
-"""One entrypoint: `health serve|import|show|seed|insight|garmin-sync|backup|restore|selfcheck`.
+"""One entrypoint for the app and its jobs; `health --help` lists the commands.
 
 Terraform sets no `command`, only `args`: the Dockerfile's ENTRYPOINT is the
 one place this script is named.
@@ -83,6 +83,15 @@ def main(argv: list[str] | None = None) -> int:
     restore.add_argument("--chat", help="path to chat.json.age, to bring the chat back too")
     restore.add_argument("--force", action="store_true", help="replace an existing local log")
 
+    sub.add_parser("replicate", help="bring the Azure standby's copies up to date")
+
+    move_back = sub.add_parser("failback", help="move the data back from the Azure standby")
+    move_back.add_argument(
+        "--keep",
+        choices=("azure", "google"),
+        help="whose version wins where both sides hold saves the other lacks",
+    )
+
     sub.add_parser(
         "selfcheck",
         help="check settings, secrets and storage as a job would, doing nothing",
@@ -113,6 +122,14 @@ def main(argv: list[str] | None = None) -> int:
         from . import restore as restoring
 
         return restoring.run(args.log, args.chat, force=args.force)
+    if args.command == "replicate":
+        from . import failback
+
+        return failback.replicate()
+    if args.command == "failback":
+        from . import failback
+
+        return failback.run(args.keep)
     if args.command == "selfcheck":
         from . import selfcheck
 
@@ -157,14 +174,16 @@ def _import(args: argparse.Namespace) -> int:
 
 
 def _seed(args: argparse.Namespace) -> int:
-    """Write a sample log to the *local* file; refuses when STATE_BUCKET is set."""
+    """Write a sample log to the *local* file; refuses when the log lives elsewhere."""
     from . import store
     from .seed import sample_log
 
-    if settings().state_bucket:
+    remote = settings().remote_store
+    if remote:
         logging.getLogger("health").error(
-            "refusing to seed: STATE_BUCKET is set, and this would overwrite "
-            "the real log with invented sessions. Run it without that variable."
+            "refusing to seed: %s is set, and this would overwrite "
+            "the real log with invented sessions. Run it without that variable.",
+            remote,
         )
         return 1
 

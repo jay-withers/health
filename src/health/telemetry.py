@@ -9,7 +9,7 @@ import sys
 from .settings import on_cloud_run, settings
 
 # Chatty at INFO and say nothing useful about a session.
-_NOISY = ("httpx", "httpcore", "google.auth", "urllib3")
+_NOISY = ("httpx", "httpcore", "google.auth", "urllib3", "azure")
 
 
 class _CloudFormatter(logging.Formatter):

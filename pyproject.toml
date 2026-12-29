@@ -22,6 +22,8 @@ dependencies = [
   "pyrage>=1.4",
   "boto3>=1.44",
   "mcp>=2,<3",
+  "azure-identity>=1.19",
+  "azure-storage-blob>=12.24",
 ]
 
 [project.optional-dependencies]

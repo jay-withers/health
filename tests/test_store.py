@@ -5,8 +5,6 @@ from __future__ import annotations
 import io
 import json
 import pathlib
-import types
-from collections.abc import Callable
 from urllib.parse import parse_qs, urlsplit
 
 import google.cloud.storage
@@ -25,6 +23,7 @@ from health import settings as settings_module
 from health import store
 from health.model import Log
 
+from . import fake_bucket
 from .factories import block, entry, session
 
 
@@ -84,62 +83,9 @@ def test_a_local_write_is_atomic(monkeypatch, tmp_path):
 
 # --- the bucket --------------------------------------------------------------
 #
-# The Cloud Storage path, faked at `google.cloud.storage.Client`. The fake
-# enforces generation preconditions itself, as the service does.
+# The Cloud Storage path, against `fake_bucket`.
 
 BUCKET = "test-log-bucket"
-
-
-class _FakeBucketStore:
-    def __init__(self) -> None:
-        self.projects: list[str | None] = []
-        self.bucket_name = ""
-        self.bucket_exists = True
-        self.objects: dict[str, tuple[bytes, int]] = {}
-        self.uploads: list[dict] = []
-        self.download_raises: Exception | None = None
-        self.upload_raises: list[Exception] = []
-        # Another writer, landing just before the next upload is judged.
-        self.before_upload: list[Callable[[], None]] = []
-
-    def put(self, name: str, content: bytes) -> int:
-        generation = self.objects.get(name, (b"", 1000))[1] + 1
-        self.objects[name] = (content, generation)
-        return generation
-
-    def content(self, name: str = "gymlog.json") -> bytes:
-        return self.objects[name][0]
-
-
-class _FakeBlob:
-    def __init__(self, store_: _FakeBucketStore, name: str) -> None:
-        self._store = store_
-        self.name = name
-        self.generation: int | None = None
-
-    def download_as_bytes(self) -> bytes:
-        if self._store.download_raises is not None:
-            raise self._store.download_raises
-        if not self._store.bucket_exists or self.name not in self._store.objects:
-            raise NotFound("not there")
-        content, self.generation = self._store.objects[self.name]
-        return content
-
-    def upload_from_string(
-        self, data: bytes | str, content_type: str, if_generation_match: int | None = None
-    ) -> None:
-        body = data.encode("utf-8") if isinstance(data, str) else data
-        self._store.uploads.append({"name": self.name, "match": if_generation_match})
-        if self._store.before_upload:
-            self._store.before_upload.pop(0)()
-        if self._store.upload_raises:
-            raise self._store.upload_raises.pop(0)
-        if not self._store.bucket_exists:
-            raise NotFound("no such bucket")
-        current = self._store.objects.get(self.name, (b"", 0))[1]
-        if if_generation_match is not None and if_generation_match != current:
-            raise PreconditionFailed("the generation moved")
-        self.generation = self._store.put(self.name, body)
 
 
 @pytest.fixture
@@ -148,23 +94,7 @@ def bucket(monkeypatch):
     monkeypatch.setenv("STATE_BUCKET", BUCKET)
     monkeypatch.setenv("GCP_PROJECT", "test-project")
     settings_module.settings.cache_clear()
-    fake = _FakeBucketStore()
-
-    class _Client:
-        def __init__(self, project: str | None = None) -> None:
-            fake.projects.append(project)
-
-        def bucket(self, name: str) -> object:
-            fake.bucket_name = name
-            return types.SimpleNamespace(blob=lambda blob_name: _FakeBlob(fake, blob_name))
-
-        def list_blobs(self, name: str, prefix: str, max_results: int) -> list[str]:
-            if not fake.bucket_exists:
-                raise NotFound("no such bucket")
-            return [n for n in fake.objects if n.startswith(prefix)][:max_results]
-
-    monkeypatch.setattr(google.cloud.storage, "Client", _Client)
-    return fake
+    return fake_bucket.install(monkeypatch)
 
 
 def _stored(log: Log) -> bytes:

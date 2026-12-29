@@ -6,6 +6,8 @@ writes, sends and calls nothing. Exits 1 on any failure, never printing a value.
 
 from __future__ import annotations
 
+import logging
+
 from appkit import selfcheck as kit
 
 # Checked only in the job given a bucket, so a missing R2 key fails that job alone.
@@ -18,6 +20,8 @@ SECRETS = (
     "GARMIN-PASSWORD",
 )
 
+logger = logging.getLogger(__name__)
+
 __all__ = ["BACKUP_SECRETS", "SECRETS", "checks", "run"]
 
 
@@ -29,6 +33,7 @@ def checks() -> list[kit.Check]:
         ("settings", settings),
         *kit.secret_checks(SECRETS, secret),
         ("storage", store.load),
+        ("failover", _failover),
         # The round trip only: one old rule violation would otherwise block every release.
         *kit.integrity_checks(
             store.BLOB_NAME,
@@ -38,6 +43,21 @@ def checks() -> list[kit.Check]:
         ),
         *kit.backup_checks(backup.JOB),
     ]
+
+
+def _failover() -> None:
+    """Fail on half the settings. Azure being down only warns: it must not hold a release."""
+    from . import azure_blobs, failback, failover
+    from .settings import replicating
+
+    if not replicating():
+        return
+    try:
+        failover.read_writer()
+        for name in failback.DOCUMENTS:
+            azure_blobs.properties(name)
+    except Exception as exc:
+        logger.warning("the standby's container can't be read (%s)", type(exc).__name__)
 
 
 def run() -> int:

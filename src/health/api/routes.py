@@ -2003,13 +2003,16 @@ def chat_send(message: str = Form(default="")) -> Any:
 
     log, _generation = store.load()
     try:
-        conversation = chat.send(log, chat.load(), text)
+        exchange = chat.send(log, chat.load(), text)
     except Exception as exc:
         logger.exception("chat reply failed")
         raise ChatFailed(
             "could not get a reply from Gemini — your message was not saved. Try again shortly."
         ) from exc
-    chat.save(conversation)
+    try:
+        chat.append(exchange)
+    except store.ConflictError as exc:
+        raise ConflictResponse("the chat changed elsewhere; your message was not saved") from exc
     return RedirectResponse("/chat#latest", status_code=status.HTTP_303_SEE_OTHER)
 
 
@@ -2017,7 +2020,10 @@ def chat_send(message: str = Form(default="")) -> Any:
 def chat_clear() -> Any:
     from .. import chat
 
-    chat.clear()
+    try:
+        chat.clear()
+    except store.ConflictError as exc:
+        raise ConflictResponse("the chat changed elsewhere; it was not cleared") from exc
     return RedirectResponse("/chat", status_code=status.HTTP_303_SEE_OTHER)
 
 

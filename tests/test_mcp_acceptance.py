@@ -306,7 +306,7 @@ def test_nothing_writes_to_the_log(token, client, monkeypatch, tmp_path):
     def refuse(*args, **kwargs):
         raise AssertionError("something wrote")
 
-    for name in ("save", "update", "save_chat", "save_garmin_session"):
+    for name in ("save", "update", "save_chat", "update_chat", "save_garmin_session"):
         monkeypatch.setattr(store, name, refuse)
     every_tool(client)
     after = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.iterdir()}
