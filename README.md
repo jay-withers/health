@@ -703,6 +703,10 @@ With them, Google copies the log and the chat to the
 take over saving. The rule throughout: a save reported as successful is never
 silently lost.
 
+Don't switch it on until `make import`, `make insight` and `make garmin-sync` pass these
+settings too: today they give only the bucket, so they would save to Google without
+checking who may.
+
 Only one cloud may save at a time. `writer.json`, beside the copies, names it: `gcp`
 (or never written), `azure`, or `failback` while the data moves back, when neither
 may. A refused save shows "saving is paused" (a 503) and writes nothing.
@@ -710,7 +714,7 @@ may. A refused save shows "saving is paused" (a 503) and writes nothing.
 | Setting | Where | What |
 | --- | --- | --- |
 | `REPLICA_CONTAINER_URL`, `REPLICA_TENANT_ID`, `REPLICA_CLIENT_ID` | Google | The container to copy to, and the identity to do it as. There is no key |
-| `FAILOVER_URL` | both | The Cloudflare Worker that knows which side is active. Without it the standby is read-only |
+| `FAILOVER_URL` | both | The Cloudflare Worker that knows which side is active. It must be `https://`. Without it the standby is read-only |
 | `FAILOVER-ADMIN-TOKEN` | Google, `failback` only | The secret the Worker's `freeze` and `activate` need |
 | `LOG_CONTAINER_URL` | the standby | The container that is its only store |
 
@@ -723,7 +727,11 @@ succeeds while the Worker says Google is active, and logs `replica: behind`.
   Google active. If it stops part-way, run it again. Where both sides hold saves the
   other lacks it moves nothing, leaves the standby active and names both versions:
   choose with `--keep azure` or `--keep google`. The other version stays in its
-  bucket's or container's older versions.
+  bucket's or container's older versions. `--keep google` also settles a log on Azure
+  that doesn't parse.
+
+The standby isn't ready (`/readyz` fails) until the log has been copied to it, so run
+`health replicate` before deploying it.
 
 ## CI
 

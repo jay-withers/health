@@ -1,7 +1,7 @@
 """The standby's blob container: whole blobs, every write conditional on what was read.
 
-On the standby it is the only store; on Google it holds the copy of each save.
-Google reaches it on every save, so a call gives up in seconds and never retries.
+On the standby it is the only store, so a blip is retried. On Google it holds the copy
+of each save, so a call gives up in seconds and is never repeated.
 """
 
 from __future__ import annotations
@@ -13,12 +13,8 @@ from typing import Any
 
 from .settings import settings
 
-TIMEOUT_SECONDS = 3
-_LIMITS: dict[str, Any] = {
-    "retry_total": 0,
-    "connection_timeout": TIMEOUT_SECONDS,
-    "read_timeout": TIMEOUT_SECONDS,
-}
+_GOOGLE_LIMITS: dict[str, Any] = {"retry_total": 0, "connection_timeout": 3, "read_timeout": 3}
+_STANDBY_LIMITS: dict[str, Any] = {"retry_total": 2, "connection_timeout": 3, "read_timeout": 10}
 
 
 class MovedError(RuntimeError):
@@ -79,13 +75,47 @@ def write(
             **condition,
         )
     except (ResourceModifiedError, ResourceExistsError) as exc:
+        # A retry after a lost answer finds this very write already there.
+        held = read(name)
+        if (
+            held
+            and held.data == data
+            and held.generation == generation
+            and held.changed_on_azure == changed_on_azure
+        ):
+            return held.etag
         raise MovedError(f"{name} changed on Azure") from exc
     return str(written["etag"])
 
 
+def delete(name: str, etag: str) -> None:
+    """Delete the version `etag` names. It stays among the container's older versions."""
+    from azure.core import MatchConditions
+    from azure.core.exceptions import ResourceModifiedError
+
+    try:
+        _client(name).delete_blob(etag=etag, match_condition=MatchConditions.IfNotModified)
+    except ResourceModifiedError as exc:
+        raise MovedError(f"{name} changed on Azure") from exc
+
+
 def _download(name: str) -> Blob:
-    stream = _client(name).download_blob()
+    stream = _client(name).download_blob(raw_response_hook=_read_body)
     return _blob(stream.properties, stream.readall())
+
+
+def _read_body(response: Any) -> None:
+    """Load the body as part of the request, so a stall obeys the client's retry limits.
+
+    Left to stream it, the SDK repeats a stalled download three times whatever they say.
+    """
+    import requests
+    from azure.core.exceptions import ServiceResponseError
+
+    try:
+        _ = response.http_response.internal_response.content
+    except requests.RequestException as exc:
+        raise ServiceResponseError(str(exc), error=exc) from exc
 
 
 def _blob(found: Any, data: bytes = b"") -> Blob:
@@ -118,19 +148,27 @@ def _client(name: str) -> Any:
 @lru_cache(maxsize=1)
 def _container() -> Any:
     from azure.identity import ClientAssertionCredential, ManagedIdentityCredential
-    from azure.storage.blob import ContainerClient
+    from azure.storage.blob import ContainerClient, LinearRetry
 
     cfg = settings()
     credential: Any
     if cfg.log_container_url:
         url = cfg.log_container_url
-        credential = ManagedIdentityCredential(client_id=cfg.azure_client_id or None, **_LIMITS)
+        credential = ManagedIdentityCredential(
+            client_id=cfg.azure_client_id or None, **_STANDBY_LIMITS
+        )
+        # The storage SDK's default waits 15 seconds before its first retry.
+        limits = {
+            **_STANDBY_LIMITS,
+            "retry_policy": LinearRetry(backoff=1, random_jitter_range=1, retry_total=2),
+        }
     else:
         url = cfg.replica_container_url
         credential = ClientAssertionCredential(
-            cfg.replica_tenant_id, cfg.replica_client_id, _google_token, **_LIMITS
+            cfg.replica_tenant_id, cfg.replica_client_id, _google_token, **_GOOGLE_LIMITS
         )
-    return ContainerClient.from_container_url(url.rstrip("/"), credential=credential, **_LIMITS)
+        limits = _GOOGLE_LIMITS
+    return ContainerClient.from_container_url(url.rstrip("/"), credential=credential, **limits)
 
 
 def _google_token() -> str:

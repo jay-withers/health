@@ -114,6 +114,11 @@ class Container:
         if not self.exists:
             return self._error(request, 404, "ContainerNotFound")
         held = self.blobs.get(name)
+        if method == "DELETE":
+            if held is None or request.headers.get("If-Match") != held.etag:
+                return self._error(request, 412, "ConditionNotMet")
+            del self.blobs[name]
+            return _response(request, 202, b"", {})
         if method == "PUT":
             return self._put(request, name, held)
         if held is None:
@@ -179,7 +184,7 @@ class Worker:
             raise requests.ConnectTimeout("the Worker doesn't answer")
         path = urlsplit(request.url or "").path
         if request.method == "GET" and path == "/status":
-            return _json(request, {"active": self.active, "frozen": self.frozen})
+            return self._status(request)
         if request.headers.get("Authorization") != f"Bearer {ADMIN_TOKEN}":
             return _json(request, {"error": "no"}, 401)
         action = path.removeprefix("/")
@@ -193,7 +198,10 @@ class Worker:
             self.active = json.loads(body)["side"]
             self.frozen = False
         self.wrote()
-        return _json(request, {})
+        return self._status(request)
+
+    def _status(self, request: requests.PreparedRequest) -> requests.Response:
+        return _json(request, {"active": self.active, "frozen": self.frozen})
 
 
 class Network:
@@ -240,5 +248,7 @@ def install(monkeypatch: pytest.MonkeyPatch) -> Network:
         "send",
         lambda adapter, request, **options: network.send(adapter, request, **options),
     )
+    # So a retry doesn't wait.
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
     monkeypatch.setattr(id_token, "fetch_id_token", lambda _request, _audience: GOOGLE_TOKEN)
     return network

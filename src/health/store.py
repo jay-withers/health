@@ -64,15 +64,10 @@ def save(
     if problems:
         raise IntegrityError(problems)
 
-    home = _home()
-    if home == "local":
+    if _home() == "local":
         _save_local(log)
         return None  # a local file has no version
-
-    raw = log.to_json().encode("utf-8")
-    if home == "azure":
-        return _save_on_azure(BLOB_NAME, raw, None if version is None else str(version))
-    return _save_on_google(BLOB_NAME, raw, 0 if version is None else int(version))
+    return _write(BLOB_NAME, log.to_json().encode("utf-8"), version)
 
 
 def update(change: Callable[[Log], Log]) -> Log:
@@ -95,7 +90,14 @@ def update(change: Callable[[Log], Log]) -> Log:
     raise AssertionError("unreachable")
 
 
-def _save_on_google(name: str, raw: bytes, expected: int | None) -> int:
+def _write(name: str, raw: bytes, version: Version | None) -> Version:
+    """Write a document over the version it was read at, or create it if None."""
+    if _home() == "azure":
+        return _save_on_azure(name, raw, None if version is None else str(version))
+    return _save_on_google(name, raw, 0 if version is None else int(version))
+
+
+def _save_on_google(name: str, raw: bytes, expected: int) -> int:
     """Write one document to the bucket and, when that is on, copy it to the standby."""
     if not replicating():
         return write_bucket(name, raw, expected)
@@ -198,8 +200,26 @@ def load_chat() -> str | None:
 
 
 def save_chat(conversation_json: str) -> None:
-    """Persist the chat, overwriting it. No precondition: a lost race costs one exchange."""
-    _save_side(CHAT_BLOB_NAME, conversation_json)
+    """Replace the whole chat, whatever it holds."""
+    update_chat(lambda _current: conversation_json)
+
+
+def update_chat(change: Callable[[str | None], str]) -> None:
+    """Read the chat, apply `change`, write, retrying once if it moved, as `update` does."""
+    if _home() == "local":
+        _save_side(CHAT_BLOB_NAME, change(load_chat()))
+        return
+    for attempt in (1, 2):
+        found = _read(CHAT_BLOB_NAME)
+        raw, version = found or (None, None)
+        updated = change(None if raw is None else raw.decode("utf-8")).encode("utf-8")
+        try:
+            _write(CHAT_BLOB_NAME, updated, version)
+            return
+        except ConflictError:
+            if attempt == 2:
+                raise
+            logger.warning("chat changed under us, retrying against the newer one")
 
 
 _LOCAL_SUFFIXES = {CHAT_BLOB_NAME: ".chat.json", GARMIN_SESSION_BLOB_NAME: ".garmin-session.json"}
@@ -254,28 +274,11 @@ def _load_side(name: str) -> str | None:
 
 def _save_side(name: str, text: str) -> None:
     raw = text.encode("utf-8")
-    home = _home()
-    if home == "local":
+    if _home() == "local":
         path = _local_side_path(name)
         _stage(path, raw).replace(path)
-    elif home == "azure":
-        _overwrite_on_azure(name, raw)
-    elif name == CHAT_BLOB_NAME:
-        _save_on_google(name, raw, None)
     else:
         write_bucket(name, raw, None)
-
-
-def _overwrite_on_azure(name: str, raw: bytes) -> None:
-    """The last save wins, as on Google, but only while the standby is the writer."""
-    for attempt in (1, 2):
-        held = azure_blobs.properties(name)
-        try:
-            _save_on_azure(name, raw, held.etag if held else None)
-            return
-        except ConflictError:
-            if attempt == 2:
-                raise
 
 
 def _load_local() -> tuple[Log, Version | None]:

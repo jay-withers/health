@@ -16,7 +16,7 @@ from appkit import secretmanager
 
 # Re-exported: conftest clears its cache.
 from appkit.keyvault import dotenv as dotenv
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -66,6 +66,14 @@ class Settings(BaseSettings):
     backup_r2_endpoint: str = ""
     backup_age_recipient: str = ""
     log_level: str = Field(default="INFO")
+
+    @field_validator("failover_url")
+    @classmethod
+    def _https_only(cls, value: str) -> str:
+        """The admin token is sent there."""
+        if value and not value.startswith("https://"):
+            raise ValueError("FAILOVER_URL must start with https://")
+        return value
 
     @property
     def remote_store(self) -> str:

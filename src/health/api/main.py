@@ -45,7 +45,10 @@ def _ready() -> None:
     """Readiness: the cheapest read that proves storage is reachable."""
     from .. import store
 
-    store.load()
+    _log, version = store.load()
+    if version is None and settings().log_container_url:
+        # The Worker must not send anyone to a standby that would show an empty log.
+        raise RuntimeError("Google has never copied the log here")
 
 
 def _alias_probes(app: FastAPI) -> None:

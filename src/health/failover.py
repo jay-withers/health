@@ -68,9 +68,23 @@ def save_on_standby(name: str, raw: bytes, etag: str | None) -> str:
     """
     held = azure_blobs.properties(name)
     _claim()
-    return azure_blobs.write(
+    written = azure_blobs.write(
         name, raw, etag, generation=held.generation if held else None, changed_on_azure=True
     )
+    if etag is None:
+        _confirm_created(name, written)
+    return written
+
+
+def _confirm_created(name: str, etag: str) -> None:
+    """Take back a new document if a failback began first.
+
+    There was no ETag for it to change, so it may have finished without seeing this.
+    """
+    writer, _etag = read_writer()
+    if writer != AZURE_WRITES:
+        azure_blobs.delete(name, etag)
+        raise NotWriterError(f"the writer became {writer}")
 
 
 def _claim() -> None:
@@ -119,17 +133,27 @@ def _side_taking_saves() -> str | None:
     if not url:
         return None
     try:
-        response = requests.get(f"{url.rstrip('/')}/status", timeout=TIMEOUT)
-        response.raise_for_status()
-        answer = response.json()
-        return str(answer["active"]) if answer["frozen"] is False else None
+        active, frozen = _state(
+            requests.get(f"{url.rstrip('/')}/status", timeout=TIMEOUT, allow_redirects=False)
+        )
+        return None if frozen else active
     except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
         logger.warning("the failover Worker gave no answer (%s)", type(exc).__name__)
         return None
 
 
+def _state(response: requests.Response) -> tuple[str, bool]:
+    """The active side and whether saves are frozen, as every answer of the Worker's says."""
+    if response.status_code != 200:
+        raise ValueError(f"HTTP {response.status_code}")
+    answer = response.json()
+    if answer["active"] not in ("google", "azure") or not isinstance(answer["frozen"], bool):
+        raise ValueError("not a state")
+    return answer["active"], answer["frozen"]
+
+
 def tell_worker(action: str, side: str | None = None) -> None:
-    """Freeze saves, or activate `side` and unfreeze. Raises unless the Worker confirms."""
+    """`freeze` saves, or `activate` a side and unfreeze. Raises unless the Worker did it."""
     response = requests.post(
         f"{settings().failover_url.rstrip('/')}/{action}",
         json={"side": side} if side else None,
@@ -137,5 +161,6 @@ def tell_worker(action: str, side: str | None = None) -> None:
         timeout=TIMEOUT,
         allow_redirects=False,
     )
-    if response.status_code >= 300:
-        raise requests.HTTPError(f"{action}: HTTP {response.status_code}")
+    active, frozen = _state(response)
+    if frozen != (action == "freeze") or side not in (None, active):
+        raise ValueError(f"the Worker didn't {action}")

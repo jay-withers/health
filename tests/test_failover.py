@@ -15,7 +15,7 @@ from appkit import selfcheck as kit
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import PreconditionFailed, ServiceUnavailable
 
-from health import azure_blobs, selfcheck, store
+from health import azure_blobs, chat, selfcheck, store
 from health import settings as settings_module
 from health.api.main import app
 from health.cli import main
@@ -655,9 +655,13 @@ def test_failback_with_nothing_saved_on_the_standby_only_switches_back(running, 
     if writer:
         running.set_writer(writer)
     running.fail_over()
-    before = dict(running.bucket.objects), dict(running.azure.blobs)
+    before = dict(running.bucket.objects), running.azure.blobs[LOG], running.azure.blobs[CHAT]
     assert _run(running, caplog, "failback")[0] == 0
-    assert (running.bucket.objects, running.azure.blobs) == before
+    assert (
+        running.bucket.objects,
+        running.azure.blobs[LOG],
+        running.azure.blobs[CHAT],
+    ) == before
     _home_again(running)
 
 
@@ -754,6 +758,7 @@ def test_a_divergence_keeps_both_and_hands_back_to_the_standby(diverged, caplog)
     assert f"gymlog.json: both sides changed it: Google generation {generation}" in text
     assert etag in text and f"version-{etag}" in text
     assert "--keep" in text
+    assert "this run moved nothing" in text and "already the same" not in text
     assert "chat.json: both" not in text
     assert "2026-09" not in "".join(_messages(caplog))
 
@@ -857,8 +862,9 @@ def test_a_failback_that_cant_switch_traffic_says_to_rerun(failed_over, caplog):
 
 
 def test_a_failback_that_loses_azure_says_saves_are_still_frozen(failed_over, caplog):
-    _azure_down(failed_over)
+    failed_over.worker.wrote = lambda: _azure_down(failed_over)
     code, text = _run(failed_over, caplog, "failback")
+    failed_over.worker.wrote = lambda: None
     assert code == 1
     assert "saves stay frozen" in text
     failed_over.network.azure_down = None
@@ -927,3 +933,280 @@ def test_selfcheck_reads_the_writer_and_both_copies_and_writes_nothing(running, 
         ("HEAD", CHAT),
         ("HEAD", LOG),
     ]
+
+
+# --- what the review found -----------------------------------------------------
+
+
+@pytest.mark.parametrize("name", [LOG, CHAT])
+def test_a_standby_create_that_outlives_a_failback_is_taken_back(estate, caplog, name):
+    """A document on neither side has no ETag for the failback to change."""
+    other = CHAT if name == LOG else LOG
+    estate.fail_over()
+    with estate.standby():
+        _save(other, "2026-09-15")
+        estate.azure.once_before("PUT", name, lambda: _run(estate, caplog, "failback"))
+        with pytest.raises(NotWriterError):
+            _save(name, "2026-09-18")
+    assert name not in estate.azure.blobs
+    assert _run(estate, caplog, "replicate")[0] == 0
+
+
+def test_a_standby_create_a_failback_already_moved_isnt_deleted(estate, caplog):
+    """The failback saw it, so the ETag has changed by the time this looks at the writer."""
+    estate.fail_over()
+    with estate.standby():
+        _train("2026-09-15")
+        estate.azure.after.append(("PUT", CHAT, lambda: _run(estate, caplog, "failback")))
+        with pytest.raises(NotWriterError):
+            store.save_chat('{"messages": ["on azure"]}')
+    assert estate.on_google(CHAT) == b'{"messages": ["on azure"]}'
+    _home_again(estate)
+
+
+def test_a_standby_create_before_a_failback_begins_is_kept(estate):
+    estate.fail_over()
+    with estate.standby():
+        store.save_chat('{"messages": ["on azure"]}')
+    assert estate.on_azure(CHAT) == b'{"messages": ["on azure"]}'
+
+
+def test_a_late_first_claim_cant_lock_google_out_after_a_failback(running, caplog):
+    running.fail_over()
+    with running.standby():
+        running.azure.once_before("PUT", "writer.json", lambda: _run(running, caplog, "failback"))
+        with pytest.raises(NotWriterError):
+            _train("2026-09-15")
+    _home_again(running)
+
+
+def test_a_claim_landing_as_a_failback_starts_is_moved_like_any_other(running, caplog):
+    running.fail_over()
+
+    def claim() -> None:
+        running.set_writer("azure")
+        held = running.azure.blobs[LOG]
+        saved = Log.from_json(held.data.decode()).with_session(
+            session("2026-09-15", "2026-09-01", "A")
+        )
+        running.azure.put(LOG, saved.to_json().encode(), changed_on_azure="1", **held.metadata)
+
+    running.azure.once_before("PUT", "writer.json", claim)
+    assert _run(running, caplog, "failback")[0] == 0
+    assert _days(running.on_google()) == ["2026-09-15"]
+    _home_again(running)
+
+
+@pytest.mark.parametrize("side", [GOOGLE, STANDBY])
+def test_a_chat_exchange_joins_whatever_was_saved_meanwhile(running, side):
+    if side is STANDBY:
+        running.fail_over()
+    with running.on(side):
+        first, second = (chat.Message("user", text, "") for text in ("first", "second"))
+
+        def meanwhile() -> None:
+            chat.append((first,))
+
+        if side is STANDBY:
+            running.azure.once_before("PUT", CHAT, meanwhile)
+        else:
+            running.bucket.before_upload.append(meanwhile)
+        chat.append((second,))
+        assert [m.content for m in chat.load()] == ["first", "second"]
+
+
+def test_a_google_chat_stuck_through_a_whole_failover_keeps_what_came_back(running, caplog):
+    def failover_and_back() -> None:
+        running.fail_over()
+        with running.standby():
+            chat.append((chat.Message("user", "on azure", ""),))
+        assert _run(running, caplog, "failback")[0] == 0
+
+    with running.google():
+        running.bucket.before_upload.append(failover_and_back)
+        chat.append((chat.Message("user", "on google", ""),))
+        assert [m.content for m in chat.load()] == ["on azure", "on google"]
+    _home_again(running)
+
+
+@pytest.mark.parametrize("path", ["/chat", "/chat/clear"])
+def test_a_chat_that_keeps_conflicting_is_reported_as_not_saved(running, monkeypatch, path):
+    monkeypatch.setattr("health.insights.complete", lambda _messages: "a reply")
+    running.bucket.upload_raises = [PreconditionFailed("moved"), PreconditionFailed("again")]
+    before = running.on_google(CHAT)
+    with running.on({**GOOGLE, "REQUIRE_PASSCODE": "false"}):
+        client = TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
+        response = client.post(path, data={"message": "hello"}, follow_redirects=False)
+    assert response.status_code == 409
+    assert running.on_google(CHAT) == before
+
+
+@pytest.mark.parametrize("active", ["google", "azure"])
+def test_a_failback_that_cant_reach_azure_never_freezes_anything(failed_over, caplog, active):
+    failed_over.worker.active = active
+    _azure_down(failed_over)
+    code, text = _run(failed_over, caplog, "failback")
+    assert code == 1
+    assert "nothing was changed" in text
+    assert failed_over.worker.posts == []
+
+
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+def test_a_failback_that_loses_azure_with_nothing_to_move_leaves_google_saving(
+    running, caplog, method
+):
+    """It was started by mistake: Google is active, and Azure goes down part-way."""
+
+    def lose() -> None:
+        running.azure.fail(method, "writer.json", requests.ReadTimeout("down"))
+
+    running.worker.wrote = lose
+    assert _run(running, caplog, "failback")[0] == 1
+    assert (running.worker.active, running.worker.frozen) == ("google", False)
+
+
+def test_keep_google_settles_a_log_on_azure_that_doesnt_parse(failed_over, caplog):
+    held = failed_over.azure.blobs[LOG]
+    failed_over.azure.put(LOG, b"{ not json", **held.metadata)
+    google = failed_over.on_google()
+    code, text = _run(failed_over, caplog, "failback")
+    assert code == 1
+    assert "--keep google" in text
+    assert _run(failed_over, caplog, "failback", "--keep", "google")[0] == 0
+    assert failed_over.on_google() == google
+    assert failed_over.on_google(CHAT) == b'{"messages": ["on azure"]}'
+    _home_again(failed_over)
+
+
+def test_a_rerun_says_what_an_earlier_one_already_moved(diverged, caplog):
+    """The log was settled with --keep, then the chat changed on Google before its turn."""
+
+    diverged.azure.after.append(("PUT", LOG, _crash))
+    with diverged.google(), pytest.raises(KeyboardInterrupt):
+        main(["failback", "--keep", "azure"])
+    diverged.bucket.put(CHAT, b'{"messages": ["on google"]}')
+    code, text = _run(diverged, caplog, "failback")
+    assert code == 1
+    assert "nothing was moved" not in text
+    assert "this run moved nothing" in text
+    assert "already the same on both sides: gymlog.json" in text
+
+
+@pytest.mark.parametrize("method, name", [("GET", LOG), ("HEAD", LOG), ("GET", "writer.json")])
+def test_the_standby_rides_out_a_blip(failed_over, method, name):
+    failed_over.azure.fail(method, name, requests.ConnectTimeout("blip"))
+    with failed_over.standby():
+        _train("2026-09-18")
+    assert _days(failed_over.on_azure()) == ["2026-09-15", "2026-09-18"]
+
+
+def test_the_standby_rides_out_a_sign_in_blip(running, monkeypatch):
+    answers = [requests.ConnectTimeout("blip")]
+    send = running.network.send
+
+    def blip(adapter: object, request: requests.PreparedRequest, **options: object):
+        if "identity.test" in (request.url or "") and answers:
+            raise answers.pop()
+        return send(adapter, request, **options)
+
+    monkeypatch.setattr(running.network, "send", blip)
+    with running.standby():
+        assert store.load()[0].blocks
+
+
+@pytest.mark.parametrize("written", [LOG, CHAT, "writer.json"])
+@pytest.mark.parametrize("exists", [True, False])
+def test_a_standby_write_whose_answer_was_lost_is_saved_exactly_once(estate, written, exists):
+    """The retry finds its own write there, which mustn't read as someone else's."""
+    estate.fail_over()
+    if exists:
+        with estate.google():
+            store.save(Log())
+            chat.save(())
+
+    def lost() -> None:
+        raise requests.ReadTimeout("the answer was lost")
+
+    estate.azure.after.append(("PUT", written, lost))
+    with estate.standby():
+        chat.append((chat.Message("user", "hello", ""),))
+        _train("2026-09-15")
+        assert [m.content for m in chat.load()] == ["hello"]
+    assert _days(estate.on_azure()) == ["2026-09-15"]
+    assert estate.writer() == "azure"
+
+
+def test_the_standby_isnt_ready_until_google_has_copied_the_log_to_it(estate):
+    side = {**STANDBY, "REQUIRE_PASSCODE": "false"}
+    client = TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
+    with estate.on(side):
+        assert client.get("/ready").status_code == 503
+    with estate.google():
+        store.save(Log())
+    with estate.on(side):
+        assert client.get("/ready").status_code == 200
+
+
+def test_google_is_ready_with_no_log_yet(estate):
+    client = TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
+    with estate.google():
+        assert client.get("/ready").status_code == 200
+
+
+@pytest.mark.parametrize("url", ["http://failover.test", "failover.test"])
+def test_the_workers_address_must_be_https(estate, url):
+    with estate.on({**GOOGLE, "FAILOVER_URL": url}):
+        with pytest.raises(ValueError, match="FAILOVER_URL"):
+            settings_module.settings()
+        assert selfcheck.run() == 1
+
+
+def _answering(estate: Estate, monkeypatch, status: int, body: object, **headers: str) -> None:
+    monkeypatch.setattr(
+        estate.worker,
+        "answer",
+        lambda request: fake_azure._response(request, status, json.dumps(body).encode(), headers),
+    )
+
+
+@pytest.mark.parametrize("status", [201, 302, 500])
+def test_only_a_plain_200_status_from_the_worker_counts(running, monkeypatch, status):
+    _azure_down(running)
+    body = {"active": "google", "frozen": False}
+    _answering(running, monkeypatch, status, body, Location="https://elsewhere.test/")
+    _refused_on_google(running)
+
+
+@pytest.mark.parametrize(
+    "status, body",
+    [
+        (200, {}),
+        (200, []),
+        (200, {"active": "azure", "frozen": False}),
+        (202, {"active": "azure", "frozen": True}),
+        (302, {"active": "azure", "frozen": True}),
+    ],
+)
+def test_a_freeze_the_worker_doesnt_confirm_stops_the_failback(
+    failed_over, monkeypatch, caplog, status, body
+):
+    before = dict(failed_over.bucket.objects), dict(failed_over.azure.blobs)
+    _answering(failed_over, monkeypatch, status, body)
+    assert _run(failed_over, caplog, "failback")[0] == 1
+    assert (failed_over.bucket.objects, failed_over.azure.blobs) == before
+
+
+def test_an_activation_the_worker_doesnt_confirm_fails_the_failback(
+    failed_over, monkeypatch, caplog
+):
+    answer = failed_over.worker.answer
+
+    def ignores_activate(request: requests.PreparedRequest) -> requests.Response:
+        if (request.url or "").endswith("/activate"):
+            return fake_azure._json(request, {"active": "azure", "frozen": True})
+        return answer(request)
+
+    monkeypatch.setattr(failed_over.worker, "answer", ignores_activate)
+    code, text = _run(failed_over, caplog, "failback")
+    assert code == 1
+    assert "run it again" in text

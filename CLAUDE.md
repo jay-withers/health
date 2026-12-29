@@ -89,8 +89,23 @@ commands and `azure_blobs.py` the container. README has the settings.
 - **Google copies after its own save, never before**, and a failed copy never fails the
   save. A copy never replaces a blob marked `changed_on_azure` or a newer
   `gcs_generation`.
+- **A document the standby creates has no ETag to protect it**, so it checks the writer
+  again after the write and deletes the new blob unless it still says `azure`.
+- **Failback rewrites `writer.json` even when it already says `gcp`**, so a standby's
+  first claim that passed its checks is refused.
+- **The chat is changed through `store.update_chat`, on every store**: read, change,
+  write against that version. Never write back a conversation read before the model
+  replied.
 - **Azure calls on Google give up in 3 seconds with no SDK retries.** The SDK's defaults
-  would turn an Azure outage into minutes on every save.
+  would turn an Azure outage into minutes on every save. The standby does retry, and
+  `azure_blobs.write` recognises its own write when the first answer was lost.
+- **Nothing may be switched on until the `$(LIVE)` Makefile targets have the settings**:
+  with only `STATE_BUCKET` they save to Google without checking the writer.
+- **The Worker's contract.** `GET /status`, `POST /freeze` and `POST /activate` all answer
+  200 with `{"active": "google"|"azure", "frozen": true|false}`, the state after the
+  call; anything else, a redirect included, counts as no answer. The POSTs need
+  `Authorization: Bearer <FAILOVER-ADMIN-TOKEN>`. `freeze` has no body; `activate` sends
+  `{"side": "google"|"azure"}` and also unfreezes.
 - `tests/test_failover.py` runs Azure's real SDK against `fake_azure.py`, which stands
   in at the HTTP layer. Add a fault there, not a mock of our own functions.
 
