@@ -46,7 +46,7 @@ build-backend = "hatchling.build"
 
 # A uv git source, not a direct reference: Renovate only bumps the former.
 [tool.uv.sources]
-appkit = { git = "https://github.com/jay-withers/appkit", tag = "v0.11.1" }
+appkit = { git = "https://github.com/jay-withers/appkit", tag = "v0.13.1" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/health"]
