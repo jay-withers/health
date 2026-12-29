@@ -718,9 +718,11 @@ To put it back once the cloud is:
 
 ## Failing over to Azure
 
-**Off until `failover_url` is set** in `terraform/environments/dev.tfvars`, which waits
-for the Worker ([the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
-With them, Google copies the log and the chat to the
+`failover_url` in `terraform/environments/dev.tfvars` turns this on. It names the
+[Cloudflare Worker](https://github.com/jay-withers/cloudflare#healths-failover-worker) that
+checks Google and decides which side is active
+([the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
+With it set, Google copies the log and the chat to the
 [Azure standby](#the-azure-standbys-terraform) after each save, and the standby can
 take over saving. The rule throughout: a save reported as successful is never
 silently lost.
@@ -735,15 +737,19 @@ To switch it on, once the Worker answers:
 
 1. Store `FAILOVER-ADMIN-TOKEN` (`make secrets` prints the command). Without it every
    job's selfcheck fails.
-2. Set `failover_url` and merge. That applies it, but deploys nothing.
-3. Within the hour, run `cd-publish` with the live tag, or the alert emails. A failed
-   deploy doesn't switch it off again: only the steps below do.
+2. Set `failover_url` in a `feat:` or `fix:` PR and merge. That applies it and makes a
+   tag, but deploys nothing.
+3. Within the hour, run `cd-publish` with that new tag, or the alert emails. An older tag
+   deploys the standby without the setting, as `deploy-standby` reads it from the tag's
+   own `dev.tfvars`. A failed deploy doesn't switch it off again: only the steps below do.
+4. Run `health-replicate`, then check the standby's `/takeover` answers `{"ready":true}`.
 
 To switch it off, while Google is the writer:
 
 1. Stop the Worker failing over. The standby still has an old log, and would take
    saves on top of it.
-2. Empty `failover_url`, merge, and run `cd-publish` with the live tag.
+2. Empty `failover_url` in a `feat:` or `fix:` PR, merge, and run `cd-publish` with the
+   new tag.
 
 Only one cloud may save at a time. `writer.json`, beside the copies, names it: `gcp`
 (or never written), `azure`, or `failback` while the data moves back, when neither
