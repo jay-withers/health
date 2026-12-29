@@ -23,6 +23,7 @@ dependencies = [
   "boto3>=1.44",
   "mcp>=2,<3",
   "azure-identity>=1.19",
+  "azure-keyvault-secrets>=4.9",
   "azure-storage-blob>=12.24",
 ]
 

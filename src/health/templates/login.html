@@ -11,16 +11,16 @@
 </style>
 <div class="card login">
   {% if error %}<p class="reason stalled" role="alert">{{ error }}</p>{% endif %}
-  {% if google_url %}
-  <a class="btn" href="{{ google_url }}">Sign in with Google</a>
+  {% if provider_url %}
+  <a class="btn" href="{{ provider_url }}">Sign in with {{ provider }}</a>
   <p class="or">or use the passcode</p>
   {% endif %}
   <form method="post" action="/login">
     <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
     <label class="slot" for="passcode">Passcode</label>
     <input type="password" id="passcode" name="passcode" autocomplete="current-password"
-           inputmode="text"{% if not google_url or request.method == "POST" %} autofocus{% endif %}>
-    <button type="submit" class="btn{% if google_url %} ghost{% endif %}">In</button>
+           inputmode="text"{% if not provider_url or request.method == "POST" %} autofocus{% endif %}>
+    <button type="submit" class="btn{% if provider_url %} ghost{% endif %}">In</button>
   </form>
 </div>
 {% endblock %}

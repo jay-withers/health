@@ -16,9 +16,9 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
-from appkit import csrf
+from appkit import csrf, googlesignin, microsoftsignin
 from appkit import manifest as app_manifest
-from appkit.googlesignin import CALLBACK_PATH, Refusal
+from appkit.googlesignin import Refusal
 from fastapi import APIRouter, Form, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -46,7 +46,7 @@ from ..model import (
     merged_spellings,
 )
 from ..progression import next_suggestion, suggest
-from ..settings import settings
+from ..settings import on_standby, settings
 from . import deps
 
 logger = logging.getLogger(__name__)
@@ -148,6 +148,25 @@ class ChatFailed(Exception):
     """The model call behind `/chat` failed: a 502 with a message, not a stack trace."""
 
 
+class UnavailableOnStandby(Exception):
+    """Something that needs Google or Garmin, asked of the standby: a 503 with the message."""
+
+
+CHAT_UNAVAILABLE = "Chat isn't available while health is on its standby."
+INSIGHT_UNAVAILABLE = "A new insight isn't available while health is on its standby."
+GARMIN_UNAVAILABLE = "Syncing from Garmin isn't available while health is on its standby."
+
+
+def _if_standby(unavailable: str) -> str:
+    """What a page says in place of a form that needs Google, or empty to show the form."""
+    return unavailable if on_standby() else ""
+
+
+def _refuse_on_standby(unavailable: str) -> None:
+    if on_standby():
+        raise UnavailableOnStandby(unavailable)
+
+
 def _today() -> date:
     return datetime.now(UTC).date()
 
@@ -163,19 +182,23 @@ def _csrf_refusal(request: Request) -> str:
 
 
 REFUSALS = {
-    Refusal.CANCELLED: "Signing in with Google was cancelled.",
+    Refusal.CANCELLED: "Signing in with {provider} was cancelled.",
     Refusal.EXPIRED: "That sign-in expired. Try again.",
-    Refusal.NOT_ALLOWED: "That Google account isn't allowed here.",
-    Refusal.FAILED: "Signing in with Google didn't work. Try again, or use the passcode.",
+    Refusal.NOT_ALLOWED: "That {provider} account isn't allowed here.",
+    Refusal.FAILED: "Signing in with {provider} didn't work. Try again, or use the passcode.",
 }
 
 
 def _login_page(request: Request, error: str = "", code: int = 200) -> HTMLResponse:
-    # Absolute: the run.app address answers too, but the callback comes back to this one
+    # Absolute: the cloud's own address answers too, but the callback comes back to this one
     # and needs the cookie the start sets.
-    google_url = f"{settings().public_origin}/login/google" if deps.google.available() else ""
+    provider, sign_in = deps.offered()
+    url = f"{settings().public_origin}/login/{provider.lower()}" if sign_in.available() else ""
     return templates.TemplateResponse(
-        request, "login.html", {"error": error, "google_url": google_url}, status_code=code
+        request,
+        "login.html",
+        {"error": error, "provider": provider, "provider_url": url},
+        status_code=code,
     )
 
 
@@ -213,13 +236,27 @@ def google_start() -> Any:
     return deps.google.start()
 
 
-@public.get(CALLBACK_PATH, include_in_schema=False)
+@public.get(googlesignin.CALLBACK_PATH, include_in_schema=False)
 def google_callback(request: Request) -> Any:
-    return deps.google.finish(
-        request,
-        to="/",
-        refused=lambda why: _login_page(request, REFUSALS[why], status.HTTP_403_FORBIDDEN),
-    )
+    return deps.google.finish(request, to="/", refused=_refused(request, "Google"))
+
+
+@public.get("/login/microsoft", include_in_schema=False)
+def microsoft_start() -> Any:
+    return deps.microsoft.start()
+
+
+@public.get(microsoftsignin.CALLBACK_PATH, include_in_schema=False)
+def microsoft_callback(request: Request) -> Any:
+    return deps.microsoft.finish(request, to="/", refused=_refused(request, "Microsoft"))
+
+
+def _refused(request: Request, provider: str) -> Callable[[Refusal], Response]:
+    def page(why: Refusal) -> Response:
+        said = REFUSALS[why].format(provider=provider)
+        return _login_page(request, said, status.HTTP_403_FORBIDDEN)
+
+    return page
 
 
 # PNG: Android Chrome builds the installed app from a raster icon.
@@ -1953,7 +1990,10 @@ def ai_insights_list(request: Request) -> Any:
     return templates.TemplateResponse(
         request,
         "insights_ai.html",
-        {"insights": sorted(log.insights, key=lambda i: i.generated_at, reverse=True)},
+        {
+            "insights": sorted(log.insights, key=lambda i: i.generated_at, reverse=True),
+            "unavailable": _if_standby(INSIGHT_UNAVAILABLE),
+        },
     )
 
 
@@ -1962,6 +2002,7 @@ def generate_insight_now() -> Any:
     """The same generation the scheduled job runs, blocking on the Gemini call."""
     from ..insights import generate_insight
 
+    _refuse_on_standby(INSIGHT_UNAVAILABLE)
     log, _generation = store.load()
     new_insight = generate_insight(log)
     try:
@@ -1989,7 +2030,11 @@ def delete_insight(insight_id: str) -> Any:
 def chat_page(request: Request) -> Any:
     from .. import chat
 
-    return templates.TemplateResponse(request, "chat.html", {"messages": chat.load()})
+    return templates.TemplateResponse(
+        request,
+        "chat.html",
+        {"messages": chat.load(), "unavailable": _if_standby(CHAT_UNAVAILABLE)},
+    )
 
 
 @router.post("/chat", include_in_schema=False)
@@ -1997,6 +2042,7 @@ def chat_send(message: str = Form(default="")) -> Any:
     """Send one message and wait for the reply."""
     from .. import chat
 
+    _refuse_on_standby(CHAT_UNAVAILABLE)
     text = message.strip()
     if not text:
         return RedirectResponse("/chat", status_code=status.HTTP_303_SEE_OTHER)
@@ -2970,6 +3016,7 @@ def garmin_list(request: Request, view: str = "", activity_type: str = "") -> An
         request,
         "garmin.html",
         {
+            "unavailable": _if_standby(GARMIN_UNAVAILABLE),
             "activities": activities,
             "activity_types": activity_types,
             "selected_type": activity_type,
@@ -2995,6 +3042,7 @@ def sync_garmin_now() -> Any:
     """The same sync the scheduled job runs, blocking on the Garmin API calls."""
     from ..garmin import GARMIN_RETENTION_DAYS, sync_garmin
 
+    _refuse_on_standby(GARMIN_UNAVAILABLE)
     try:
         activities, days, fitness, birth_date = sync_garmin()
     except Exception as exc:

@@ -54,6 +54,11 @@ def fake_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[None]:
         "CONTAINER_APP_NAME",
         "LOG_CONTAINER_URL",
         "AZURE_CLIENT_ID",
+        "KEY_VAULT_URI",
+        "MICROSOFT_CLIENT_ID",
+        "MICROSOFT_TENANT_ID",
+        "MICROSOFT_ALLOWED_OBJECT_IDS",
+        "MICROSOFT_SIGN_IN_KEY",
         "REPLICA_CONTAINER_URL",
         "REPLICA_TENANT_ID",
         "REPLICA_CLIENT_ID",
@@ -64,8 +69,9 @@ def fake_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[None]:
     monkeypatch.setenv("LOCAL_STATE_PATH", str(tmp_path / "log.json"))
     monkeypatch.delenv("PUBLIC_URL", raising=False)
     monkeypatch.delenv("GOOGLE_SIGN_IN", raising=False)
-    # A failed read of GOOGLE-SIGN-IN is remembered for a minute, across tests.
-    monkeypatch.setattr(deps.google, "_retry_at", 0.0)
+    # A failed read of a provider's secret is remembered for a minute, across tests.
+    for provider in (deps.google, deps.microsoft):
+        monkeypatch.setattr(provider, "_retry_at", 0.0)
 
     _clear()
     yield
@@ -78,4 +84,5 @@ def _clear() -> None:
     settings_module.optional_secret.cache_clear()
     settings_module.dotenv.cache_clear()
     settings_module.storage_client.cache_clear()
+    settings_module.azure_credential.cache_clear()
     azure_blobs._container.cache_clear()

@@ -1225,21 +1225,72 @@ def test_a_standby_write_whose_answer_was_lost_is_saved_exactly_once(estate, wri
     assert estate.writer() == "azure"
 
 
-def test_the_standby_isnt_ready_until_google_has_copied_the_log_to_it(estate):
-    side = {**STANDBY, "REQUIRE_PASSCODE": "false"}
-    client = TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
-    with estate.on(side):
-        assert client.get("/ready").status_code == 503
+OPEN_STANDBY = {**STANDBY, "REQUIRE_PASSCODE": "false"}
+
+
+@pytest.fixture
+def visitor() -> TestClient:
+    return TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
+
+
+def test_the_standby_is_ready_once_its_container_can_be_read(estate, visitor):
+    """Even if empty, or it couldn't be deployed before copying is switched on."""
+    with estate.on(OPEN_STANDBY):
+        assert visitor.get("/ready").status_code == 200
+        assert visitor.get("/readyz").status_code == 200
+        estate.azure.exists = False
+        assert visitor.get("/ready").status_code == 503
+        estate.azure.exists = True
+        estate.network.azure_down = requests.ConnectTimeout("no route")
+        assert visitor.get("/ready").status_code == 503
+
+
+def _takeover(visitor: TestClient) -> tuple[int, object]:
+    response = visitor.get("/takeover", follow_redirects=False)
+    return response.status_code, response.json()
+
+
+def test_the_standby_may_take_over_once_google_has_copied_the_log_to_it(estate, visitor, caplog):
+    """And not before: people would see an empty log. Asked without signing in."""
+    with estate.standby():
+        assert _takeover(visitor) == (503, {"ready": False})
+    assert "never copied" in caplog.text
     with estate.google():
         store.save(Log())
-    with estate.on(side):
-        assert client.get("/ready").status_code == 200
+    with estate.standby():
+        assert _takeover(visitor) == (200, {"ready": True})
 
 
-def test_google_is_ready_with_no_log_yet(estate):
-    client = TestClient(app, base_url="https://testserver", raise_server_exceptions=False)
+def _missing(estate) -> None:
+    estate.azure.exists = False
+
+
+def _unreachable(estate) -> None:
+    estate.network.azure_down = requests.ConnectTimeout("no route")
+
+
+def _damaged(estate) -> None:
+    estate.azure.put(LOG, b"{")
+
+
+@pytest.mark.parametrize("broken", [_missing, _unreachable, _damaged])
+def test_a_standby_that_cant_read_the_log_may_not_take_over_and_only_logs_why(
+    running, visitor, caplog, broken
+):
+    with running.standby():
+        broken(running)
+        assert _takeover(visitor) == (503, {"ready": False})
+    assert "not ready to take over" in caplog.text
+
+
+def test_google_never_offers_to_take_over(running, visitor):
+    with running.google():
+        assert _takeover(visitor) == (503, {"ready": False})
+
+
+def test_google_is_ready_with_no_log_yet(estate, visitor):
     with estate.google():
-        assert client.get("/ready").status_code == 200
+        assert visitor.get("/ready").status_code == 200
 
 
 @pytest.mark.parametrize("url", ["http://failover.test", "failover.test"])

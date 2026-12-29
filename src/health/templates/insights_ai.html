@@ -4,10 +4,14 @@
 {% block back %}<a class="back" href="/"><span class="arrow">&larr;</span> Home</a>{% endblock %}
 {% block body %}
 
+{% if unavailable %}
+<div class="banner">{{ unavailable }}</div>
+{% else %}
 <form method="post" action="/insights/ai" data-loading-label="Generating…">
   <button type="submit" class="btn small">Generate insight now</button>
 </form>
 <p class="last" style="margin-top:8px">Takes a few seconds — it's a live call to Gemini.</p>
+{% endif %}
 
 {% if insights %}
 {% for i in insights %}

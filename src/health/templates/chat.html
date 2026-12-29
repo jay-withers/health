@@ -30,19 +30,23 @@
   <div class="msg {{ m.role }}"{% if loop.last %} id="latest"{% endif %}>{{ m.content }}</div>
   {% endfor %}
 </div>
-{% else %}
+{% elif not unavailable %}
 <p class="last">Ask about your training, recovery, sleep or an injury. Each reply sees your
   last week of sessions, active and recently resolved conditions, goals, your typical
   diet and what you gave up recently, current and recently stopped medication, and any
   synced Garmin data.</p>
 {% endif %}
 
+{% if unavailable %}
+<div class="banner">{{ unavailable }}</div>
+{% else %}
 <form class="composer" method="post" action="/chat" data-loading-label="Thinking…">
   <label class="slot" for="message">Message</label>
   <textarea id="message" name="message" required></textarea>
   <button type="submit">Send</button>
 </form>
 <p class="last" style="margin-top:8px">A live call to Gemini — not medical advice.</p>
+{% endif %}
 
 {% if messages %}
 <form method="post" action="/chat/clear" data-confirm="Clear the whole conversation?">

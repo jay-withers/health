@@ -1,4 +1,4 @@
-"""The network health's failover crosses: a blob container, the sign-ins and the Worker.
+"""The network health's failover crosses: a blob container, a vault, the sign-ins and the Worker.
 
 Faked where `requests` sends, so Azure's own SDK runs, with its retries, timeouts and
 error mapping. The container enforces `If-Match` itself, as the service does.
@@ -17,10 +17,13 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import requests
 import urllib3
+from azure.keyvault.secrets._shared import http_challenge_cache
 from google.oauth2 import id_token
 
 STORAGE = "sthealthtest.blob.core.windows.net"
 CONTAINER_URL = f"https://{STORAGE}/log"
+VAULT = "kv-health-test.vault.azure.net"
+VAULT_URL = f"https://{VAULT}/"
 WORKER_URL = "https://failover.test"
 IDENTITY_URL = "http://identity.test/token"
 ADMIN_TOKEN = "worker-admin-token"
@@ -168,6 +171,34 @@ class Container:
         return _response(request, status, body.encode(), headers)
 
 
+class Vault:
+    """A Key Vault. Once set, `refuse` is the status it answers with and `down` is raised."""
+
+    def __init__(self) -> None:
+        self.secrets: dict[str, str] = {}
+        self.refuse: int | None = None
+        self.down: Exception | None = None
+
+    def answer(self, request: requests.PreparedRequest) -> requests.Response:
+        if self.down:
+            raise self.down
+        if "Authorization" not in request.headers:
+            challenge = (
+                'Bearer authorization="https://login.microsoftonline.com/a-tenant", '
+                'resource="https://vault.azure.net"'
+            )
+            return _response(request, 401, b"", {"WWW-Authenticate": challenge})
+        assert request.headers["Authorization"] == f"Bearer {AZURE_TOKEN}"
+        name = urlsplit(request.url or "").path.split("/")[2]
+        if self.refuse:
+            return _json(request, {"error": {"code": "Refused", "message": "no"}}, self.refuse)
+        if name not in self.secrets:
+            missing = {"error": {"code": "SecretNotFound", "message": "no"}}
+            return _json(request, missing, 404)
+        found = {"value": self.secrets[name], "id": f"{VAULT_URL}secrets/{name}/1"}
+        return _json(request, {**found, "attributes": {"enabled": True}})
+
+
 class Worker:
     """The router: which side is active, and whether saves are frozen."""
 
@@ -208,6 +239,9 @@ class Network:
     def __init__(self) -> None:
         self.container = Container()
         self.worker = Worker()
+        self.vault = Vault()
+        self.identities: list[str] = []
+        self.identity_down: Exception | None = None
         self.azure_down: Exception | None = None
         self.hosts: list[str] = []
         self.timeouts: set[object] = set()
@@ -225,6 +259,12 @@ class Network:
             raise self.azure_down
         if host == STORAGE:
             return self.container.answer(request)
+        if host == VAULT:
+            return self.vault.answer(request)
+        if host == "identity.test":
+            if self.identity_down:
+                raise self.identity_down
+            self.identities += parse_qs(urlsplit(request.url or "").query).get("client_id", [])
         if host in ("login.microsoftonline.com", "identity.test"):
             form = parse_qs(str(request.body or ""))
             self.assertions += form.get("client_assertion", [])
@@ -243,6 +283,7 @@ class Network:
 
 def install(monkeypatch: pytest.MonkeyPatch) -> Network:
     network = Network()
+    http_challenge_cache.clear()
     monkeypatch.setattr(
         requests.adapters.HTTPAdapter,
         "send",

@@ -159,7 +159,7 @@ def test_a_secret_that_is_slow_to_read_does_not_hold_up_startup(monkeypatch):
 
     names = looked_up_at_startup(monkeypatch, lambda: str(answered.wait(10)))
     monkeypatch.setattr(deps.google, "available", look_up)
-    monkeypatch.setattr("health.api.main.GOOGLE_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr("health.api.main.SIGN_IN_WAIT_SECONDS", 0.01)
     with TestClient(create_app(), base_url=PUBLIC_URL) as client:
         try:
             assert client.get("/health").status_code == 200
@@ -244,11 +244,13 @@ def test_a_failed_sign_in_says_so_and_the_passcode_then_works(client, monkeypatc
 def test_a_signed_out_visitor_is_sent_to_sign_in_from_every_other_route(client):
     """Whatever is added to the app is either listed here as public or gated."""
     direct = {r.path for r in client.app.routes if isinstance(r, Route)}
-    assert direct <= {"/health", "/healthz", "/ready", "/readyz", "/mcp"}
+    assert direct <= {"/health", "/healthz", "/ready", "/readyz", "/takeover", "/mcp"}
     assert {r.path for r in routes.public.routes if isinstance(r, Route)} == {
         "/login",
         "/login/google",
         CALLBACK,
+        "/login/microsoft",
+        "/login/microsoft/callback",
         "/icons/{name}",
         "/favicon.ico",
         "/manifest.json",
