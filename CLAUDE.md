@@ -59,8 +59,10 @@ the older `.gymlog*.json`, so neither set gets committed.
 
 ## The Azure standby (`terraform/standby`)
 
-- **It must never depend on Google Cloud**: no Google provider, state or
-  `needs:` on the Google jobs. It exists for when Google is down.
+- **It must never depend on Google Cloud to run or be applied**: no Google provider or
+  state, and no `needs:` on the Google Terraform jobs. It exists for when Google is down.
+- **`cd-publish` deploys it only after Google's deploy, on purpose**, so one bad release
+  can't break both. While Google is down, use `make deploy-standby`.
 - **Google signs in as `google_runtime_account_id`, the runtime service account's
   numeric ID.** Recreating that account changes it, and copying stops until
   `terraform.tfvars` has the new one.
