@@ -804,7 +804,7 @@ def test_a_standby_save_landing_mid_failback_stops_it_and_is_not_lost(failed_ove
         newer = held.data.replace(b"2026-09-15", b"2026-09-16").replace(b"on azure", b"later")
         failed_over.azure.put(name, newer, **held.metadata)
 
-    failed_over.azure.once_before("PUT", name, late_save)
+    failed_over.azure.after.append(("GET", name, late_save))
     code, _text = _run(failed_over, caplog, "failback")
     assert code == 1
     assert failed_over.writer() == "failback"
