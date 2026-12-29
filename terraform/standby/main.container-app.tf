@@ -13,6 +13,12 @@ resource "azurerm_container_app" "this" {
     identity_ids = [azurerm_user_assigned_identity.app.id]
   }
 
+  # `make deploy-standby` maps it to MICROSOFT_SIGN_IN_KEY, so it must be applied first.
+  secret {
+    name  = local.microsoft_sign_in_key_secret
+    value = random_password.microsoft_sign_in_key.result
+  }
+
   ingress {
     # The app's own sign-in stands in front of it, as on Google.
     external_enabled = true
@@ -42,7 +48,7 @@ resource "azurerm_container_app" "this" {
       dynamic "env" {
         for_each = {
           AZURE_CLIENT_ID   = azurerm_user_assigned_identity.app.client_id
-          ENVIRONMENT       = "dev"
+          ENVIRONMENT       = local.environment
           KEY_VAULT_URI     = azurerm_key_vault.this.vault_uri
           LOG_CONTAINER_URL = local.log_container_url
           # Read only by the placeholder image, so the probes find it.

@@ -24,3 +24,25 @@ variable "platform_environment_name" {
   type        = string
   default     = "cae-platform-dev"
 }
+
+variable "microsoft_client_id" {
+  description = "Client ID of the Microsoft app registration, which the commands from `make microsoft-sign-in` create. Empty hides the button, leaving the passcode."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.microsoft_client_id == "" || can(regex("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", var.microsoft_client_id))
+    error_message = "microsoft_client_id must be empty or a lower-case GUID."
+  }
+}
+
+variable "public_url" {
+  description = "Where people open the standby, which signing in with Microsoft returns to: an https origin with no trailing slash. Empty means its own address."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.public_url == "" || can(regex("^https://[a-z0-9.-]+$", var.public_url))
+    error_message = "public_url must be empty or an https origin, such as https://health.example.com."
+  }
+}
