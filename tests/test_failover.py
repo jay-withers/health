@@ -1065,6 +1065,54 @@ def test_a_failback_that_loses_azure_with_nothing_to_move_leaves_google_saving(
     assert (running.worker.active, running.worker.frozen) == ("google", False)
 
 
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+def test_a_failback_that_loses_azure_stays_frozen_if_the_standby_was_active(
+    running, caplog, method
+):
+    """Its first save may have landed since the writer was read, and mustn't be stranded."""
+    running.fail_over()
+
+    def claim_then_lose() -> None:
+        running.set_writer("azure")
+        running.azure.fail(method, "writer.json", requests.ReadTimeout("down"))
+
+    running.worker.wrote = claim_then_lose
+    code, text = _run(running, caplog, "failback")
+    assert code == 1
+    assert "saves stay frozen" in text
+    assert running.worker.frozen
+
+
+def _orphan(estate: Estate, caplog) -> None:
+    """A standby save that landed after a failback, whose process then died."""
+    held = estate.azure.blobs.get(CHAT)
+    estate.azure.put(
+        CHAT, b'{"messages": ["orphan"]}', changed_on_azure="1", **(held.metadata if held else {})
+    )
+    assert _run(estate, caplog, "replicate")[0] == 1
+
+
+def test_failback_brings_home_a_save_stranded_while_google_is_the_writer(running, caplog):
+    _orphan(running, caplog)
+    assert _run(running, caplog, "failback")[0] == 0
+    assert running.on_google(CHAT) == b'{"messages": ["orphan"]}'
+    _home_again(running)
+
+
+def test_a_stranded_save_that_diverged_leaves_google_active_until_settled(running, caplog):
+    _orphan(running, caplog)
+    with running.google():
+        store.save_chat('{"messages": ["on google"]}')
+    code, text = _run(running, caplog, "failback")
+    assert code == 1 and "--keep" in text
+    assert (running.worker.active, running.worker.frozen) == ("google", False)
+    with running.google():
+        _train("2026-09-15")
+    assert _run(running, caplog, "failback", "--keep", "google")[0] == 0
+    assert running.on_google(CHAT) == b'{"messages": ["on google"]}'
+    _home_again(running)
+
+
 def test_keep_google_settles_a_log_on_azure_that_doesnt_parse(failed_over, caplog):
     held = failed_over.azure.blobs[LOG]
     failed_over.azure.put(LOG, b"{ not json", **held.metadata)

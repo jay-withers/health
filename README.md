@@ -722,10 +722,11 @@ Google needs all four of its settings or none. If Azure is down, a save still
 succeeds while the Worker says Google is active, and logs `replica: behind`.
 
 - `health replicate` catches the copies up. It logs `replica: all documents current`,
-  or exits 1.
+  or exits 1. `ChangedOnAzureError` means a save was stranded on Azure: run
+  `health failback`, even though Google is active.
 - `health failback` freezes saves, brings the standby's data to Google and makes
   Google active. If it stops part-way, run it again. Where both sides hold saves the
-  other lacks it moves nothing, leaves the standby active and names both versions:
+  other lacks it moves nothing, reactivates the side that was saving and names both versions:
   choose with `--keep azure` or `--keep google`. The other version stays in its
   bucket's or container's older versions. `--keep google` also settles a log on Azure
   that doesn't parse.

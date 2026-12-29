@@ -52,7 +52,7 @@ def begin_google_save() -> Exception | None:
     try:
         writer, _etag = read_writer()
     except Exception as exc:
-        if _side_taking_saves() != "google":
+        if side_taking_saves() != "google":
             raise NotWriterError("can't confirm that Google is the active side") from exc
         return exc
     if writer != GOOGLE_WRITES:
@@ -94,7 +94,7 @@ def _claim() -> None:
         return
     if writer != GOOGLE_WRITES:
         raise NotWriterError(f"the writer is {writer}")
-    if _side_taking_saves() != "azure":
+    if side_taking_saves() != "azure":
         raise NotWriterError("can't confirm that the standby is the active side")
     set_writer(AZURE_WRITES, etag)
 
@@ -127,7 +127,7 @@ def copy(name: str, raw: bytes, generation: int) -> None:
                 raise
 
 
-def _side_taking_saves() -> str | None:
+def side_taking_saves() -> str | None:
     """The side the Worker sends people to, or None if saves are frozen or it doesn't say."""
     url = settings().failover_url
     if not url:

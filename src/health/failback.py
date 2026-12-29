@@ -78,6 +78,8 @@ def run(keep: str | None = None) -> int:
             "failback: can't read who may save (%s); nothing was changed", type(exc).__name__
         )
         return 1
+    # Then no standby save can have landed since that read, whatever fails below.
+    google_active = writer == failover.GOOGLE_WRITES and failover.side_taking_saves() == "google"
     try:
         failover.tell_worker("freeze")
     except Exception as exc:
@@ -88,7 +90,7 @@ def run(keep: str | None = None) -> int:
         )
         return 1
     try:
-        return _fail_back(keep, writer)
+        return _fail_back(keep, google_active)
     except Exception as exc:
         logger.error(
             "failback: stopped (%s); saves stay frozen until you run it again", type(exc).__name__
@@ -96,18 +98,21 @@ def run(keep: str | None = None) -> int:
         return 1
 
 
-def _fail_back(keep: str | None, before: str) -> int:
+def _fail_back(keep: str | None, google_active: bool) -> int:
+    stranded = False
     try:
         writer, etag = failover.read_writer()
         if writer == failover.GOOGLE_WRITES:
             try:
                 # The new ETag refuses a standby's first save already past its checks.
-                failover.set_writer(failover.GOOGLE_WRITES, etag)
+                etag = failover.set_writer(failover.GOOGLE_WRITES, etag)
             except azure_blobs.MovedError:
-                before = failover.AZURE_WRITES
+                google_active = False
                 writer, etag = failover.read_writer()
+            else:
+                stranded = any(_changed_on_azure(name) for name in DOCUMENTS)
     except Exception as exc:
-        if before != failover.GOOGLE_WRITES:
+        if not google_active:
             raise
         failover.tell_worker("activate", "google")
         logger.error(
@@ -115,11 +120,13 @@ def _fail_back(keep: str | None, before: str) -> int:
             type(exc).__name__,
         )
         return 1
-    if writer == failover.GOOGLE_WRITES:
+    if writer == failover.GOOGLE_WRITES and not stranded:
         logger.info("failback: Google is already the writer, so there is nothing to move")
         failover.tell_worker("activate", "google")
         logger.info("failback: Google is active")
         return 0
+    # A save stranded on Azure by a crash sends nobody back to the standby.
+    home = writer if writer == failover.GOOGLE_WRITES else failover.AZURE_WRITES
     if writer != failover.FAILING_BACK:
         etag = failover.set_writer(failover.FAILING_BACK, etag)
     logger.info("failback: neither side may save")
@@ -137,14 +144,14 @@ def _fail_back(keep: str | None, before: str) -> int:
             "failback: run it again with --keep azure or --keep google: that side's version "
             "is used, and the other stays in its store's older versions"
         )
-        return _hand_back(etag, pairs)
+        return _hand_back(etag, pairs, home)
     for pair in pairs:
         if winners[pair.name] != "azure" or pair.azure_parses:
             continue
         logger.error("failback: %s on Azure doesn't parse: %s", pair.name, pair.versions)
         if keep != "google" or not pair.google:
             logger.error("failback: run it again with --keep google to use Google's version")
-            return _hand_back(etag, pairs)
+            return _hand_back(etag, pairs, home)
         winners[pair.name] = "google"
 
     for pair in pairs:
@@ -155,13 +162,19 @@ def _fail_back(keep: str | None, before: str) -> int:
     return 0
 
 
-def _hand_back(etag: str | None, pairs: list[_Pair]) -> int:
+def _changed_on_azure(name: str) -> bool:
+    held = azure_blobs.properties(name)
+    return held is not None and held.changed_on_azure
+
+
+def _hand_back(etag: str | None, pairs: list[_Pair], writer: str) -> int:
     same = [p.name for p in pairs if p.google and p.azure and p.google[0] == p.azure.data]
     settled = f"; already the same on both sides: {', '.join(same)}" if same else ""
     logger.error("failback: this run moved nothing%s", settled)
-    failover.set_writer(failover.AZURE_WRITES, etag)
-    failover.tell_worker("activate", "azure")
-    logger.info("failback: the standby is active again")
+    side = "google" if writer == failover.GOOGLE_WRITES else "azure"
+    failover.set_writer(writer, etag)
+    failover.tell_worker("activate", side)
+    logger.info("failback: %s is active again", "Google" if side == "google" else "the standby")
     return 1
 
 
