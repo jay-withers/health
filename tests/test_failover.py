@@ -349,7 +349,11 @@ def test_a_missing_container_raises_rather_than_reading_as_empty(estate):
                 read()
 
 
-def test_the_standbys_first_save_takes_over_writing(running):
+@pytest.mark.parametrize("writer", [None, "gcp"])
+def test_the_standbys_first_save_takes_over_writing(running, writer):
+    """`gcp` is what an earlier failback leaves."""
+    if writer:
+        running.set_writer(writer)
     copied = running.azure.blobs[LOG].metadata["gcs_generation"]
     running.fail_over()
     with running.standby():
