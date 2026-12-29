@@ -23,7 +23,7 @@ jobs:
       id-token: write
       contents: read
       issues: write # the deploy-failed issue
-    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@d35a9bf19743a722fe716475c3eded689e502e41 # v1.51.2
+    uses: jay-withers/workflows/.github/workflows/terraform-deploy.yml@82a44ac3b107e181151c072ea0aed80f8cbb305f # v1.52.0
     with:
       environment: dev
       cloud: gcp

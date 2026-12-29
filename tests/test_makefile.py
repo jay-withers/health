@@ -331,6 +331,32 @@ def _workflow_shas() -> set[str]:
     }
 
 
+def _publish_job(name: str) -> str:
+    text = (ROOT / ".github/workflows/cd-publish.yml").read_text()
+    found = re.search(rf"^  {name}:\n((?:    .*\n|\n|  +#.*\n)+)", text, re.M)
+    assert found, f"cd-publish has no {name} job"
+    return found[1]
+
+
+def test_the_standby_only_takes_a_release_google_is_running() -> None:
+    """A release held or superseded on Google leaves its job green, so `needs` isn't enough."""
+    job = _publish_job("deploy-standby")
+    assert "needs: deploy\n" in job
+    assert "if: needs.deploy.outputs.deployed == 'true'\n" in job
+
+
+def test_the_standbys_deploy_is_its_own_and_runs_its_own_targets() -> None:
+    job = _publish_job("deploy-standby")
+    given = dict(re.findall(r"^      ([\w-]+): (\S+)$", job, re.M))
+    assert given["cloud"] == "azure"
+    assert given["app"] == "health-standby"
+    assert given["wait-for-terraform"] == "cd-terraform-standby.yml"
+    makefile = (ROOT / "Makefile").read_text()
+    for name in ("target", "smoke-target", "live-target"):
+        assert f"\n{given[name]}: ##" in makefile, name
+        assert given[name].endswith("-standby")
+
+
 def test_smoke_runs_the_cloud_run_script_the_deploy_workflow_pins(stubs) -> None:
     stubs.make("smoke", "IMAGE_TAG=v1.2.3")
     (sha,) = _workflow_shas()
@@ -377,7 +403,7 @@ def test_every_job_that_signs_in_to_a_cloud_names_its_own(workflow: str) -> None
         if "inputs.root" in settings:
             assert cloud[1] == "${{ inputs.root == 'standby' && 'azure' || 'gcp' }}"
         else:
-            standby = "directory: terraform/standby" in settings
+            standby = re.search(r"directory: terraform/standby|app: health-standby", settings)
             assert cloud[1] == ("azure" if standby else "gcp")
 
 

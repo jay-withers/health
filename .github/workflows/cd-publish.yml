@@ -30,7 +30,7 @@ jobs:
       id-token: write # provenance and SBOM attestations
       attestations: write
       security-events: write # Trivy findings to code scanning
-    uses: jay-withers/workflows/.github/workflows/docker.yml@d35a9bf19743a722fe716475c3eded689e502e41 # v1.51.2
+    uses: jay-withers/workflows/.github/workflows/docker.yml@82a44ac3b107e181151c072ea0aed80f8cbb305f # v1.52.0
     with:
       images: |
         [{"name": "health", "context": "."}]
@@ -49,7 +49,7 @@ jobs:
       contents: read
       issues: write # the deploy-failed and deploy-pending issues
       actions: read # wait-for-terraform
-    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@d35a9bf19743a722fe716475c3eded689e502e41 # v1.51.2
+    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@82a44ac3b107e181151c072ea0aed80f8cbb305f # v1.52.0
     with:
       version: ${{ inputs.version }}
       deploy-on-merge: no-majors
@@ -57,5 +57,29 @@ jobs:
       cloud: gcp
       # Load the home page (the login page) in Chromium during the smoke
       # test: a broken template or a CSP block rolls the release back.
+      browser-check: true
+      verify-images: ghcr.io/${{ github.repository }}/health
+
+  # The Azure standby, once this version is live on Google and has passed its smoke test
+  # there, so one bad release can't break both. A failure here leaves Google's alone.
+  deploy-standby:
+    needs: deploy
+    if: needs.deploy.outputs.deployed == 'true'
+    permissions:
+      id-token: write
+      contents: read
+      issues: write # its own deploy-failed and deploy-pending issues
+      actions: read # wait-for-terraform
+    uses: jay-withers/workflows/.github/workflows/container-apps-deploy.yml@82a44ac3b107e181151c072ea0aed80f8cbb305f # v1.52.0
+    with:
+      version: ${{ inputs.version }}
+      app: health-standby
+      # Google's gate has already held what needs a person.
+      deploy-on-merge: all
+      wait-for-terraform: cd-terraform-standby.yml
+      cloud: azure
+      target: deploy-standby
+      smoke-target: smoke-standby
+      live-target: deployed-tag-standby
       browser-check: true
       verify-images: ghcr.io/${{ github.repository }}/health

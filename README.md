@@ -818,11 +818,13 @@ policy. State is `health/dev` in the `jaywithers-tfstate` bucket.
 [`terraform/standby/`](terraform/standby/README.md) is a second root: a container
 app on the shared Azure environment that will take over when Google Cloud is down,
 with its own copy of the log and its own secrets. **Nothing copies to it or sends
-traffic to it yet** ([failing over](#failing-over-to-azure) is off); it runs the
-placeholder image ([the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
+traffic to it yet** ([failing over](#failing-over-to-azure) is off,
+[the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
 
-Nothing deploys it yet either. These do it by hand, signed in with `az login`, and none
-of them needs Google:
+`cd-publish` deploys each release to it once that release is live on Google and has
+passed its smoke test there. A failure on the standby rolls back only the standby, and
+opens its own `deploy-failed` issue. These do it by hand, signed in with `az login`, and
+none of them needs Google:
 
 ```bash
 make secrets-standby                     # print the commands that set its secrets
