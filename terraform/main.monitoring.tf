@@ -69,3 +69,38 @@ resource "google_monitoring_alert_policy" "backup_missing" {
     }
   }
 }
+
+# While the standby is the writer there is nothing to copy, so that line counts too.
+resource "google_logging_metric" "replica_current" {
+  name   = "health_replica_current"
+  filter = <<-EOT
+    resource.type="cloud_run_job"
+    resource.labels.job_name="${local.job_names.replicate}"
+    (jsonPayload.message="replica: all documents current" OR jsonPayload.message=~"^replica: the standby is the writer")
+  EOT
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+  }
+}
+
+# Two hours without a good run, then one more: a short Azure outage says nothing, and
+# neither does the gap between turning this on and the deploy that starts the copying.
+resource "google_monitoring_alert_policy" "replica_behind" {
+  display_name          = "health: the Azure copy has been behind for 3 hours"
+  combiner              = "OR"
+  enabled               = local.failover_on
+  notification_channels = [google_monitoring_notification_channel.email.id]
+
+  conditions {
+    display_name = "No successful ${local.job_names.replicate} run"
+
+    condition_prometheus_query_language {
+      query                     = "(max(max_over_time(logging_googleapis_com:user_${google_logging_metric.replica_current.name}{monitored_resource=\"cloud_run_job\"}[2h])) or vector(0)) < 1"
+      duration                  = "3600s"
+      evaluation_interval       = "900s"
+      disable_metric_validation = true
+    }
+  }
+}

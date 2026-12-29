@@ -34,6 +34,7 @@ def checks() -> list[kit.Check]:
         *kit.secret_checks(SECRETS, secret),
         ("storage", store.load),
         ("failover", _failover),
+        *kit.secret_checks(_failover_secrets(), secret),
         # The round trip only: one old rule violation would otherwise block every release.
         *kit.integrity_checks(
             store.BLOB_NAME,
@@ -43,6 +44,16 @@ def checks() -> list[kit.Check]:
         ),
         *kit.backup_checks(backup.JOB),
     ]
+
+
+def _failover_secrets() -> tuple[str, ...]:
+    from .failover import ADMIN_TOKEN
+    from .settings import replicating
+
+    try:
+        return (ADMIN_TOKEN,) if replicating() else ()
+    except (RuntimeError, ValueError):
+        return ()  # the checks of the settings themselves report it
 
 
 def _failover() -> None:

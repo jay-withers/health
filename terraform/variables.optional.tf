@@ -56,3 +56,30 @@ variable "backup_age_recipient" {
     error_message = "An age X25519 public key: age1 followed by 58 lowercase letters and digits."
   }
 }
+
+# --- failing over to Azure ----------------------------------------------------
+
+variable "failover_url" {
+  description = "Address of the Cloudflare Worker that knows which cloud is active. Empty turns copying to the Azure standby off. Follow the README's steps to set or empty it: a deploy must follow, and a rollback doesn't undo it."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.failover_url == "" || startswith(var.failover_url, "https://")
+    error_message = "failover_url must start with https://: an admin token is sent there."
+  }
+}
+
+variable "replica" {
+  description = "Where saves are copied on Azure, and as whom: terraform/standby's `log_container_url`, `tenant_id` and `replicator_client_id` outputs. Unused while `failover_url` is empty."
+  type = object({
+    container_url = string
+    tenant_id     = string
+    client_id     = string
+  })
+  default = {
+    container_url = ""
+    tenant_id     = ""
+    client_id     = ""
+  }
+}

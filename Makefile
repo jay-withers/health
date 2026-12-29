@@ -12,13 +12,17 @@ GCP_WHERE = --project "$$($(TF_OUTPUT) project_id)" --region "$$($(TF_OUTPUT) re
 # The deployed log, for the targets that run the CLI here against it. Without both
 # values the CLI would quietly work on the local file, so the recipe stops.
 LIVE = project="$$($(TF_OUTPUT) project_id)" && bucket="$$($(TF_OUTPUT) state_bucket)" \
-	&& [ -n "$$project" ] && [ -n "$$bucket" ] \
-	|| { echo "error: no project_id and state_bucket from terraform output (make init)" >&2; exit 1; }; \
+	&& failover="$$($(TF_OUTPUT) failover_env)" \
+	&& [ -n "$$project" ] && [ -n "$$bucket" ] && [ -n "$$failover" ] \
+	|| { echo "error: no project_id, state_bucket and failover_env from terraform output (make init)" >&2; exit 1; }; \
+	export $$(printf %s "$$failover" | tr , " "); \
 	GCP_PROJECT="$$project" STATE_BUCKET="$$bucket"
+
+comma := ,
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install lint test e2e typecheck run seed restore-local build push deploy deployed-tag smoke url logs import show insight insight-local garmin-sync garmin-sync-local init fmt validate plan apply secrets
+.PHONY: help install lint test e2e typecheck run seed restore-local build push deploy deployed-tag smoke url logs failback import show insight insight-local garmin-sync garmin-sync-local init fmt validate plan apply secrets
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -85,21 +89,29 @@ deploy: ## Roll an image tag onto the service and every job (IMAGE_TAG required)
 	@case "$(IMAGE_TAG)" in latest|main|unset) \
 		echo "error: $(IMAGE_TAG) is a moving tag, so a rollback couldn't say what was live." >&2; exit 1;; esac
 	$(TF_INIT)
+	@if [ -z "$$($(TF_OUTPUT) failover_env)" ]; then \
+		echo "error: Terraform has no failover_env output yet: run cd-terraform first." >&2; exit 1; fi
 	public_url="$$($(TF_OUTPUT) public_url)"; \
 	if [ -z "$$public_url" ]; then \
 		echo "error: Terraform has no public_url output yet: run cd-terraform first." >&2; exit 1; fi; \
 	gcloud run services update "$$($(TF_OUTPUT) service_name)" $(GCP_WHERE) \
 		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
-		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),PUBLIC_URL=$$public_url"
+		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),PUBLIC_URL=$$public_url,$$($(TF_OUTPUT) failover_env)"
 	gcloud run jobs update "$$($(TF_OUTPUT) job_insight_name)" $(GCP_WHERE) \
 		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
-		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),INSIGHT_EMAIL_FROM=$$($(TF_OUTPUT) insight_email_from),PUBLIC_URL=$$($(TF_OUTPUT) public_url)"
+		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),INSIGHT_EMAIL_FROM=$$($(TF_OUTPUT) insight_email_from),PUBLIC_URL=$$($(TF_OUTPUT) public_url),$$($(TF_OUTPUT) failover_env)"
 	gcloud run jobs update "$$($(TF_OUTPUT) job_garmin_name)" $(GCP_WHERE) \
 		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
-		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket)"
+		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),$$($(TF_OUTPUT) failover_env)"
 	gcloud run jobs update "$$($(TF_OUTPUT) job_backup_name)" $(GCP_WHERE) \
 		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
 		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),BACKUP_BUCKET=$$($(TF_OUTPUT) backup_bucket),BACKUP_R2_ENDPOINT=$$($(TF_OUTPUT) backup_r2_endpoint),BACKUP_AGE_RECIPIENT=$$($(TF_OUTPUT) backup_age_recipient)"
+	gcloud run jobs update "$$($(TF_OUTPUT) job_replicate_name)" $(GCP_WHERE) \
+		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
+		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),$$($(TF_OUTPUT) failover_env)"
+	gcloud run jobs update "$$($(TF_OUTPUT) job_failback_name)" $(GCP_WHERE) \
+		--image "$$($(TF_OUTPUT) image_repository):$(IMAGE_TAG)" \
+		--update-env-vars "IMAGE_TAG=$(IMAGE_TAG),STATE_BUCKET=$$($(TF_OUTPUT) state_bucket),$$($(TF_OUTPUT) failover_env)"
 
 # Empty while the service still runs Terraform's placeholder image.
 deployed-tag: ## Print the image tag live on the service
@@ -127,7 +139,9 @@ smoke: ## Check IMAGE_TAG is live and ready, and selfcheck every job (IMAGE_TAG 
 		service:"$$($(TF_OUTPUT) service_name)" \
 		job:"$$($(TF_OUTPUT) job_insight_name)" \
 		job:"$$($(TF_OUTPUT) job_garmin_name)" \
-		job:"$$($(TF_OUTPUT) job_backup_name)"
+		job:"$$($(TF_OUTPUT) job_backup_name)" \
+		job:"$$($(TF_OUTPUT) job_replicate_name)" \
+		job:"$$($(TF_OUTPUT) job_failback_name)"
 
 url: ## Print the application's URL
 	@$(TF_OUTPUT) app_url; echo
@@ -135,12 +149,19 @@ url: ## Print the application's URL
 logs: ## Tail the deployed service's logs
 	gcloud beta run services logs tail "$$($(TF_OUTPUT) service_name)" $(GCP_WHERE)
 
+# KEEP settles a divergence it stopped on: that side's version wins.
+failback: ## Bring the Azure standby's saves back to Google and make Google active (KEEP=azure|google)
+	@case "$(KEEP)" in ""|azure|google) ;; *) echo "error: KEEP is azure or google" >&2; exit 1;; esac
+	gcloud run jobs execute "$$($(TF_OUTPUT) job_failback_name)" $(GCP_WHERE) \
+		--args "failback$(if $(KEEP),$(comma)--keep$(comma)$(KEEP))" --wait
+
 # `$(cat)` takes the value from the keyboard (end with Ctrl-D) without the newline,
 # so it is never part of a command line.
 secrets: ## Print the commands that populate this project's secrets
 	@project="$$($(TF_OUTPUT) project_id)"; \
 	for name in APP-PASSCODE GARMIN-EMAIL GARMIN-PASSWORD RESEND-API-KEY \
-		INSIGHT-EMAIL-TO R2-ACCESS-KEY-ID R2-SECRET-ACCESS-KEY MCP-TOKEN GOOGLE-SIGN-IN; do \
+		INSIGHT-EMAIL-TO R2-ACCESS-KEY-ID R2-SECRET-ACCESS-KEY MCP-TOKEN GOOGLE-SIGN-IN \
+		FAILOVER-ADMIN-TOKEN; do \
 		echo "printf %s \"\$$(cat)\" | gcloud secrets versions add $$name --project $$project --data-file=-"; \
 	done; \
 	echo "uv run python -c 'import sys; from pyrage import x25519; sys.stdout.write(str(x25519.Identity.generate()))' | gcloud secrets versions add BACKUP-AGE-DRILL-KEY --project $$project --data-file=-"

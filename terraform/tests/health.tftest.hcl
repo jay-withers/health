@@ -8,6 +8,11 @@ variables {
   custom_domain_name  = "health.example.com"
   insight_email_from  = "Health <insights@example.com>"
   backup_bucket       = "test-backups"
+  replica = {
+    container_url = "https://test.blob.core.windows.net/log"
+    tenant_id     = "test-tenant"
+    client_id     = "test-client"
+  }
 }
 
 run "the_log_bucket_is_private_and_keeps_old_versions" {
@@ -39,7 +44,7 @@ run "every_secret_is_a_container_the_runtime_account_can_read" {
   command = plan
 
   assert {
-    condition     = keys(google_secret_manager_secret.this) == keys(google_secret_manager_secret_iam_member.runtime) && length(google_secret_manager_secret.this) == 10 && length(setintersection(keys(google_secret_manager_secret.this), ["GOOGLE-SIGN-IN", "MCP-TOKEN"])) == 2
+    condition     = keys(google_secret_manager_secret.this) == keys(google_secret_manager_secret_iam_member.runtime) && length(google_secret_manager_secret.this) == 11 && length(setintersection(keys(google_secret_manager_secret.this), ["FAILOVER-ADMIN-TOKEN", "GOOGLE-SIGN-IN", "MCP-TOKEN"])) == 3
     error_message = "each secret needs its own accessor grant"
   }
   assert {
@@ -78,7 +83,7 @@ run "each_job_runs_on_its_cron_and_the_placeholder_exits" {
   }
   assert {
     condition = alltrue([
-      for job in [google_cloud_run_v2_job.insight, google_cloud_run_v2_job.garmin, google_cloud_run_v2_job.backup] :
+      for job in [google_cloud_run_v2_job.insight, google_cloud_run_v2_job.garmin, google_cloud_run_v2_job.backup, google_cloud_run_v2_job.replicate, google_cloud_run_v2_job.failback] :
       one([for e in job.template[0].template[0].containers[0].env : e.value if e.name == "CONTAINER_APP_JOB_NAME"]) == job.name
     ])
     error_message = "without it the placeholder serves forever and every run times out"
@@ -104,6 +109,50 @@ run "the_backup_alert_watches_a_line_only_a_real_backup_logs" {
     condition     = strcontains(google_monitoring_alert_policy.backup_missing.conditions[0].condition_prometheus_query_language[0].query, "logging_googleapis_com:user_${google_logging_metric.backup_succeeded.name}{")
     error_message = "an execution count is also reset by smoke's selfcheck and placeholder runs"
   }
+}
+
+run "copying_to_the_standby_is_off_until_the_worker_has_an_address" {
+  command = plan
+
+  assert {
+    condition     = google_cloud_scheduler_job.replicate.paused && !google_monitoring_alert_policy.replica_behind.enabled
+    error_message = "off, every hourly run would fail and the alert would fire"
+  }
+  assert {
+    condition     = output.failover_env == "REPLICA_CONTAINER_URL=,REPLICA_TENANT_ID=,REPLICA_CLIENT_ID=,FAILOVER_URL="
+    error_message = "all empty, so that a deploy also turns it off again"
+  }
+}
+
+run "one_address_turns_on_the_copy_its_job_and_its_alert" {
+  command = plan
+
+  variables {
+    failover_url = "https://failover.example.com"
+  }
+
+  assert {
+    condition     = !google_cloud_scheduler_job.replicate.paused && google_monitoring_alert_policy.replica_behind.enabled
+    error_message = "copying needs its hourly catch-up and its alert"
+  }
+  assert {
+    condition     = output.failover_env == "REPLICA_CONTAINER_URL=https://test.blob.core.windows.net/log,REPLICA_TENANT_ID=test-tenant,REPLICA_CLIENT_ID=test-client,FAILOVER_URL=https://failover.example.com"
+    error_message = "a half-set process refuses every save"
+  }
+  assert {
+    condition     = google_cloud_run_v2_job.failback.template[0].template[0].max_retries == 0
+    error_message = "a failback that stopped is for a person to read, not to repeat"
+  }
+}
+
+run "a_plain_http_worker_is_refused" {
+  command = plan
+
+  variables {
+    failover_url = "http://failover.example.com"
+  }
+
+  expect_failures = [var.failover_url]
 }
 
 run "the_alert_address_stays_out_of_the_plan" {

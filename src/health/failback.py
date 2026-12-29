@@ -39,9 +39,12 @@ def replicate() -> int:
     except Exception as exc:
         logger.error("replica: can't read the writer (%s)", type(exc).__name__)
         return 1
-    if writer != failover.GOOGLE_WRITES:
-        logger.info("replica: the standby is the writer (%s), nothing copied", writer)
+    if writer == failover.AZURE_WRITES:
+        logger.info("replica: the standby is the writer, nothing copied")
         return 0
+    if writer != failover.GOOGLE_WRITES:
+        logger.error("replica: neither side may save (the writer is %s): run failback", writer)
+        return 1
 
     failed = False
     for name in DOCUMENTS:
