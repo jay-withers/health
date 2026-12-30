@@ -157,6 +157,14 @@ def test_without_entry_takes_one_exercise_out_of_one_session():
     assert left.sessions == (*others, session("2026-09-15", "2026-09-01", "A", rows))
 
 
+def test_without_entry_touches_only_the_session_that_is_shown():
+    """Two for one date and day is a broken rule, but an old log may hold it."""
+    flyes = entry("Cable Flyes", "chest", (12, 7.5))
+    second = session("2026-09-15", "2026-07-01", "A", flyes)
+    log = Log(sessions=(session("2026-09-15", "2026-09-01", "A", flyes), second))
+    assert log.without_entry("2026-09-15", "A", "Cable Flyes").sessions == (second,)
+
+
 def test_without_entry_drops_a_session_left_empty():
     flyes = entry("Cable Flyes", "chest", (12, 7.5))
     kept = session("2026-09-14", "2026-09-01", "A", flyes)

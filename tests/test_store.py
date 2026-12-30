@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import pathlib
+from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
 
 import google.cloud.storage
@@ -361,6 +362,67 @@ def test_a_violation_already_stored_does_not_block_the_next_session():
     store.local_path().write_text(_broken().to_json(), encoding="utf-8")
     store.update(lambda log: log.with_entry("2026-09-18", "2026-09-01", "A", entry("Squat")))
     assert len(store.load()[0].sessions) == 2
+
+
+def _long_broken() -> Log:
+    """Every kind of old problem that is told by a position or a count."""
+    bad = entry("Row", "back", (-1, 50.0), (5, -1.0))
+    day = session("2026-09-15", "2026-09-01", "A", entry("Squat"), entry("Dips"), bad)
+    twice = (entry("Curl"), entry("Curl"), entry("Fly"), entry("Fly"))
+    return Log(
+        blocks=(block("2026-09-01"),),
+        sessions=(
+            session("", "2026-09-01", "A", entry("Squat")),
+            session("not a date", "2026-09-01", "A", bad),
+            day,
+            replace(day, entries=twice),
+            day,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "gone",
+    [
+        ("", "A", "Squat"),
+        ("not a date", "A", "Row"),
+        ("2026-09-15", "A", "Squat"),
+        ("2026-09-15", "A", "Squat", "Dips", "Row"),
+    ],
+)
+def test_old_violations_a_removal_renumbers_do_not_block_it(gone):
+    store.local_path().write_text(_long_broken().to_json(), encoding="utf-8")
+    before = store.load()[0]
+    store.update(lambda log: log.without_entry(*gone))
+    assert store.load()[0] == before.without_entry(*gone) != before
+
+
+@pytest.mark.parametrize(
+    "worse",
+    [
+        lambda log: log.with_entry("2026-09-15", "", "A", entry("New", "back", (-1, 50.0))),
+        lambda log: log.with_session(session("2026-09-15")),
+        lambda log: log.with_session(session("nor this", "2026-09-01", "A")),
+        lambda log: replace(
+            log,
+            sessions=tuple(
+                replace(s, entries=(*s.entries, entry("Abs"), entry("Abs"))) for s in log.sessions
+            ),
+        ),
+        # A removal beside it hides nothing on another date.
+        lambda log: log.without_entry("2026-09-15", "A", "Row").with_entry(
+            "2026-09-18", "2026-09-01", "A", entry("Row", "back", (-1, 50.0))
+        ),
+    ],
+)
+def test_one_more_violation_of_a_kind_already_stored_is_refused(worse):
+    from appkit.integrity import IntegrityError
+
+    store.local_path().write_text(_long_broken().to_json(), encoding="utf-8")
+    before = store.local_path().read_bytes()
+    with pytest.raises(IntegrityError):
+        store.update(worse)
+    assert store.local_path().read_bytes() == before
 
 
 def test_a_change_that_adds_a_violation_is_still_refused():

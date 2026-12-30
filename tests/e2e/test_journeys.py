@@ -1055,3 +1055,17 @@ def test_manual_reopened_after_finish_folds_what_was_logged(signed_in: Page) -> 
     page.get_by_role("button", name=f"Remove {name}").click()
     expect(page.locator("#removed")).to_be_in_viewport()
     expect(page.locator(".card", has_text=name)).to_have_count(0)
+
+
+def test_remove_on_a_past_session_sits_with_its_own_sets(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"/sessions/view?date={SEEDED}&day=A")
+    first = page.locator("section.exercise").first
+    sets = first.locator("p").last.bounding_box()
+    remove = first.get_by_role("button", name="Remove").bounding_box()
+    following = page.locator("section.exercise h2").nth(1).bounding_box()
+    assert sets and remove and following
+    above = remove["y"] - (sets["y"] + sets["height"])
+    below = following["y"] - (remove["y"] + remove["height"])
+    assert below >= 2 * above

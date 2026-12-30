@@ -1,0 +1,16 @@
+{# A form can't sit inside a card's form, so the button names its own by id. #}
+{% macro remove_button(id, name, spacing="apart") -%}
+<div class="{{ spacing }}">
+  <button type="submit" form="{{ id }}" class="btn ghost small" aria-label="Remove {{ name }}">Remove</button>
+</div>
+{%- endmacro %}
+{% macro remove_form(id, name, action, fields) -%}
+<form method="post" action="{{ action }}" id="{{ id }}"
+      data-ask="Remove {{ name }} from this session?" data-confirm="Remove {{ name }} from this session?">
+  {% for field, value in fields.items() %}<input type="hidden" name="{{ field }}" value="{{ value }}">
+  {% endfor %}<input type="hidden" name="exercise" value="{{ name }}">
+</form>
+{%- endmacro %}
+{% macro removed_note(removed, already) -%}
+<div class="last" id="removed" role="status">{% if already %}Already removed{% else %}Removed{% if removed %} {{ removed }}{% endif %}{% endif %}.</div>
+{%- endmacro %}

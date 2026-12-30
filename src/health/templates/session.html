@@ -21,19 +21,8 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {%- if described %} aria-describedby="{{ described | join(' ') }}"{% endif %}
 {%- endmacro %}
 
-{# A form can't sit inside a card's form, so the button names its own by id. #}
-{% macro remove_button(id, name) -%}
-<div class="apart">
-  <button type="submit" form="{{ id }}" class="btn ghost small" aria-label="Remove {{ name }}">Remove</button>
-</div>
-{%- endmacro %}
-{% macro remove_form(id, name) -%}
-<form method="post" action="/session/{{ day }}/remove" id="{{ id }}"
-      data-ask="Remove {{ name }} from this session?" data-confirm="Remove {{ name }} from this session?">
-  <input type="hidden" name="date" value="{{ today }}">
-  <input type="hidden" name="exercise" value="{{ name }}">
-</form>
-{%- endmacro %}
+{% from "_remove.html" import remove_button, remove_form, removed_note %}
+{% set remove_at = "/session/" ~ day ~ "/remove" %}
 
 {# No form restores its boxes itself (`autocomplete="off"`): what they hold is
    what the server sent plus the script's draft. #}
@@ -53,7 +42,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   <div class="slot">{{ e.slot }}{% if rec %} <span class="state">· {{ 'changes not saved' if card.refused else 'saved' }}</span>{% endif %}</div>
   <div class="name">{{ e.name }}</div>
   {% if not rec and request.query_params.get('removed') == card.index | string %}
-  <div class="last" role="status">Removed {{ e.name }}.</div>
+  <div class="last" role="status">{% if already %}Already removed{% else %}Removed {{ e.name }}{% endif %}.</div>
   {% endif %}
   {% if card.refused %}
   <div class="banner" id="refused" role="alert">
@@ -150,7 +139,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   {% endif %}
   {% if rec %}{{ remove_button('remove-e%d' % card.index, e.name) }}{% endif %}
 </form>
-{% if rec %}{{ remove_form('remove-e%d' % card.index, e.name) }}{% endif %}
+{% if rec %}{{ remove_form('remove-e%d' % card.index, e.name, remove_at, {'date': today}) }}{% endif %}
 {% endfor %}
 
 {% macro extra_cards(extras) %}
@@ -165,13 +154,13 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   {% endif %}
   {% if e.note %}<p class="last">{{ e.note }}</p>{% endif %}
   {{ remove_button('remove-x%d' % loop.index0, e.exercise) }}
-  {{ remove_form('remove-x%d' % loop.index0, e.exercise) }}
+  {{ remove_form('remove-x%d' % loop.index0, e.exercise, remove_at, {'date': today}) }}
 </div>
 {% endfor %}
 {% endmacro %}
 {% macro removed_extra() %}
 {% if request.query_params.get('removed') == 'extra' %}
-<div class="last" id="removed" role="status" style="margin-top:24px">Removed{% if removed %} {{ removed }}{% endif %}.</div>
+<div style="margin-top:24px">{{ removed_note(removed, already) }}</div>
 {% endif %}
 {% endmacro %}
 

@@ -119,9 +119,9 @@ def test_a_second_tab_removing_the_same_exercise_is_harmless(phone: Page) -> Non
     other = page.context.new_page()
     other.on("dialog", lambda dialog: dialog.accept())
     other.goto("/session/B")
-    for tab in (page, other):
+    for tab, says in ((page, "Removed High-to-Low Cable Flyes."), (other, "Already removed.")):
         tab.locator("#e0").get_by_role("button", name="Remove").click()
-        expect(tab.locator("#e0")).to_contain_text("Removed High-to-Low Cable Flyes.")
+        expect(tab.locator("#e0")).to_contain_text(says)
         expect(tab.locator('input[name="reps_0_0"]')).to_have_value("")
         expect(tab.locator('input[name="reps_1_0"]')).to_have_value("10")
     other.close()
@@ -244,3 +244,32 @@ def test_boxes_emptied_after_a_lost_reply_start_a_new_add(
     _tap_add(page)
     logged = page.locator("div.card", has_text=name).locator(".last").first
     expect(logged).to_have_text("8\u00d720kg, 8\u00d720kg")
+
+
+def test_a_logged_session_is_undone_from_recent_sessions(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 390, "height": 844})
+    first, second = (f"{name} {uuid.uuid4().hex[:6]}" for name in ("Dips", "Rows"))
+    page.goto("/session/manual")
+    for name in (first, second):
+        _add(page, name)
+    page.goto("/sessions")
+    page.locator('a[href*="day=manual"]').first.click()
+    remove = page.get_by_role("button", name=f"Remove {first}")
+
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    remove.click()
+    expect(remove).to_be_enabled()
+    page.once("dialog", lambda dialog: dialog.accept())
+    remove.click()
+    expect(page.locator("#removed")).to_have_text(f"Removed {first}.")
+    expect(page.locator("section.exercise")).to_have_count(1)
+    page.reload()
+    expect(page.locator("section.exercise")).to_have_count(1)
+    expect(page.locator("#removed")).to_have_count(0)
+
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name=f"Remove {second}").click()
+    expect(page.locator("#removed")).to_have_text(f"Removed {second}.")
+    expect(page.locator(".back")).to_have_text("← Strength Training")
+    expect(page.locator('a[href*="day=manual"]')).to_have_count(0)
