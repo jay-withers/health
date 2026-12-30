@@ -7632,6 +7632,103 @@ def test_adding_more_sets_than_one_exercise_can_have_is_refused(client, cabled):
     assert len(store.load()[0].sessions[0].entries[0].sets) == 20
 
 
+def _known(client: TestClient, day: str = "manual") -> str:
+    page = client.get(f"/session/{day}").text
+    return html.unescape(_box(page[page.index('id="add"') :], "known")["value"])
+
+
+def _dips(**more: str) -> dict[str, str]:
+    return {"name": "Dips", "slot": "chest", "reps_0": "8", "weight_0": "20", **more}
+
+
+def _logged_dips() -> tuple[list[tuple[int, float]], str]:
+    (found,) = (e for e in store.load()[0].sessions[0].entries if e.exercise == "Dips")
+    return [(s.reps, s.weight) for s in found.sets], found.note
+
+
+@pytest.mark.parametrize("earlier", [0, 1])
+def test_sending_an_added_exercise_again_adds_its_sets_once(client, cabled, earlier):
+    login(client)
+    path = "/session/A/extra"
+    for _ in range(earlier):
+        client.post(path, data=_dips(known=_known(client, "A"), note="slow"))
+    form = _dips(name=" dips" if earlier else "Dips", known=_known(client, "A"), note="deep")
+    client.post(path, data=form)
+    # Another card, and another set of the same, saved before it is sent again.
+    client.post("/session/A/0", data=_done())
+    client.post(path, data=_dips(reps_0="5", known=_known(client, "A")))
+    once = _logged_dips()
+    assert once == ([(8, 20.0)] * (earlier + 1) + [(5, 20.0)], "slow; deep" if earlier else "deep")
+    assert client.post(path, data=form).status_code == 303
+    assert _logged_dips() == once
+
+
+def test_sending_again_with_a_new_note_keeps_the_note(client, cabled):
+    login(client)
+    form = _dips(known=_known(client))
+    client.post("/session/manual/extra", data=form)
+    client.post("/session/manual/extra", data={**form, "note": "deep"})
+    assert _logged_dips() == ([(8, 20.0)], "deep")
+
+
+def test_the_same_set_done_again_is_added_even_when_another_card_was_saved_meanwhile(
+    client, cabled
+):
+    login(client)
+    path = "/session/A/extra"
+    client.post(path, data=_dips(known=_known(client, "A")))
+    form = _dips(known=_known(client, "A"))
+    client.post("/session/A/0", data=_done())
+    client.post(path, data=form)
+    assert _logged_dips()[0] == [(8, 20.0)] * 2
+
+
+@pytest.mark.parametrize(
+    "known", [None, "", "x", "7", "[]", '{"dips": -1}', '{"dips": "a"}', '{"dips": 9}', "[" * 99999]
+)
+def test_a_missing_or_junk_count_still_adds_the_sets(client, cabled, known):
+    login(client)
+    client.post("/session/manual/extra", data=_dips())
+    form = _dips() if known is None else _dips(known=known)
+    assert client.post("/session/manual/extra", data=form).status_code == 303
+    assert _logged_dips()[0] == [(8, 20.0)] * 2
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("earlier", [0, 1])
+def test_a_save_that_landed_but_reported_a_conflict_adds_its_sets_once(
+    client, cabled, monkeypatch, earlier, known
+):
+    """The store wrote it, the reply was lost, and its own retry was refused."""
+    login(client)
+    for _ in range(earlier):
+        client.post("/session/manual/extra", data=_dips(note="slow"))
+    form = _dips(note="deep", **({"known": _known(client)} if known else {}))
+    save, tries = store.save, []
+
+    def land_then_conflict(log, version=None, **kwargs):
+        tries.append(True)
+        landed = save(log, version, **kwargs)
+        if len(tries) == 1:
+            raise store.ConflictError("changed underneath")
+        return landed
+
+    monkeypatch.setattr(store, "save", land_then_conflict)
+    assert client.post("/session/manual/extra", data=form).status_code == 303
+    assert len(tries) == 2
+    assert _logged_dips() == ([(8, 20.0)] * (earlier + 1), "slow; deep" if earlier else "deep")
+
+
+def test_a_refused_add_keeps_the_count_it_was_typed_against(client, cabled):
+    login(client)
+    typed = _known(client)
+    client.post("/session/manual/extra", data=_dips(known=typed))
+    page = client.post("/session/manual/extra", data=_dips(known=typed, slot="")).text
+    box = _box(page[page.index('id="add"') :], "known")
+    assert html.unescape(box["value"]) == typed
+    assert html.unescape(box["data-fresh"]) == _known(client) != typed
+
+
 def test_added_sets_are_not_doubled_by_a_retried_save(client, cabled, monkeypatch):
     login(client)
     dips = {"name": "Dips", "slot": "chest", "reps_0": "8"}

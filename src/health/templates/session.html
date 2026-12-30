@@ -190,6 +190,8 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 <form method="post" action="/session/{{ day }}/extra" id="add"
       data-logged="{{ 1 if request.query_params.get('added') else 0 }}" autocomplete="off">
   <input type="hidden" name="date" value="{{ today }}">
+  {# The sets already logged when the typing began, so sending it twice adds them once. #}
+  <input type="hidden" name="known" value="{{ add.typed.get('known', known) }}" data-fresh="{{ known }}">
   <div class="card">
     {% if joined %}
     <div class="last" role="status">Added to today's {{ joined }}.</div>
@@ -381,6 +383,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   function setUp(form) {
   var key = 'health:draft:' + form.getAttribute('action');
   var dateField = form.querySelector('input[name="date"]');
+  var known = form.querySelector('input[name="known"]');
 
   // Every localStorage call is wrapped: Safari throws rather than returning
   // null in private browsing, and a draft is a convenience that must never be
@@ -418,8 +421,12 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   function save() {
     var fields = unsaved(form);
     if (Object.keys(fields).length) {
-      write({ date: dateField.value, fields: fields, edit: logged && form.id !== 'add' });
-    } else { drop(); }
+      write({ date: dateField.value, fields: fields, edit: logged && form.id !== 'add',
+              known: known ? known.value : undefined });
+    } else {
+      drop();
+      if (known) { known.value = known.dataset.fresh; }
+    }
   }
 
   function restore() {
@@ -427,6 +434,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
     // A draft from a previous session is not an offer worth making - it would
     // put last week's numbers into today's boxes as values rather than hints.
     if (!draft || draft.date !== dateField.value) { return; }
+    if (known && draft.known !== undefined) { known.value = draft.known; }
 
     // A draft can hold more sets than the one row the page starts with.
     if (sets && form.contains(sets)) {

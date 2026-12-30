@@ -176,3 +176,71 @@ def test_a_removal_that_fails_loses_nothing_typed(phone: Page, console_errors: l
     expect(page.locator('input[name="reps_0_0"]')).to_have_value("8")
     expect(page.locator('input[name="reps_3_0"]')).to_have_value("7")
     expect(page.locator("#e0").get_by_role("button", name="Remove")).to_be_enabled()
+
+
+def _add_dips(page: Page, name: str) -> None:
+    for box, value in {"name": name, "slot": "chest", "reps_0": "8", "weight_0": "20"}.items():
+        page.fill(f'#add input[name="{box}"]', value)
+
+
+def _tap_add(page: Page) -> None:
+    with page.expect_navigation(url="**/session/B#add"):
+        page.get_by_role("button", name="Add exercise").click()
+
+
+def _tap_add_and_lose_the_reply(page: Page) -> None:
+    def lose(route: Route) -> None:
+        route.fetch(max_redirects=0)
+        route.abort()
+
+    page.route("**/session/B/extra", lose)
+    with page.expect_event("requestfailed"):
+        page.get_by_role("button", name="Add exercise").click()
+    page.unroute_all()
+
+
+def test_an_add_whose_reply_was_lost_is_recorded_once_when_sent_again(
+    phone: Page, console_errors: list[str]
+) -> None:
+    page, name = phone, f"Dips {uuid.uuid4().hex[:6]}"
+    logged = page.locator("div.card", has_text=name).locator(".last").first
+    once = "8\u00d720kg"
+    page.goto("/session/B")
+    _add_dips(page, name)
+    _tap_add(page)
+    expect(logged).to_have_text(once)
+
+    _add_dips(page, name)
+    _tap_add_and_lose_the_reply(page)
+    page.goto("/session/B")
+    expect(page.locator("#extra-name")).to_have_value(name)
+    expect(logged).to_have_text(f"{once}, {once}")
+    _log(page, 0, "12", "15")
+    _tap_add(page)
+    expect(logged).to_have_text(f"{once}, {once}")
+    expect(page.locator("#extra-name")).to_have_value("")
+    console_errors.clear()
+
+    # The same set done once more, typed before another card was saved.
+    _add_dips(page, name)
+    _log(page, 1, "10", "60")
+    _tap_add(page)
+    expect(logged).to_have_text(f"{once}, {once}, {once}")
+
+
+def test_boxes_emptied_after_a_lost_reply_start_a_new_add(
+    phone: Page, console_errors: list[str]
+) -> None:
+    page, name = phone, f"Dips {uuid.uuid4().hex[:6]}"
+    page.goto("/session/B")
+    _add_dips(page, name)
+
+    _tap_add_and_lose_the_reply(page)
+    page.goto("/session/B")
+    console_errors.clear()
+    for box in ("name", "slot", "reps_0", "weight_0"):
+        page.fill(f'#add input[name="{box}"]', "")
+    _add_dips(page, name)
+    _tap_add(page)
+    logged = page.locator("div.card", has_text=name).locator(".last").first
+    expect(logged).to_have_text("8\u00d720kg, 8\u00d720kg")

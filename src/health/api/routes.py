@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
@@ -498,6 +499,8 @@ def _session_page(
             "cards": cards,
             "add": add,
             "extras": extras,
+            # Reversed, so of two spellings the first counts, as `logged_at` finds it.
+            "known": json.dumps({exercise_key(e.exercise): len(e.sets) for e in reversed(extras)}),
             "removed": unquote(removed),
             "joined": next(
                 (e.exercise for n, e in enumerate(started.entries) if str(n) == joined), ""
@@ -586,13 +589,25 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
         entries = session.entries if session else ()
         return next((n for n, e in enumerate(entries) if exercise_key(e.exercise) == key), None)
 
+    earlier = log.session_on(when, day)
+    at = logged_at(earlier)
+    seen = len(earlier.entries[at].sets) if earlier is not None and at is not None else 0
+    # The form can be sent twice when the first reply was lost, so its own count is
+    # older. Never the higher one: some may have been removed since.
+    seen = min(seen, _sets_known(form.get("known"), key, seen))
+
     def apply(current: Log) -> Log:
         session = current.session_on(when, day)
         at = logged_at(session)
         added = entry
         if session is not None and at is not None:
             before = session.entries[at]
-            if len(before.sets) + len(sets) > MAX_EXTRA_SETS:
+            landed = any(
+                before.sets[n : n + len(sets)] == entry.sets for n in range(seen, len(before.sets))
+            )
+            if landed and entry.note in before.note:
+                return current
+            if not landed and len(before.sets) + len(sets) > MAX_EXTRA_SETS:
                 raise CardRefused(
                     f"{before.exercise} already has {len(before.sets)} sets today, "
                     f"and {MAX_EXTRA_SETS} is the most.",
@@ -600,7 +615,7 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
                 )
             added = replace(
                 before,
-                sets=(*before.sets, *sets),
+                sets=before.sets if landed else (*before.sets, *sets),
                 note="; ".join(note for note in (before.note, entry.note) if note),
             )
         return current.with_entry(when, block.id, day, added).ensuring_slot(added.slot)
@@ -738,6 +753,16 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
         return _back(day, index, "noted")
     logger.info("recorded %s on %s day %s", exercise.name, _loggable(when), _loggable(day))
     return _back(day, index, "saved")
+
+
+def _sets_known(posted: Any, key: str, default: int) -> int:
+    """How many sets of an exercise the add form's page showed, or `default` if unreadable."""
+    try:
+        counts = json.loads(str(posted))
+    except (ValueError, RecursionError):
+        return default
+    count = counts.get(key, 0) if isinstance(counts, dict) else default
+    return count if isinstance(count, int) and count >= 0 else default
 
 
 def _known_day(block: Block | None, day: str) -> str | None:
