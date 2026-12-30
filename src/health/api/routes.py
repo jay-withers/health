@@ -341,7 +341,7 @@ def recent_sessions(request: Request) -> Any:
     log, _generation = store.load()
     if log.current_block is None and not log.sessions:
         return templates.TemplateResponse(request, "empty.html", {})
-    return templates.TemplateResponse(
+    return _removal_page(
         request,
         "sessions.html",
         {
@@ -401,18 +401,14 @@ def session_view(
     found = log.session_on(when, day)
     before = _sessions_before(log, found) if found else ()
     from_block = log.block(block) if block else None
-    back = (
-        (f"/blocks/view?id={quote(from_block.id, safe='')}", from_block.name or from_block.id)
-        if from_block
-        else ("/sessions", "Recent sessions")
-    )
-    return templates.TemplateResponse(
+    return _removal_page(
         request,
         "session_view.html",
         {
             "session": found,
             "date": when,
-            "back": back,
+            "back": _session_back(from_block),
+            "from_block": from_block.id if from_block else "",
             "day_label": log.day_label(found) if found else day,
             "entries": tuple(
                 (entry, entry.top_set, _vs_last_time(before, entry))
@@ -423,6 +419,94 @@ def session_view(
         },
         status_code=status.HTTP_200_OK if found else status.HTTP_404_NOT_FOUND,
     )
+
+
+@router.post("/sessions/remove", include_in_schema=False)
+async def remove_from_session(request: Request) -> Any:
+    """Take one line of `/sessions/view` out of the log, every spelling it merged."""
+    form = await request.form()
+    when, day, name, block_id = (
+        str(form.get(field) or "") for field in ("date", "day", "exercise", "block")
+    )
+
+    def spellings(log: Log) -> list[str]:
+        shown = log.session_on(when, day)
+        entries = shown.entries if shown else ()
+        return [e.exercise for e in entries if exercise_key(e.exercise) == exercise_key(name)]
+
+    log, _generation = store.load()
+    updated = _update_removing(
+        lambda current: current.without_entry(when, day, *spellings(current))
+    )
+
+    left = updated.session_on(when, day)
+    from_block = updated.block(block_id)
+    if left:
+        target = f"/sessions/view?date={quote(left.date, safe='')}&day={quote(left.day, safe='')}"
+        if from_block:
+            target += f"&block={quote(from_block.id, safe='')}"
+    else:
+        target, _label = _session_back(from_block)
+    response = RedirectResponse(
+        f"{target}{'&' if '?' in target else '?'}removed=1", status_code=status.HTTP_303_SEE_OTHER
+    )
+    # The last spelling is the one the merged line shows.
+    _name_removed(response, next(reversed(spellings(log)), ""))
+    return response
+
+
+def _session_back(from_block: Block | None) -> tuple[str, str]:
+    """Where a past session was opened from, and what to call it."""
+    if from_block is None:
+        return "/sessions", "Recent sessions"
+    return f"/blocks/view?id={quote(from_block.id, safe='')}", from_block.name or from_block.id
+
+
+def _update_removing(change: Callable[[Log], Log]) -> Log:
+    try:
+        return store.update(change)
+    except store.ConflictError as exc:
+        raise ConflictResponse(
+            "the log was changed elsewhere; the exercise was not removed"
+        ) from exc
+
+
+def _name_removed(response: Response, logged: str) -> None:
+    """Tell the next page what went, as the log spelled it, never the posted text."""
+    if logged:
+        response.set_cookie(
+            REMOVED_COOKIE,
+            quote(logged, safe=""),
+            max_age=60,
+            httponly=True,
+            samesite="lax",
+            secure=True,
+        )
+
+
+def _removal_page(
+    request: Request, name: str, context: dict[str, Any], status_code: int = status.HTTP_200_OK
+) -> Any:
+    """A page a removal can lead to, which says once what was removed."""
+    removed = request.cookies.get(REMOVED_COOKIE, "")
+    own = request.url.remove_query_params("removed")
+    said = "removed" in request.query_params
+    response = templates.TemplateResponse(
+        request,
+        name,
+        {
+            "removed": unquote(removed),
+            # So that a reload doesn't say it again.
+            "form_url": f"{own.path}{'?' if own.query else ''}{own.query}" if said else "",
+            **context,
+        },
+        status_code=status_code,
+        # Or Back after a save shows the stale page from the browser's cache.
+        headers={"Cache-Control": "no-store"},
+    )
+    if removed:
+        response.delete_cookie(REMOVED_COOKIE)
+    return response
 
 
 @router.get("/session/{day}", response_class=HTMLResponse, include_in_schema=False)
@@ -485,10 +569,9 @@ def _session_page(
     prescribed_names = {exercise.name for exercise in prescribed}
     extras = [e for e in (started.entries if started else ()) if e.exercise not in prescribed_names]
 
-    removed = request.cookies.get(REMOVED_COOKIE, "")
     joined = request.query_params.get("joined")
 
-    response = templates.TemplateResponse(
+    return _removal_page(
         request,
         "session.html",
         {
@@ -501,7 +584,8 @@ def _session_page(
             "extras": extras,
             # Reversed, so of two spellings the first counts, as `logged_at` finds it.
             "known": json.dumps({exercise_key(e.exercise): len(e.sets) for e in reversed(extras)}),
-            "removed": unquote(removed),
+            # The page's own script tidies its address.
+            "form_url": "",
             "joined": next(
                 (e.exercise for n, e in enumerate(started.entries) if str(n) == joined), ""
             )
@@ -514,12 +598,7 @@ def _session_page(
             "max_extra_sets": MAX_EXTRA_SETS,
         },
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT if refused else status.HTTP_200_OK,
-        # Or Back after a save shows the stale page from the browser's cache.
-        headers={"Cache-Control": "no-store"},
     )
-    if removed:
-        response.delete_cookie(REMOVED_COOKIE)
-    return response
 
 
 @router.post("/session/{day}/extra", include_in_schema=False)
@@ -654,12 +733,7 @@ async def remove_exercise(request: Request, day: str) -> Any:
     form = await request.form()
     name = str(form.get("exercise") or "")
     when = _session_date(form.get("date"))
-    try:
-        store.update(lambda current: current.without_entry(when, day, name))
-    except store.ConflictError as exc:
-        raise ConflictResponse(
-            "the log was changed elsewhere; the exercise was not removed"
-        ) from exc
+    _update_removing(lambda current: current.without_entry(when, day, name))
 
     prescribed = block.days[day].exercises if day in block.days else ()
     index = next((i for i, e in enumerate(prescribed) if e.name == name), None)
@@ -667,19 +741,8 @@ async def remove_exercise(request: Request, day: str) -> Any:
         response = RedirectResponse(
             f"/session/{day}?removed=extra#removed", status_code=status.HTTP_303_SEE_OTHER
         )
-        shown = log.session_on(when, day)
-        # As the log spells it, never the posted text.
-        entries = shown.entries if shown else ()
-        logged = next((e.exercise for e in entries if e.exercise == name), "")
-        if logged:
-            response.set_cookie(
-                REMOVED_COOKIE,
-                quote(logged, safe=""),
-                max_age=60,
-                httponly=True,
-                samesite="lax",
-                secure=True,
-            )
+        gone = _recorded(log.session_on(when, day), name)
+        _name_removed(response, gone.exercise if gone else "")
         return response
     return _back(day, index, "removed")
 
@@ -1149,7 +1212,7 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
         if found
         else ()
     )
-    return templates.TemplateResponse(
+    return _removal_page(
         request,
         "block_view.html",
         {

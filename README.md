@@ -78,7 +78,8 @@ The other tiles on `/strength`:
   with their day, muscles trained, exercises and sets. Each date opens
   `/sessions/view?date=<date>&day=<day>`: every exercise in the order logged,
   its muscle and every set (top set in bold), with ↑, = or ↓ against the
-  previous time that exercise was done, and finishers' times.
+  previous time that exercise was done, and finishers' times. Each has a
+  **Remove** button.
 - **Strength insights** (`/insights/strength`): estimated 1RM, weekly volume,
   stalled lifts and records.
 - **Previous blocks** (`/blocks`): every block but the current one, newest
@@ -143,8 +144,9 @@ by **Finish** or a link in the header warns about anything not saved yet.
 To take a whole exercise out, added ones included, use **Remove** on its card,
 which asks first. It keeps the note and rope height. Removing a session's only
 exercise removes the session, and a slot typed by hand goes with the last
-exercise to use it. The page only shows today's session, so earlier days can't
-be changed there.
+exercise to use it. An earlier session's exercises have the same button on its
+own page, opened from **Recent sessions** or its block. That is all that can be
+changed once the day is over.
 
 Every session page ends with **Add an exercise**, for anything the block
 doesn't prescribe, and `/session/manual` is a day that is nothing but that

@@ -914,6 +914,7 @@ def test_failback_needs_the_workers_token(failed_over, caplog):
         ("/chat/clear", {}),
         ("/achievements", {"title": "First pull-up", "date": "2026-09-15"}),
         ("/session/A/remove", {"exercise": "Cable Flyes", "date": "2026-09-15"}),
+        ("/sessions/remove", {"exercise": "Dips", "date": "2026-09-15", "day": "A"}),
     ],
 )
 def test_a_refused_save_is_a_503_that_says_nothing_was_saved(running, path, form):

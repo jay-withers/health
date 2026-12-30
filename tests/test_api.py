@@ -1682,12 +1682,12 @@ def test_a_session_shows_every_entry_in_logged_order_with_its_sets(client, seede
     assert "left side weak" in page
 
 
-def test_a_session_page_has_no_forms(client, seeded):
+def test_a_session_page_can_only_remove(client, seeded):
     store.save(_detail_log())
     login(client)
     page = client.get("/sessions/view?date=2026-09-15&day=A").text
-    assert "<form" not in page
-    assert "<input" not in page
+    assert set(re.findall(r'<form method="post" action="([^"]*)"', page)) == {"/sessions/remove"}
+    assert set(re.findall(r'<input type="([^"]*)"', page)) == {"hidden"}
 
 
 @pytest.mark.parametrize(
@@ -8213,3 +8213,165 @@ def test_a_planned_days_extras_stay_in_view(client, seeded):
         < page.index('aria-label="Remove Plank"')
         < page.index('id="add"')
     )
+
+
+# --- removing an exercise from a past session ------------------------------------
+
+
+@pytest.fixture
+def past(client):
+    """An old block's day the current one lacks, and two sessions in the current block."""
+    dips = entry("Dips", "chest", (10, 20.0))
+    old = block("2026-07-01", exercise(slot="chest", name="Dips"), name="Summer")
+    store.save(
+        Log(
+            blocks=(
+                replace(old, days={"C": replace(old.days["A"], label="Thurs")}),
+                block("2026-09-01", exercise(slot="chest", name="Dips")),
+            ),
+            sessions=(
+                session("2026-07-09", "2026-07-01", "C", dips, entry("Rows", "back", (8, 30.0))),
+                session("2026-09-08", "2026-09-01", "A", dips),
+                session(
+                    "2026-09-15",
+                    "2026-09-01",
+                    "A",
+                    entry("dips", "chest", (12, 40.0)),
+                    entry("Sled Push", "grip"),
+                    entry("Dips", "chest", (11, 60.0)),
+                ),
+            ),
+            exercise_notes={"Dips": "belt"},
+        )
+    )
+    login(client)
+
+
+def _press_remove(client: TestClient, view: str, name: str) -> Any:
+    """Post the form whose button removes `name`, as the page holds it."""
+    page = client.get(view).text
+    button = re.search(rf'form="([^"]*)"[^>]*aria-label="Remove {re.escape(name)}"', page)
+    assert button, f"no Remove button for {name}"
+    form = page[page.index(f'id="{button[1]}"') :]
+    form = form[: form.index("</form>")]
+    assert f'data-confirm="Remove {name} from this session?"' in form
+    fields = dict(re.findall(r'name="([^"]*)" value="([^"]*)"', form))
+    return client.post("/sessions/remove", data={k: html.unescape(v) for k, v in fields.items()})
+
+
+def _lifted(when: str) -> list[str]:
+    return [e.exercise for s in store.load()[0].sessions if s.date == when for e in s.entries]
+
+
+@pytest.mark.parametrize("from_block", ["", "&block=2026-07-01"])
+def test_an_exercise_is_removed_from_a_session_no_longer_in_the_plan(client, past, from_block):
+    view = f"/sessions/view?date=2026-07-09&day=C{from_block}"
+    before = store.load()[0]
+    back = re.search(r'class="back" href="[^"]*"', client.get(view).text)
+    response = _press_remove(client, view, "Dips")
+    assert response.headers["location"] == f"{view}&removed=1"
+    page = client.get(response.headers["location"]).text
+    assert "Removed Dips." in page
+    assert back and back[0] in page
+    assert _lifted("2026-07-09") == ["Rows"]
+    after = store.load()[0]
+    assert (after.sessions[1:], after.exercise_notes) == (before.sessions[1:], {"Dips": "belt"})
+    # Said once.
+    assert "Removed Dips" not in client.get(response.headers["location"]).text
+
+
+def test_removing_a_merged_line_takes_every_spelling_it_shows(client, past):
+    _press_remove(client, "/sessions/view?date=2026-09-15&day=A", "Dips")
+    assert _lifted("2026-09-15") == ["Sled Push"]
+    assert _lifted("2026-09-08") == ["Dips"]
+
+
+@pytest.mark.parametrize(
+    ("from_block", "lands"),
+    [("", "/sessions?removed=1"), ("&block=2026-09-01", "/blocks/view?id=2026-09-01&removed=1")],
+)
+def test_removing_a_past_sessions_last_exercise_lands_where_it_was_opened(
+    client, past, from_block, lands
+):
+    response = _press_remove(client, f"/sessions/view?date=2026-09-08&day=A{from_block}", "Dips")
+    assert response.headers["location"] == lands
+    page = client.get(lands)
+    assert page.status_code == 200
+    assert "Removed Dips." in page.text
+    assert "date=2026-09-08" not in page.text
+
+
+def test_a_past_session_removed_is_as_if_it_never_happened(client, past):
+    paths = (
+        "/session/A",
+        "/strength",
+        "/sessions",
+        "/exercises",
+        "/exercise?name=Dips",
+        "/insights/strength/records",
+        "/insights/strength/e1rm",
+        "/blocks/view?id=2026-09-01",
+    )
+
+    def reads() -> list[str]:
+        return [re.sub(r'nonce="[^"]*"', "", client.get(path).text) for path in paths]
+
+    log, version = store.load()
+    recent = (date.today() - timedelta(days=3)).isoformat()
+    log = replace(log, sessions=(*log.sessions[:2], replace(log.sessions[2], date=recent)))
+    without = replace(log, sessions=log.sessions[:2])
+    version = store.save(without, version)
+    expected, raw = reads(), store.load_raw(store.BLOB_NAME)
+    store.save(replace(log, slots=(*log.slots, "grip")), version)
+    unchanged = [p for p, now, then in zip(paths, reads(), expected, strict=True) if now == then]
+    assert unchanged == ["/strength"]
+    for name in ("Dips", "Sled Push"):
+        _press_remove(client, f"/sessions/view?date={recent}&day=A", name)
+    client.get("/sessions")
+    assert reads() == expected
+    assert store.load_raw(store.BLOB_NAME) == raw
+
+
+@pytest.mark.parametrize(
+    "posted",
+    [
+        {"date": "2026-09-08", "day": "A", "exercise": "Never logged"},
+        {"date": "2026-01-01", "day": "A", "exercise": "Dips"},
+        {"date": "//evil", "day": "//evil", "exercise": "Dips", "block": "//evil"},
+        {},
+    ],
+)
+def test_removing_what_no_past_session_holds_is_harmless(client, past, posted):
+    before = store.load_raw(store.BLOB_NAME)
+    response = client.post("/sessions/remove", data=posted)
+    assert response.status_code == 303
+    assert "evil" not in response.headers["location"]
+    assert "health_removed" not in response.headers.get("set-cookie", "")
+    page = client.get(response.headers["location"])
+    assert page.status_code == 200
+    assert re.search(r'id="removed"[^>]*>Removed\.<', page.text)
+    assert store.load_raw(store.BLOB_NAME) == before
+
+
+def test_a_past_removal_that_keeps_losing_its_race_is_reported(client, past, monkeypatch):
+    def conflict(_change):
+        raise store.ConflictError("changed underneath")
+
+    monkeypatch.setattr(store, "update", conflict)
+    response = _press_remove(client, "/sessions/view?date=2026-09-08&day=A", "Dips")
+    assert response.status_code == 409
+    assert "not removed" in response.json()["detail"]
+
+
+def test_a_past_sessions_names_are_escaped_in_its_remove_form(client, past):
+    name = 'Dé <b>& "Rows"'
+    client.post(
+        "/session/manual/extra",
+        data={"date": "2026-09-10", "name": name, "slot": "chest", "reps_0": "8"},
+    )
+    view = "/sessions/view?date=2026-09-10&day=manual"
+    assert "<b>&" not in client.get(view).text
+    escaped = "Dé &lt;b&gt;&amp; &#34;Rows&#34;"
+    response = _press_remove(client, view, escaped)
+    assert f"Removed {escaped}." in client.get(response.headers["location"]).text
+    assert _lifted("2026-09-10") == []

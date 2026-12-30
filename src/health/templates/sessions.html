@@ -3,6 +3,8 @@
 {% block subtitle %}Recent sessions{% endblock %}
 {% block back %}<a class="back" href="/strength"><span class="arrow">&larr;</span> Strength Training</a>{% endblock %}
 {% block body %}
+{% from "_remove.html" import removed_note %}
+{% if request.query_params.get('removed') %}{{ removed_note(removed) }}{% endif %}
 
 {% if recent %}
 <p class="last">Tap a date for everything logged that session.</p>

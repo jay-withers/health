@@ -1,7 +1,7 @@
 """The training log: blocks, sessions and the sets actually performed.
 
-`sessions` only grows, apart from fixing or removing what was typed on the
-session page. A slot (chest, back, ...) is stable across blocks while its
+`sessions` only grows, apart from fixing what was typed today or removing an
+exercise. A slot (chest, back, ...) is stable across blocks while its
 exercise changes, so a slot can be compared across a rotation; a block owns
 the prescription, so editing one can't rewrite a past session.
 """
@@ -708,7 +708,7 @@ class GarminFitness:
 class Session:
     """One training session, as performed.
 
-    Filled in, or corrected, an exercise at a time on the day, then left alone.
+    Filled in, or corrected, an exercise at a time on the day; later only removals.
     """
 
     date: str
@@ -831,17 +831,18 @@ class Log:
         started = Session(date=when, block=block, day=day, entries=(entry,))
         return replace(self, sessions=(*self.sessions, started))
 
-    def without_entry(self, when: str, day: str, exercise: str) -> Log:
-        """Take one exercise out of a session, and the session too if that empties it.
+    def without_entry(self, when: str, day: str, *names: str) -> Log:
+        """Take an exercise out of a session by its `names`, and the session if that empties it.
 
         A hand-typed slot that nothing else uses goes with it.
         """
         kept = []
         slots: set[str] = set()
+        shown = self.session_on(when, day)
         for session in self.sessions:
-            if session.date == when and session.day == day:
-                entries = tuple(e for e in session.entries if e.exercise != exercise)
-                slots.update(e.slot for e in session.entries if e.exercise == exercise)
+            if session is shown:
+                entries = tuple(e for e in session.entries if e.exercise not in names)
+                slots.update(e.slot for e in session.entries if e.exercise in names)
                 if not entries:
                     continue
                 session = replace(session, entries=entries)
@@ -855,7 +856,7 @@ class Log:
         )
 
     def session_on(self, when: str, day: str) -> Session | None:
-        """Today's session for `day`, if it has been started."""
+        """The session for a date and day, if there is one."""
         return next(
             (s for s in self.sessions if s.date == when and s.day == day),
             None,

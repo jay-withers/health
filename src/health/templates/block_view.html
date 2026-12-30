@@ -3,6 +3,8 @@
 {% block subtitle %}{{ (block.name or block.id) if block else "Block" }}{% endblock %}
 {% block back %}<a class="back" href="{{ back[0] }}"><span class="arrow">&larr;</span> {{ back[1] }}</a>{% endblock %}
 {% block body %}
+{% from "_remove.html" import removed_note %}
+{% if request.query_params.get('removed') %}{{ removed_note(removed) }}{% endif %}
 
 {% if block %}
 {# Read-only: what the block prescribed, then what was logged in it. #}
