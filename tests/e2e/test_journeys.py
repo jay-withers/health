@@ -1018,3 +1018,29 @@ def test_remove_stands_apart_from_update(signed_in: Page) -> None:
     remove = page.locator("#e0").get_by_role("button", name="Remove").bounding_box()
     assert update is not None and remove is not None
     assert remove["y"] - (update["y"] + update["height"]) >= 24
+
+
+def test_manual_reopened_after_finish_folds_what_was_logged(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 390, "height": 844})
+    name = f"Dips {uuid.uuid4().hex[:6]}"
+    page.goto("/session/manual")
+    form = page.locator("form#add")
+    form.locator('input[name="name"]').fill(name)
+    form.locator('input[name="slot"]').fill("chest")
+    form.locator('input[name="reps_0"]').fill("10")
+    form.locator('[type="submit"]').click()
+    logged = page.locator(".card", has_text=name)
+    expect(logged).to_be_visible()
+
+    page.get_by_role("link", name="Finish").click()
+    page.locator('a[href="/session/manual"]').click()
+    expect(form.locator('input[name="name"]')).to_have_value("")
+    expect(logged).to_be_hidden()
+
+    page.get_by_text("Logged earlier today").click()
+    expect(logged).to_be_visible()
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name=f"Remove {name}").click()
+    expect(page.locator("#removed")).to_be_in_viewport()
+    expect(page.locator(".card", has_text=name)).to_have_count(0)

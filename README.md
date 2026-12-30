@@ -150,8 +150,14 @@ Every session page ends with **Add an exercise**, for anything the block
 doesn't prescribe, and `/session/manual` is a day that is nothing but that
 form, for training on any day. It starts with one set; **Add set** adds
 another row, up to `MAX_EXTRA_SETS` (20). Weight is optional, since a blank is
-bodyweight. Anything else missing is named on the form. After a save the form comes back empty for the next exercise.
-Until then, what is typed is kept on the phone as a draft, like the cards.
+bodyweight. Anything else missing is named on the form. After a save the form
+comes back empty for the next exercise. Until then, what is typed is kept on the
+phone as a draft, like the cards.
+
+Opened again later the same day, `/session/manual` shows the empty form with what
+was already logged folded under **Logged earlier today** below it, open only
+straight after adding or removing one. Another exercise still joins the same
+session.
 
 ## Beyond the lift log
 

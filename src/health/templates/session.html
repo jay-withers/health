@@ -153,11 +153,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {% if rec %}{{ remove_form('remove-e%d' % card.index, e.name) }}{% endif %}
 {% endfor %}
 
-{% if request.query_params.get('removed') == 'extra' %}
-<div class="last" id="removed" role="status" style="margin-top:24px">Removed from this session.</div>
-{% endif %}
-{% if extras %}
-<h2 class="slot" style="margin-top:24px">Logged today</h2>
+{% macro extra_cards() %}
 {% for e in extras %}
 <div class="card">
   <div class="slot">{{ e.slot }}</div>
@@ -172,6 +168,19 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   {{ remove_form('remove-x%d' % loop.index0, e.exercise) }}
 </div>
 {% endfor %}
+{% endmacro %}
+{% macro removed_extra() %}
+{% if request.query_params.get('removed') == 'extra' %}
+<div class="last" id="removed" role="status" style="margin-top:24px">Removed from this session.</div>
+{% endif %}
+{% endmacro %}
+
+{% if day in block.days %}
+{{ removed_extra() }}
+{% if extras %}
+<h2 class="slot" style="margin-top:24px">Logged today</h2>
+{{ extra_cards() }}
+{% endif %}
 {% endif %}
 
 <h2 class="slot" style="margin-top:24px">Add an exercise</h2>
@@ -222,6 +231,16 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   </div>
   <button type="submit" class="small">Add exercise</button>
 </form>
+
+{% if day not in block.days %}
+{{ removed_extra() }}
+{% if extras %}
+<details style="margin-top:24px"{% if request.query_params.get('added') or request.query_params.get('removed') %} open{% endif %}>
+  <summary class="slot" style="padding:14px 0;cursor:pointer">Logged earlier today ({{ extras | length }})</summary>
+  {{ extra_cards() }}
+</details>
+{% endif %}
+{% endif %}
 
 {# Filled in and shown by the script, beside whichever link was tapped, when
    leaving would leave something unsaved. #}
@@ -284,11 +303,13 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   }
 
   // Which form the server just saved: its draft has landed. (`noted` saved the
-  // note alone; `removed` took the exercise out, typing and all.) These have done their job once that is dropped. Left in the address, a reload would drop
-  // what is typed next too. A refused save is served from the address it was
-  // posted to, which a reload could not open.
+  // note alone; `removed` took the exercise out, typing and all.) These have
+  // done their job once that is dropped. Left in the address, a reload would
+  // drop what is typed next too. A refused save is served from the address it
+  // was posted to, which a reload could not open.
   var query = new URLSearchParams(window.location.search);
-  var saved = query.has('added') ? 'add' : 'e' + (query.get('saved') || query.get('noted') || query.get('removed'));
+  var saved = query.has('added') ? 'add'
+    : 'e' + (query.get('saved') || query.get('noted') || query.get('removed'));
   var refused = document.getElementById('refused');
   if (window.history.replaceState && (refused || query.toString())) {
     window.history.replaceState(null, '',

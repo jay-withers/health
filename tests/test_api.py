@@ -7968,3 +7968,60 @@ def test_a_removal_that_keeps_losing_its_race_is_reported(client, monkeypatch):
     response = _remove(client, "Cable Flyes")
     assert response.status_code == 409
     assert "not removed" in response.json()["detail"]
+
+
+# --- today's manual session, folded away -----------------------------------------
+
+
+def _log_extra(client: TestClient, name: str, day: str = "manual") -> str:
+    """Add an exercise and return the page the save leads to."""
+    form = {"date": date.today().isoformat(), "name": name, "slot": "core", "reps_0": "10"}
+    response = client.post(f"/session/{day}/extra", data=form)
+    return client.get(response.headers["location"]).text
+
+
+def _folded(page: str) -> re.Match[str]:
+    found = re.search(
+        r"<details([^>]*)>\s*<summary[^>]*>([^<]*)</summary>(.*?)</details>", page, re.S
+    )
+    assert found, "nothing folded"
+    return found
+
+
+def test_manual_opened_afresh_folds_away_what_was_logged_earlier(client, seeded):
+    login(client)
+    for name in ("Plank", "Dips", "Face Pulls"):
+        _log_extra(client, name)
+    page = client.get("/session/manual").text
+    attributes, label, inside = _folded(page).groups()
+    assert "open" not in attributes
+    assert label == "Logged earlier today (3)"
+    for name in ("Plank", "Dips", "Face Pulls"):
+        assert f'aria-label="Remove {name}"' in inside
+    assert page.index('id="add"') < page.index("<details")
+    assert len(store.load()[0].sessions) == 1
+
+
+def test_the_list_is_open_straight_after_saving_or_removing(client, seeded):
+    login(client)
+    _log_extra(client, "Plank")
+    assert "open" in _folded(_log_extra(client, "Dips"))[1]
+    page = client.get(_remove(client, "Dips", "manual").headers["location"]).text
+    assert "open" in _folded(page)[1]
+
+
+def test_manual_with_nothing_logged_has_nothing_to_unfold(client, seeded):
+    login(client)
+    assert "<details" not in client.get("/session/manual").text
+
+
+def test_a_planned_days_extras_stay_in_view(client, seeded):
+    login(client)
+    _log_extra(client, "Plank", "A")
+    page = client.get("/session/A").text
+    assert "<details" not in page
+    assert (
+        page.index("Logged today")
+        < page.index('aria-label="Remove Plank"')
+        < page.index('id="add"')
+    )
