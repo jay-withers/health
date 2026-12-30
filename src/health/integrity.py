@@ -17,7 +17,7 @@ from typing import Any
 
 from .model import DIET_KINDS, Log
 
-__all__ = ["Parsed", "check", "check_parsed", "dump", "parse"]
+__all__ = ["Parsed", "added", "check", "check_parsed", "dump", "parse"]
 
 Parsed = tuple[Log, Any]
 
@@ -105,6 +105,29 @@ def check(log: Log) -> list[str]:
             problems.append(f"sessions (date {when}, day {day}): recorded {count} times")
 
     return problems
+
+
+# What a removal earlier in the log changes in an old problem's text.
+_POSITION = re.compile(r"\[\d+\](?=:| entry)| entry \d+( set \d+)?(?=:)")
+_COUNT = re.compile(r"\d+(?= times$| exercise\(s\) recorded twice$)")
+
+
+def added(before: Iterable[str], after: Iterable[str]) -> list[str]:
+    """The problems in `after` of any kind there is now more of than in `before`."""
+
+    def kind(problem: str) -> str:
+        return _COUNT.sub("", _POSITION.sub("", problem))
+
+    def tally(problems: Iterable[str]) -> Counter[str]:
+        kinds: Counter[str] = Counter()
+        for problem in problems:
+            count = _COUNT.search(problem)
+            kinds[kind(problem)] += int(count[0]) if count else 1
+        return kinds
+
+    after = list(after)
+    more = tally(after) - tally(before)
+    return [problem for problem in after if kind(problem) in more]
 
 
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")

@@ -59,8 +59,9 @@ def save(
 
     `version` None means "must be a create". `tolerated` are integrity
     problems the stored log already had, so an old violation can't block every save.
+    One more of the same kind is still refused.
     """
-    problems = [p for p in integrity.check(log) if p not in tolerated]
+    problems = integrity.added(tolerated, integrity.check(log))
     if problems:
         raise IntegrityError(problems)
 
