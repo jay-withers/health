@@ -146,6 +146,24 @@ def test_with_session_appends_and_never_replaces():
     assert len(log.sessions) == 1  # frozen; the original is untouched
 
 
+def test_without_entry_takes_one_exercise_out_of_one_session():
+    flyes, rows = entry("Cable Flyes", "chest", (12, 7.5)), entry("Rows", "back", (10, 30))
+    others = (
+        session("2026-09-14", "2026-09-01", "A", flyes),
+        session("2026-09-15", "2026-09-01", "B", flyes),
+    )
+    log = Log(sessions=(*others, session("2026-09-15", "2026-09-01", "A", flyes, rows)))
+    left = log.without_entry("2026-09-15", "A", "Cable Flyes")
+    assert left.sessions == (*others, session("2026-09-15", "2026-09-01", "A", rows))
+
+
+def test_without_entry_drops_a_session_left_empty():
+    flyes = entry("Cable Flyes", "chest", (12, 7.5))
+    kept = session("2026-09-14", "2026-09-01", "A", flyes)
+    log = Log(sessions=(kept, session("2026-09-15", "2026-09-01", "A", flyes)))
+    assert log.without_entry("2026-09-15", "A", "Cable Flyes").sessions == (kept,)
+
+
 def test_with_block_replaces_by_id():
     log = Log(blocks=(block("2026-09-01", exercise(name="Old")),))
     updated = log.with_block(block("2026-09-01", exercise(name="New")))

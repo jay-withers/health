@@ -1,8 +1,9 @@
 """The training log: blocks, sessions and the sets actually performed.
 
-`sessions` is append-only. A slot (chest, back, ...) is stable across blocks
-while its exercise changes, so a slot can be compared across a rotation; a
-block owns the prescription, so editing one can't rewrite a past session.
+`sessions` only grows, apart from fixing or removing what was typed on the
+session page. A slot (chest, back, ...) is stable across blocks while its
+exercise changes, so a slot can be compared across a rotation; a block owns
+the prescription, so editing one can't rewrite a past session.
 """
 
 from __future__ import annotations
@@ -707,7 +708,7 @@ class GarminFitness:
 class Session:
     """One training session, as performed.
 
-    Filled in an exercise at a time on the day, then never touched again.
+    Filled in, or corrected, an exercise at a time on the day, then left alone.
     """
 
     date: str
@@ -829,6 +830,18 @@ class Log:
                 )
         started = Session(date=when, block=block, day=day, entries=(entry,))
         return replace(self, sessions=(*self.sessions, started))
+
+    def without_entry(self, when: str, day: str, exercise: str) -> Log:
+        """Take one exercise out of a session, and the session too if that empties it."""
+        kept = []
+        for session in self.sessions:
+            if session.date == when and session.day == day:
+                entries = tuple(e for e in session.entries if e.exercise != exercise)
+                if not entries:
+                    continue
+                session = replace(session, entries=entries)
+            kept.append(session)
+        return replace(self, sessions=tuple(kept))
 
     def session_on(self, when: str, day: str) -> Session | None:
         """Today's session for `day`, if it has been started."""

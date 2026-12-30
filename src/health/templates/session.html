@@ -21,6 +21,20 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {%- if described %} aria-describedby="{{ described | join(' ') }}"{% endif %}
 {%- endmacro %}
 
+{# A form can't sit inside a card's form, so the button names its own by id. #}
+{% macro remove_button(id, name) -%}
+<div class="apart">
+  <button type="submit" form="{{ id }}" class="btn ghost small" aria-label="Remove {{ name }}">Remove</button>
+</div>
+{%- endmacro %}
+{% macro remove_form(id, name) -%}
+<form method="post" action="/session/{{ day }}/remove" id="{{ id }}"
+      data-confirm="Remove {{ name }} from this session?">
+  <input type="hidden" name="date" value="{{ today }}">
+  <input type="hidden" name="exercise" value="{{ name }}">
+</form>
+{%- endmacro %}
+
 {# No form restores its boxes itself (`autocomplete="off"`): what they hold is
    what the server sent plus the script's draft. #}
 
@@ -38,6 +52,9 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 
   <div class="slot">{{ e.slot }}{% if rec %} <span class="state">· {{ 'changes not saved' if card.refused else 'saved' }}</span>{% endif %}</div>
   <div class="name">{{ e.name }}</div>
+  {% if not rec and request.query_params.get('removed') == card.index | string %}
+  <div class="last" role="status">Removed from this session.</div>
+  {% endif %}
   {% if card.refused %}
   <div class="banner" id="refused" role="alert">
     {%- if rec %}Your changes weren't saved{% else %}Nothing was saved{% endif %}: {{ card.refused }}</div>
@@ -131,9 +148,14 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
       <button type="submit" class="small">{% if rec %}Update{% else %}Save{% endif %}</button>
     </div>
   {% endif %}
+  {% if rec %}{{ remove_button('remove-e%d' % card.index, e.name) }}{% endif %}
 </form>
+{% if rec %}{{ remove_form('remove-e%d' % card.index, e.name) }}{% endif %}
 {% endfor %}
 
+{% if request.query_params.get('removed') == 'extra' %}
+<div class="last" id="removed" role="status" style="margin-top:24px">Removed from this session.</div>
+{% endif %}
 {% if extras %}
 <h2 class="slot" style="margin-top:24px">Logged today</h2>
 {% for e in extras %}
@@ -146,6 +168,8 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   </p>
   {% endif %}
   {% if e.note %}<p class="last">{{ e.note }}</p>{% endif %}
+  {{ remove_button('remove-x%d' % loop.index0, e.exercise) }}
+  {{ remove_form('remove-x%d' % loop.index0, e.exercise) }}
 </div>
 {% endfor %}
 {% endif %}
@@ -221,7 +245,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 // between sets, is the ordinary case rather than the unlucky one.
 //
 // Deliberately not an autosave to the server: a half-finished session written to
-// an append-only log is a lie about what was performed, and merging partial
+// the log is a lie about what was performed, and merging partial
 // sessions is a far larger change than keeping a draft on the device.
 (function () {
   var sets = document.getElementById('extra-sets');
@@ -260,11 +284,11 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   }
 
   // Which form the server just saved: its draft has landed. (`noted` saved the
-  // note alone.) These have done their job once that is dropped. Left in the address, a reload would drop
+  // note alone; `removed` took the exercise out, typing and all.) These have done their job once that is dropped. Left in the address, a reload would drop
   // what is typed next too. A refused save is served from the address it was
   // posted to, which a reload could not open.
   var query = new URLSearchParams(window.location.search);
-  var saved = query.has('added') ? 'add' : 'e' + (query.get('saved') || query.get('noted'));
+  var saved = query.has('added') ? 'add' : 'e' + (query.get('saved') || query.get('noted') || query.get('removed'));
   var refused = document.getElementById('refused');
   if (window.history.replaceState && (refused || query.toString())) {
     window.history.replaceState(null, '',
@@ -298,7 +322,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
     return fields;
   }
 
-  var forms = Array.from(document.querySelectorAll('form[action^="/session/"]'));
+  var forms = Array.from(document.querySelectorAll('form[data-logged]'));
   forms.forEach(setUp);
   if (refused) { refused.scrollIntoView({ block: 'center' }); }
 

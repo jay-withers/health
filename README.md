@@ -17,9 +17,9 @@ Two things were wrong with it:
 - **It did no work for you.** The `Rest` column was text that nothing counted
   down, and next session's load came out of memory.
 
-So: every set is appended and never overwritten, the next load is derived from
-the last session rather than recalled, and rotating the exercises every eight
-weeks adds to the record instead of resetting it.
+So: every session is added to the record and never overwritten by the next, the
+next load is derived from the last session rather than recalled, and rotating
+the exercises every eight weeks adds to the record instead of resetting it.
 
 ## How it decides what to suggest
 
@@ -103,11 +103,11 @@ not supported; that is still a new block.
 
 Each session card also has a **note for next time**: "seat on 4", "blue
 handle". It shows on that exercise's card every session until a save replaces
-it, and clearing the box removes it. It's the one deliberately overwritten
-thing in an otherwise append-only log (`Log.exercise_notes`), because it's a
-reminder, not a record of what happened. It's keyed by exercise name, like
-weight suggestions, so a renamed exercise starts without one. A note can be
-saved on its own, before any sets, without starting a session.
+it, and clearing the box removes it. It's overwritten on purpose
+(`Log.exercise_notes`), because it's a reminder, not a record of what happened.
+It's keyed by exercise name, like weight suggestions, so a renamed exercise
+starts without one. A note can be saved on its own, before any sets, without
+starting a session.
 
 A cable exercise's card also has a **Rope height** box, a number of 0 or more
 (decimals allowed), which works like the note: keyed by exercise name,
@@ -137,10 +137,14 @@ there are any, are the bare numbers done on that set last time in this block.
 A set needs both numbers: reps with no weight, or a weight with no reps, is
 refused with an error on the card. Nothing from that save is recorded, and what
 was typed stays in the boxes. `0` is a weight, for bodyweight. To remove a
-recorded set, clear its reps and save; an exercise's last set can't be removed
-this way. A finisher's time is refused if it can't be read. A card says **saved** only while its boxes
-match the log, and leaving by **Finish** or a link in the header warns about
-anything not saved yet.
+recorded set, clear its reps and save. A finisher's time is refused if it can't
+be read. A card says **saved** only while its boxes match the log, and leaving
+by **Finish** or a link in the header warns about anything not saved yet.
+
+To take a whole exercise out, added ones included, use **Remove** on its card,
+which asks first. It keeps the note and rope height, and removing a session's
+only exercise removes the session. The page only shows today's session, so
+earlier days can't be changed there.
 
 Every session page ends with **Add an exercise**, for anything the block
 doesn't prescribe, and `/session/manual` is a day that is nothing but that

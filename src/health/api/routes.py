@@ -512,8 +512,7 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
     """
     log, _generation = store.load()
     block = log.current_block
-    # The day as the block spells it, so no redirect carries a posted value.
-    known = next((d for d in (*block.days, *LOOSE_DAYS) if d == day), None) if block else None
+    known = _known_day(block, day)
     if block is None or known is None:
         return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
     day = known
@@ -578,6 +577,35 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
     return RedirectResponse(f"/session/{day}?added=1#add", status_code=status.HTTP_303_SEE_OTHER)
 
 
+@router.post("/session/{day}/remove", include_in_schema=False)
+async def remove_exercise(request: Request, day: str) -> Any:
+    """Take one exercise out of the session shown; its note and rope height stay."""
+    log, _generation = store.load()
+    block = log.current_block
+    known = _known_day(block, day)
+    if block is None or known is None:
+        return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
+    day = known
+
+    form = await request.form()
+    name = str(form.get("exercise") or "")
+    when = _session_date(form.get("date"))
+    try:
+        store.update(lambda current: current.without_entry(when, day, name))
+    except store.ConflictError as exc:
+        raise ConflictResponse(
+            "the log was changed elsewhere; the exercise was not removed"
+        ) from exc
+
+    prescribed = block.days[day].exercises if day in block.days else ()
+    index = next((i for i, e in enumerate(prescribed) if e.name == name), None)
+    if index is None:
+        return RedirectResponse(
+            f"/session/{day}?removed=extra#removed", status_code=status.HTTP_303_SEE_OTHER
+        )
+    return _back(day, index, "removed")
+
+
 @router.post("/session/{day}/{index}", include_in_schema=False)
 async def log_exercise(request: Request, day: str, index: int) -> Any:
     """Bank one exercise into today's session, so a lost tab costs only that one."""
@@ -620,10 +648,8 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
         if entry is None and (recorded or form.get(f"struggled_{index}") or not changed):
             # A zero-rep entry would drag every later suggestion down.
             first = f"reps_{index}_0" if exercise.tracked else f"seconds_{index}"
-            if recorded and exercise.tracked:
-                reason = "an exercise's last set can't be removed here."
-            elif recorded:
-                reason = "a recorded exercise can't be removed here."
+            if recorded:
+                reason = "to take a recorded exercise out, use Remove."
             elif exercise.tracked:
                 reason = "no set has any reps."
             else:
@@ -654,6 +680,11 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
         return _back(day, index, "noted")
     logger.info("recorded %s on %s day %s", exercise.name, _loggable(when), _loggable(day))
     return _back(day, index, "saved")
+
+
+def _known_day(block: Block | None, day: str) -> str | None:
+    """The day as the block spells it, so no redirect carries a posted value."""
+    return next((d for d in (*block.days, *LOOSE_DAYS) if d == day), None) if block else None
 
 
 def _back(day: str, index: int, outcome: str) -> RedirectResponse:

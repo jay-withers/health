@@ -9,6 +9,7 @@ import urllib.error
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from email.message import Message
+from typing import Any
 from urllib.parse import urlparse
 
 import pytest
@@ -891,7 +892,7 @@ def test_unticking_a_recorded_finisher_is_refused_even_with_a_new_note(client, s
     response = client.post("/session/A/1", data={"date": when, "note_1": "heavier sled"})
     assert response.status_code == 422
     card = html.unescape(_card(response.text, "Sled Push"))
-    assert "Your changes weren't saved: a recorded exercise can't be removed here." in card
+    assert "Your changes weren't saved: to take a recorded exercise out, use Remove." in card
     assert store.load()[0].exercise_notes == {}
 
 
@@ -7244,7 +7245,7 @@ def test_emptying_a_recorded_card_is_refused_even_with_a_new_note(client):
     assert response.status_code == 422
     assert store.load_raw(store.BLOB_NAME) == before
     card = html.unescape(_card(response.text, "Cable Flyes"))
-    assert "Your changes weren't saved: an exercise's last set can't be removed here." in card
+    assert "Your changes weren't saved: to take a recorded exercise out, use Remove." in card
     assert _typed_value(card, "note_0") == "seat on 4"
 
 
@@ -7826,3 +7827,144 @@ def test_an_older_height_left_as_shown_is_not_a_change(client, cabled, stored):
     response = client.post("/session/A/0", data={"height_0": shown, "note_0": ""})
     assert response.status_code == 422
     assert "no set has any reps" in response.text
+
+
+# --- removing a recorded exercise ---------------------------------------------
+
+
+def _remove(client: TestClient, name: str, day: str = "A", when: str | None = None) -> Any:
+    form = {"date": when or date.today().isoformat(), "exercise": name}
+    return client.post(f"/session/{day}/remove", data=form)
+
+
+def test_only_a_recorded_card_has_a_remove_button(client):
+    _two_lifts()
+    login(client)
+    assert "Remove" not in client.get("/session/A").text
+    _log_sets(client, ("12", "20"))
+    page = client.get("/session/A").text
+    assert 'aria-label="Remove Cable Flyes"' in _card(page, "Cable Flyes")
+    assert "Remove" not in _card(page, "Lat Pulldown")
+    assert 'data-confirm="Remove Cable Flyes from this session?"' in page
+
+
+def test_removing_an_exercise_leaves_everything_else(client):
+    _two_lifts()
+    login(client)
+    today, before = date.today().isoformat(), "2026-09-15"
+    lifts = (entry("Cable Flyes", "chest", (12, 20)), entry("Lat Pulldown", "back", (10, 30)))
+    others = (
+        session(before, "2026-09-01", "A", *lifts),
+        session(today, "2026-09-01", "manual", *lifts),
+    )
+    log, version = store.load()
+    store.save(
+        replace(
+            log,
+            sessions=(*others, session(today, "2026-09-01", "A", *lifts)),
+            exercise_notes={"Cable Flyes": "seat on 4"},
+            cable_heights={"Cable Flyes": "12"},
+        ),
+        version,
+    )
+
+    response = _remove(client, "Cable Flyes")
+    assert response.headers["location"] == "/session/A?removed=0#e0"
+    left = store.load()[0]
+    assert left.sessions == (*others, session(today, "2026-09-01", "A", lifts[1]))
+    assert left.exercise_notes == {"Cable Flyes": "seat on 4"}
+    assert left.cable_heights == {"Cable Flyes": "12"}
+
+    card = _card(client.get(response.headers["location"]).text, "Cable Flyes")
+    assert "Removed from this session." in card
+    assert 'data-logged="0"' in card
+
+
+def _all_reads(client: TestClient) -> list[str]:
+    paths = ("/", "/strength", "/session/A", "/sessions", "/exercises", "/insights/strength")
+    return [re.sub(r'nonce="[^"]*"', "", client.get(path).text) for path in paths]
+
+
+def test_removing_the_last_exercise_is_as_if_the_session_never_happened(client):
+    _two_lifts()
+    login(client)
+    _log_sets(client, ("12", "20"), when=(date.today() - timedelta(days=7)).isoformat())
+    before, pages = store.load_raw(store.BLOB_NAME), _all_reads(client)
+    _log_sets(client, ("12", "40"))
+    assert _all_reads(client) != pages
+    _remove(client, "Cable Flyes")
+    assert store.load_raw(store.BLOB_NAME) == before
+    assert _all_reads(client) == pages
+
+
+@pytest.mark.parametrize("day", ["A", "manual"])
+def test_an_exercise_outside_the_plan_can_be_removed_too(client, day):
+    _two_lifts()
+    login(client)
+    extra = {"slot": "core", "reps_0": "10", "date": date.today().isoformat()}
+    for name in ("Plank", 'Dips & "Rows"'):
+        client.post(f"/session/{day}/extra", data={"name": name, **extra})
+    page = client.get(f"/session/{day}").text
+    assert 'aria-label="Remove Plank"' in page
+
+    response = _remove(client, 'Dips & "Rows"', day)
+    assert response.headers["location"] == f"/session/{day}?removed=extra#removed"
+    assert [e.exercise for e in store.load()[0].sessions[0].entries] == ["Plank"]
+    _remove(client, "Plank", day)
+    assert store.load()[0].sessions == ()
+    page = client.get(f"/session/{day}?removed=extra").text
+    assert re.search(r'id="removed"[^>]*>Removed from this session\.<', page)
+
+
+@pytest.mark.parametrize("name", ["Cable Flyes", "Plank", ""])
+def test_removing_what_is_not_there_changes_nothing_and_says_so(client, name):
+    _two_lifts()
+    login(client)
+    before = store.load_raw(store.BLOB_NAME)
+    response = _remove(client, name)
+    assert response.status_code == 303
+    page = client.get(response.headers["location"])
+    assert page.status_code == 200
+    assert "Removed from this session." in page.text
+    assert store.load_raw(store.BLOB_NAME) == before
+
+
+def test_removing_from_an_unknown_day_goes_back_to_strength(client):
+    _two_lifts()
+    login(client)
+    assert _remove(client, "Cable Flyes", "Z").headers["location"] == "/strength"
+
+
+def test_a_removal_keeps_a_save_that_landed_first(client, monkeypatch):
+    _two_lifts()
+    login(client)
+    _log_sets(client, ("12", "20"))
+    today, save = date.today().isoformat(), store.save
+    raced: list[bool] = []
+
+    def save_after_another(log, version=None, **kwargs):
+        if not raced:
+            raced.append(True)
+            newer, held = store.load()
+            rows = entry("Lat Pulldown", "back", (10, 30))
+            save(newer.with_entry(today, "2026-09-01", "A", rows), held)
+            raise store.ConflictError("changed underneath")
+        return save(log, version, **kwargs)
+
+    monkeypatch.setattr(store, "save", save_after_another)
+    assert _remove(client, "Cable Flyes").status_code == 303
+    (left,) = store.load()[0].sessions
+    assert [e.exercise for e in left.entries] == ["Lat Pulldown"]
+
+
+def test_a_removal_that_keeps_losing_its_race_is_reported(client, monkeypatch):
+    _two_lifts()
+    login(client)
+
+    def conflict(_change):
+        raise store.ConflictError("changed underneath")
+
+    monkeypatch.setattr(store, "update", conflict)
+    response = _remove(client, "Cable Flyes")
+    assert response.status_code == 409
+    assert "not removed" in response.json()["detail"]
