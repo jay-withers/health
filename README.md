@@ -126,8 +126,7 @@ card for it says to stay at that weight, even in a new block, and neither
 weight nor reps go up. That session is marked in the past-session view and the
 exercise history, and the weekly insight and Chat are told not to suggest
 going heavier. It needs sets to go with it, and doesn't by itself make a lift
-stalled in Strength insights. Re-logging the exercise through **Add an
-exercise** leaves the tick as it was.
+stalled in Strength insights.
 
 Each set is a row of two boxes, reps then weight, and each box shows its
 unit (`reps`, `kg`) inside it on the right, so a block's first session,
@@ -142,9 +141,10 @@ be read. A card says **saved** only while its boxes match the log, and leaving
 by **Finish** or a link in the header warns about anything not saved yet.
 
 To take a whole exercise out, added ones included, use **Remove** on its card,
-which asks first. It keeps the note and rope height, and removing a session's
-only exercise removes the session. The page only shows today's session, so
-earlier days can't be changed there.
+which asks first. It keeps the note and rope height. Removing a session's only
+exercise removes the session, and a slot typed by hand goes with the last
+exercise to use it. The page only shows today's session, so earlier days can't
+be changed there.
 
 Every session page ends with **Add an exercise**, for anything the block
 doesn't prescribe, and `/session/manual` is a day that is nothing but that
@@ -154,10 +154,14 @@ bodyweight. Anything else missing is named on the form. After a save the form
 comes back empty for the next exercise. Until then, what is typed is kept on the
 phone as a draft, like the cards.
 
-Opened again later the same day, `/session/manual` shows the empty form with what
-was already logged folded under **Logged earlier today** below it, open only
-straight after adding or removing one. Another exercise still joins the same
-session.
+Adding an exercise already added today puts the new sets after its earlier ones
+and keeps both notes, up to `MAX_EXTRA_SETS` in all. One of the day's planned
+exercises is refused there: log it on its own card.
+
+Opened again later the same day, `/session/manual` shows the empty form with
+what was already logged folded under **Logged today** below it, newest first,
+open only straight after adding or removing one. Another exercise still joins
+the same session.
 
 ## Beyond the lift log
 

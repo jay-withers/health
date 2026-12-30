@@ -977,15 +977,26 @@ def test_a_removal_asks_first_and_keeps_only_the_other_cards_typing(signed_in: P
     _fill(page, 0, "8", "77")
     _fill(page, 3, "6", "33")
     remove = page.locator("#e0").get_by_role("button", name="Remove")
+    asked: list[str] = []
 
-    page.once("dialog", lambda dialog: dialog.dismiss())
+    def refuse(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        dialog.dismiss()
+
+    page.fill('input[name="note_0"]', "seat on 4")
+    page.once("dialog", refuse)
     remove.click()
+    assert asked[-1].endswith("from this session? Its unsaved note goes too.")
+    page.fill('input[name="note_0"]', "")
+    page.once("dialog", refuse)
+    remove.click()
+    assert asked[-1].endswith("from this session?")
     expect(page.locator("#e0 .state")).to_have_text("\u00b7 changes not saved")
     expect(remove).to_be_enabled()
 
     page.once("dialog", lambda dialog: dialog.accept())
     remove.click()
-    expect(page.locator("#e0")).to_contain_text("Removed from this session.")
+    expect(page.locator("#e0")).to_contain_text("Removed Low-to-High Cable Flyes.")
     expect(page.locator("#e0")).to_be_in_viewport()
     for _ in range(2):
         expect(page.locator('input[name="reps_0_0"]')).to_have_value("")
@@ -1038,7 +1049,7 @@ def test_manual_reopened_after_finish_folds_what_was_logged(signed_in: Page) -> 
     expect(form.locator('input[name="name"]')).to_have_value("")
     expect(logged).to_be_hidden()
 
-    page.get_by_text("Logged earlier today").click()
+    page.get_by_text("Logged today").click()
     expect(logged).to_be_visible()
     page.once("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name=f"Remove {name}").click()

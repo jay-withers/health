@@ -29,7 +29,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {%- endmacro %}
 {% macro remove_form(id, name) -%}
 <form method="post" action="/session/{{ day }}/remove" id="{{ id }}"
-      data-confirm="Remove {{ name }} from this session?">
+      data-ask="Remove {{ name }} from this session?" data-confirm="Remove {{ name }} from this session?">
   <input type="hidden" name="date" value="{{ today }}">
   <input type="hidden" name="exercise" value="{{ name }}">
 </form>
@@ -53,7 +53,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   <div class="slot">{{ e.slot }}{% if rec %} <span class="state">· {{ 'changes not saved' if card.refused else 'saved' }}</span>{% endif %}</div>
   <div class="name">{{ e.name }}</div>
   {% if not rec and request.query_params.get('removed') == card.index | string %}
-  <div class="last" role="status">Removed from this session.</div>
+  <div class="last" role="status">Removed {{ e.name }}.</div>
   {% endif %}
   {% if card.refused %}
   <div class="banner" id="refused" role="alert">
@@ -153,7 +153,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {% if rec %}{{ remove_form('remove-e%d' % card.index, e.name) }}{% endif %}
 {% endfor %}
 
-{% macro extra_cards() %}
+{% macro extra_cards(extras) %}
 {% for e in extras %}
 <div class="card">
   <div class="slot">{{ e.slot }}</div>
@@ -171,7 +171,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {% endmacro %}
 {% macro removed_extra() %}
 {% if request.query_params.get('removed') == 'extra' %}
-<div class="last" id="removed" role="status" style="margin-top:24px">Removed from this session.</div>
+<div class="last" id="removed" role="status" style="margin-top:24px">Removed{% if removed %} {{ removed }}{% endif %}.</div>
 {% endif %}
 {% endmacro %}
 
@@ -179,7 +179,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {{ removed_extra() }}
 {% if extras %}
 <h2 class="slot" style="margin-top:24px">Logged today</h2>
-{{ extra_cards() }}
+{{ extra_cards(extras) }}
 {% endif %}
 {% endif %}
 
@@ -191,6 +191,9 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
       data-logged="{{ 1 if request.query_params.get('added') else 0 }}" autocomplete="off">
   <input type="hidden" name="date" value="{{ today }}">
   <div class="card">
+    {% if joined %}
+    <div class="last" role="status">Added to today's {{ joined }}.</div>
+    {% endif %}
     {% if add.refused %}
     <div class="banner" id="refused" role="alert">Nothing was saved: {{ add.refused }}</div>
     {% endif %}
@@ -236,8 +239,8 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {{ removed_extra() }}
 {% if extras %}
 <details style="margin-top:24px"{% if request.query_params.get('added') or request.query_params.get('removed') %} open{% endif %}>
-  <summary class="slot" style="padding:14px 0;cursor:pointer">Logged earlier today ({{ extras | length }})</summary>
-  {{ extra_cards() }}
+  <summary class="slot" style="padding:14px 0;cursor:pointer">Logged today ({{ extras | length }})</summary>
+  {{ extra_cards(extras | reverse | list) }}
 </details>
 {% endif %}
 {% endif %}
@@ -408,6 +411,8 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
     var same = !Object.keys(unsaved(form)).length;
     state.textContent = same ? '· saved' : '· changes not saved';
     form.classList.toggle('recorded', same);
+    var remove = document.getElementById('remove-' + form.id).dataset;
+    remove.confirm = remove.ask + ('note_' + form.id.slice(1) in unsaved(form) ? ' Its unsaved note goes too.' : '');
   }
 
   function save() {

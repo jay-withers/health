@@ -832,16 +832,27 @@ class Log:
         return replace(self, sessions=(*self.sessions, started))
 
     def without_entry(self, when: str, day: str, exercise: str) -> Log:
-        """Take one exercise out of a session, and the session too if that empties it."""
+        """Take one exercise out of a session, and the session too if that empties it.
+
+        A hand-typed slot that nothing else uses goes with it.
+        """
         kept = []
+        slots: set[str] = set()
         for session in self.sessions:
             if session.date == when and session.day == day:
                 entries = tuple(e for e in session.entries if e.exercise != exercise)
+                slots.update(e.slot for e in session.entries if e.exercise == exercise)
                 if not entries:
                     continue
                 session = replace(session, entries=entries)
             kept.append(session)
-        return replace(self, sessions=tuple(kept))
+        slots -= {*DEFAULT_SLOTS, *(e.slot for s in kept for e in s.entries)}
+        slots -= {e.slot for b in self.blocks for d in b.days.values() for e in d.exercises}
+        return replace(
+            self,
+            sessions=tuple(kept),
+            slots=tuple(s for s in self.slots if s not in slots),
+        )
 
     def session_on(self, when: str, day: str) -> Session | None:
         """Today's session for `day`, if it has been started."""

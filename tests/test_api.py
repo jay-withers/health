@@ -892,7 +892,7 @@ def test_unticking_a_recorded_finisher_is_refused_even_with_a_new_note(client, s
     response = client.post("/session/A/1", data={"date": when, "note_1": "heavier sled"})
     assert response.status_code == 422
     card = html.unescape(_card(response.text, "Sled Push"))
-    assert "Your changes weren't saved: to take a recorded exercise out, use Remove." in card
+    assert "Your changes weren't saved: use Remove to take this out." in card
     assert store.load()[0].exercise_notes == {}
 
 
@@ -7245,7 +7245,7 @@ def test_emptying_a_recorded_card_is_refused_even_with_a_new_note(client):
     assert response.status_code == 422
     assert store.load_raw(store.BLOB_NAME) == before
     card = html.unescape(_card(response.text, "Cable Flyes"))
-    assert "Your changes weren't saved: to take a recorded exercise out, use Remove." in card
+    assert "Your changes weren't saved: use Remove to take this out." in card
     assert _typed_value(card, "note_0") == "seat on 4"
 
 
@@ -7570,17 +7570,84 @@ def test_a_struggle_carried_over_is_not_judged_against_the_new_rep_range(client,
     assert "dropped" not in card
 
 
-def test_adding_an_exercise_already_saved_today_keeps_its_struggled_tick(client, cabled):
-    """Regression: "Add an exercise" replaced the entry and cleared the tick."""
+@pytest.mark.parametrize("recorded", [True, False])
+def test_adding_one_of_the_days_planned_exercises_is_refused(client, cabled, recorded):
+    """Its card would lose the sets it has no boxes for on the next Update."""
     login(client)
-    client.post("/session/A/0", data={**_done(), "struggled_0": "1"})
-    client.post(
-        "/session/A/extra",
-        data={"name": "Cable Flyes", "slot": "chest", "reps_0": "8", "weight_0": "40"},
+    if recorded:
+        client.post("/session/A/0", data={**_done(), "struggled_0": "1"})
+    before = store.load_raw(store.BLOB_NAME)
+    typed = {"name": " cable flyes", "slot": "chest", "reps_0": "8", "weight_0": "40"}
+    response = client.post("/session/A/extra", data=typed)
+    assert response.status_code == 422
+    assert store.load_raw(store.BLOB_NAME) == before
+    says = "Nothing was saved: Cable Flyes is in today's plan, so log it on its own card above."
+    assert says in html.unescape(response.text)
+    form = response.text[response.text.index('id="add"') :]
+    assert {field: _typed_value(form, field) for field in typed} == typed
+
+
+@pytest.mark.parametrize("day", ["A", "manual"])
+def test_adding_an_exercise_again_adds_its_sets_to_todays_entry(client, cabled, day):
+    login(client)
+    path = f"/session/{day}/extra"
+    first = {"reps_0": "12", "weight_0": "10", "reps_1": "10", "weight_1": "10", "note": "slow"}
+    client.post(path, data={"name": "Dips & <b>", "slot": "chest", **first})
+    again = {
+        "name": "dips & <b> ",
+        "slot": "chset",
+        "reps_0": "6",
+        "weight_0": "20",
+        "note": "deep",
+    }
+    response = client.post(path, data=again)
+    assert response.status_code == 303
+
+    log = store.load()[0]
+    (joined,) = log.sessions[0].entries
+    assert joined == Entry(
+        slot="chest",
+        exercise="Dips & <b>",
+        sets=(SetLog(12, 10.0), SetLog(10, 10.0), SetLog(6, 20.0)),
+        note="slow; deep",
     )
-    entry_ = store.load()[0].sessions[0].entries[0]
-    assert entry_.sets == (SetLog(8, 40.0),)
-    assert entry_.struggled
+    assert "chset" not in log.slots
+    assert "Added to today's Dips &amp; &lt;b&gt;." in client.get(response.headers["location"]).text
+
+
+def test_adding_more_sets_than_one_exercise_can_have_is_refused(client, cabled):
+    login(client)
+    path = "/session/manual/extra"
+    sets = {f"reps_{n}": "5" for n in range(15)}
+    client.post(path, data={"name": "Dips", "slot": "chest", **sets})
+    before = store.load_raw(store.BLOB_NAME)
+    six = {"name": "dips", "slot": "chest", **{f"reps_{n}": "5" for n in range(6)}}
+    response = client.post(path, data=six)
+    assert response.status_code == 422
+    assert "Dips already has 15 sets today, and 20 is the most." in response.text
+    assert _typed_value(response.text, "reps_5") == "5"
+    assert store.load_raw(store.BLOB_NAME) == before
+    del six["reps_5"]
+    assert client.post(path, data=six).status_code == 303
+    assert len(store.load()[0].sessions[0].entries[0].sets) == 20
+
+
+def test_added_sets_are_not_doubled_by_a_retried_save(client, cabled, monkeypatch):
+    login(client)
+    dips = {"name": "Dips", "slot": "chest", "reps_0": "8"}
+    client.post("/session/manual/extra", data=dips)
+    save, tries = store.save, []
+
+    def conflict_once(log, version=None, **kwargs):
+        tries.append(True)
+        if len(tries) == 1:
+            raise store.ConflictError("changed underneath")
+        return save(log, version, **kwargs)
+
+    monkeypatch.setattr(store, "save", conflict_once)
+    assert client.post("/session/manual/extra", data=dips).status_code == 303
+    assert len(tries) == 2
+    assert len(store.load()[0].sessions[0].entries[0].sets) == 2
 
 
 def test_a_new_block_keeps_the_cable_choice_of_an_exercise_that_moves(client, cabled):
@@ -7876,7 +7943,7 @@ def test_removing_an_exercise_leaves_everything_else(client):
     assert left.cable_heights == {"Cable Flyes": "12"}
 
     card = _card(client.get(response.headers["location"]).text, "Cable Flyes")
-    assert "Removed from this session." in card
+    assert "Removed Cable Flyes." in card
     assert 'data-logged="0"' in card
 
 
@@ -7913,11 +7980,24 @@ def test_an_exercise_outside_the_plan_can_be_removed_too(client, day):
     _remove(client, "Plank", day)
     assert store.load()[0].sessions == ()
     page = client.get(f"/session/{day}?removed=extra").text
-    assert re.search(r'id="removed"[^>]*>Removed from this session\.<', page)
+    assert re.search(r'id="removed"[^>]*>Removed Plank\.<', page)
 
 
-@pytest.mark.parametrize("name", ["Cable Flyes", "Plank", ""])
-def test_removing_what_is_not_there_changes_nothing_and_says_so(client, name):
+def test_the_name_of_what_was_removed_is_escaped_and_never_read_from_the_address(client):
+    _two_lifts()
+    login(client)
+    location = _remove(client, 'Dé <b>& "Rows"; x', "manual").headers["location"]
+    page = client.get(location).text
+    assert "Removed Dé &lt;b&gt;&amp; &#34;Rows&#34;; x." in page
+    # Said once: a link to the same address has no name to show.
+    assert re.search(r'id="removed"[^>]*>Removed\.<', client.get(location).text)
+
+
+@pytest.mark.parametrize(
+    ("name", "says"),
+    [("Cable Flyes", "Removed Cable Flyes."), ("Plank", "Removed Plank."), ("", "Removed.")],
+)
+def test_removing_what_is_not_there_changes_nothing_and_says_so(client, name, says):
     _two_lifts()
     login(client)
     before = store.load_raw(store.BLOB_NAME)
@@ -7925,7 +8005,7 @@ def test_removing_what_is_not_there_changes_nothing_and_says_so(client, name):
     assert response.status_code == 303
     page = client.get(response.headers["location"])
     assert page.status_code == 200
-    assert "Removed from this session." in page.text
+    assert says in page.text
     assert store.load_raw(store.BLOB_NAME) == before
 
 
@@ -7995,9 +8075,10 @@ def test_manual_opened_afresh_folds_away_what_was_logged_earlier(client, seeded)
     page = client.get("/session/manual").text
     attributes, label, inside = _folded(page).groups()
     assert "open" not in attributes
-    assert label == "Logged earlier today (3)"
+    assert label == "Logged today (3)"
     for name in ("Plank", "Dips", "Face Pulls"):
         assert f'aria-label="Remove {name}"' in inside
+    assert inside.index("Face Pulls") < inside.index("Dips") < inside.index("Plank")
     assert page.index('id="add"') < page.index("<details")
     assert len(store.load()[0].sessions) == 1
 
