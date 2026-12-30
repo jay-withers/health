@@ -1890,8 +1890,8 @@ def test_the_current_block_opens_too_though_it_isnt_listed(client, seeded):
     page = client.get("/blocks/view?id=2026-10-01")
     assert page.status_code == 200
     assert "<title>Autumn · Health</title>" in page.text
-    # Not listed on /blocks, so back to Strength Training, as the edit form goes.
-    assert '<a class="back" href="/strength">' in page.text
+    # Not listed on /blocks: Recent sessions is what links to it.
+    assert '<a class="back" href="/sessions">' in page.text
     previous = client.get("/blocks/view?id=2026-08-20").text
     assert '<a class="back" href="/blocks">' in previous
 
@@ -8093,10 +8093,10 @@ def test_the_name_of_what_was_removed_is_escaped_and_never_read_from_the_address
 
 
 @pytest.mark.parametrize(
-    ("name", "says"),
-    [("Cable Flyes", "Removed Cable Flyes."), ("Plank", "Removed."), ("", "Removed.")],
+    ("name", "lands"),
+    [("Cable Flyes", "e0"), ("Plank", "removed"), ("", "removed")],
 )
-def test_removing_what_is_not_there_changes_nothing_and_says_so(client, name, says):
+def test_removing_what_is_not_there_changes_nothing_and_says_so(client, name, lands):
     _two_lifts()
     login(client)
     before = store.load_raw(store.BLOB_NAME)
@@ -8104,8 +8104,22 @@ def test_removing_what_is_not_there_changes_nothing_and_says_so(client, name, sa
     assert response.status_code == 303
     page = client.get(response.headers["location"])
     assert page.status_code == 200
-    assert says in page.text
+    assert response.headers["location"].endswith(f"#{lands}")
+    assert re.search(r'role="status">Already removed\.<', page.text)
+    assert "Removed" not in page.text
     assert store.load_raw(store.BLOB_NAME) == before
+
+
+@pytest.mark.parametrize("path", ["/session/A/remove", "/sessions/remove"])
+def test_a_name_with_a_line_break_is_removed(client, path):
+    """A browser posts every line break as CRLF."""
+    today = date.today().isoformat()
+    _two_lifts()
+    login(client)
+    store.update(lambda log: log.with_entry(today, "2026-09-01", "A", entry("Dips\nslow", "chest")))
+    form = {"date": today, "day": "A", "exercise": "Dips\r\nslow"}
+    assert "already" not in client.post(path, data=form).headers["location"]
+    assert store.load()[0].sessions == ()
 
 
 def test_a_removal_names_only_what_the_log_held(client):
@@ -8349,7 +8363,7 @@ def test_removing_what_no_past_session_holds_is_harmless(client, past, posted):
     assert "health_removed" not in response.headers.get("set-cookie", "")
     page = client.get(response.headers["location"])
     assert page.status_code == 200
-    assert re.search(r'id="removed"[^>]*>Removed\.<', page.text)
+    assert re.search(r'id="removed"[^>]*>Already removed\.<', page.text)
     assert store.load_raw(store.BLOB_NAME) == before
 
 
@@ -8375,3 +8389,21 @@ def test_a_past_sessions_names_are_escaped_in_its_remove_form(client, past):
     response = _press_remove(client, view, escaped)
     assert f"Removed {escaped}." in client.get(response.headers["location"]).text
     assert _lifted("2026-09-10") == []
+
+
+@pytest.mark.parametrize(("more", "linked"), [(0, False), (1, True)])
+def test_recent_sessions_links_to_the_rest_of_the_block_only_when_there_is_more(
+    client, past, more, linked
+):
+    log, version = store.load()
+    first = date(2026, 9, 16)
+    added = tuple(
+        session((first + timedelta(days=n)).isoformat(), "2026-09-01", "A", entry("Dips"))
+        for n in range(RECENT_SESSIONS - 2 + more)
+    )
+    store.save(replace(log, sessions=(*log.sessions, *added)), version)
+    page = client.get("/sessions").text
+    link = '<a href="/blocks/view?id=2026-09-01">All sessions in this block</a>'
+    assert (link in page) == linked
+    block_page = client.get("/blocks/view?id=2026-09-01").text
+    assert 'class="back" href="/sessions"' in block_page

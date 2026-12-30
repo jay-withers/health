@@ -1,6 +1,6 @@
 {# A form can't sit inside a card's form, so the button names its own by id. #}
-{% macro remove_button(id, name) -%}
-<div class="apart">
+{% macro remove_button(id, name, spacing="apart") -%}
+<div class="{{ spacing }}">
   <button type="submit" form="{{ id }}" class="btn ghost small" aria-label="Remove {{ name }}">Remove</button>
 </div>
 {%- endmacro %}
@@ -11,6 +11,6 @@
   {% endfor %}<input type="hidden" name="exercise" value="{{ name }}">
 </form>
 {%- endmacro %}
-{% macro removed_note(removed) -%}
-<div class="last" id="removed" role="status">Removed{% if removed %} {{ removed }}{% endif %}.</div>
+{% macro removed_note(removed, already) -%}
+<div class="last" id="removed" role="status">{% if already %}Already removed{% else %}Removed{% if removed %} {{ removed }}{% endif %}{% endif %}.</div>
 {%- endmacro %}

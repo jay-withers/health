@@ -42,7 +42,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   <div class="slot">{{ e.slot }}{% if rec %} <span class="state">· {{ 'changes not saved' if card.refused else 'saved' }}</span>{% endif %}</div>
   <div class="name">{{ e.name }}</div>
   {% if not rec and request.query_params.get('removed') == card.index | string %}
-  <div class="last" role="status">Removed {{ e.name }}.</div>
+  <div class="last" role="status">{% if already %}Already removed{% else %}Removed {{ e.name }}{% endif %}.</div>
   {% endif %}
   {% if card.refused %}
   <div class="banner" id="refused" role="alert">
@@ -160,7 +160,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {% endmacro %}
 {% macro removed_extra() %}
 {% if request.query_params.get('removed') == 'extra' %}
-<div style="margin-top:24px">{{ removed_note(removed) }}</div>
+<div style="margin-top:24px">{{ removed_note(removed, already) }}</div>
 {% endif %}
 {% endmacro %}
 

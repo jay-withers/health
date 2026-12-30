@@ -4,7 +4,7 @@
 {% block back %}<a class="back" href="/strength"><span class="arrow">&larr;</span> Strength Training</a>{% endblock %}
 {% block body %}
 {% from "_remove.html" import removed_note %}
-{% if request.query_params.get('removed') %}{{ removed_note(removed) }}{% endif %}
+{% if request.query_params.get('removed') %}{{ removed_note(removed, already) }}{% endif %}
 
 {% if recent %}
 <p class="last">Tap a date for everything logged that session.</p>
@@ -20,6 +20,7 @@
   </tr>
   {% endfor %}
 </table>
+{% if rest %}<p><a href="{{ rest }}">All sessions in this block</a></p>{% endif %}
 {% else %}
 <p class="last">Nothing logged yet. The first session sets the baseline.</p>
 {% endif %}

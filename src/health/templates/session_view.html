@@ -4,13 +4,13 @@
 {% block back %}<a class="back" href="{{ back[0] }}"><span class="arrow">&larr;</span> {{ back[1] }}</a>{% endblock %}
 {% block body %}
 {% from "_remove.html" import remove_button, remove_form, removed_note %}
-{% if request.query_params.get('removed') %}{{ removed_note(removed) }}{% endif %}
+{% if request.query_params.get('removed') %}{{ removed_note(removed, already) }}{% endif %}
 
 {% if session %}
 {# What was logged, in the order it was logged. The heaviest set
    (reps breaking a tie, as the top set is everywhere) is the one in bold. #}
 {% for entry, top, vs in entries %}
-<section class="exercise">
+<section class="exercise" style="margin-bottom:40px">
   <h2 class="slot">{{ entry.slot | muscle }}</h2>
   <p><a href="/exercise?name={{ entry.exercise | urlencode }}">{{ entry.exercise }}</a>
     {%- if vs %} <span class="vs" role="img" title="{{ vs[1] }}" aria-label="{{ vs[1] }}">{{ vs[0] }}</span>{% endif %}</p>
@@ -28,7 +28,7 @@
   {% if entry.struggled %}<p class="struggled">Struggled with this</p>{% endif %}
   {% if entry.note and entry.note != "done" %}<p class="last">{{ entry.note }}</p>{% endif %}
   {% set id = "remove-%d" % loop.index0 %}
-  {{ remove_button(id, entry.exercise) }}
+  {{ remove_button(id, entry.exercise, spacing="actions") }}
   {{ remove_form(id, entry.exercise, "/sessions/remove", {"date": session.date, "day": session.day, "block": from_block}) }}
 </section>
 {% else %}

@@ -119,9 +119,9 @@ def test_a_second_tab_removing_the_same_exercise_is_harmless(phone: Page) -> Non
     other = page.context.new_page()
     other.on("dialog", lambda dialog: dialog.accept())
     other.goto("/session/B")
-    for tab in (page, other):
+    for tab, says in ((page, "Removed High-to-Low Cable Flyes."), (other, "Already removed.")):
         tab.locator("#e0").get_by_role("button", name="Remove").click()
-        expect(tab.locator("#e0")).to_contain_text("Removed High-to-Low Cable Flyes.")
+        expect(tab.locator("#e0")).to_contain_text(says)
         expect(tab.locator('input[name="reps_0_0"]')).to_have_value("")
         expect(tab.locator('input[name="reps_1_0"]')).to_have_value("10")
     other.close()

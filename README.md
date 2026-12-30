@@ -75,7 +75,8 @@ The other tiles on `/strength`:
   then **Manual**. On a session's card, a stalled exercise says why, in the same
   words as Strength insights, and one you struggled with last time says so.
 - **Recent sessions** (`/sessions`): the last eight sessions, newest first,
-  with their day, muscles trained, exercises and sets. Each date opens
+  with their day, muscles trained, exercises and sets, and a link to all of the
+  current block's when it has more. Each date opens
   `/sessions/view?date=<date>&day=<day>`: every exercise in the order logged,
   its muscle and every set (top set in bold), with ↑, = or ↓ against the
   previous time that exercise was done, and finishers' times. Each has a

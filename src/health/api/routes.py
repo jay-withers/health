@@ -100,6 +100,8 @@ class CardRefused(Exception):
 # The name of an exercise just removed, for the page the removal leads to. A cookie
 # because a link can't set it, as it could a name in the address.
 REMOVED_COOKIE = "health_removed"
+# Before `removed=` in the address when there was nothing left to remove.
+ALREADY = "already=1&"
 
 # Ceilings that catch a typo, not judgements of what is realistic.
 MAX_REPS = 100
@@ -341,10 +343,14 @@ def recent_sessions(request: Request) -> Any:
     log, _generation = store.load()
     if log.current_block is None and not log.sessions:
         return templates.TemplateResponse(request, "empty.html", {})
+    recent = tuple(reversed(sorted(log.sessions, key=lambda s: s.date)))[:RECENT_SESSIONS]
+    block = log.current_block
+    more = block and any(s.block == block.id for s in log.sessions if s not in recent)
     return _removal_page(
         request,
         "sessions.html",
         {
+            "rest": _session_back(block)[0] if block and more else "",
             # Oldest first then reversed, so same-date sessions keep log order.
             "recent": tuple(
                 (
@@ -352,9 +358,7 @@ def recent_sessions(request: Request) -> Any:
                     log.day_label(session),
                     _in_slot_order(log, (e.slot for e in session.entries)),
                 )
-                for session in tuple(reversed(sorted(log.sessions, key=lambda s: s.date)))[
-                    :RECENT_SESSIONS
-                ]
+                for session in recent
             ),
         },
     )
@@ -425,9 +429,8 @@ def session_view(
 async def remove_from_session(request: Request) -> Any:
     """Take one line of `/sessions/view` out of the log, every spelling it merged."""
     form = await request.form()
-    when, day, name, block_id = (
-        str(form.get(field) or "") for field in ("date", "day", "exercise", "block")
-    )
+    when, day, block_id = (str(form.get(field) or "") for field in ("date", "day", "block"))
+    name = _posted_name(form)
 
     def spellings(log: Log) -> list[str]:
         shown = log.session_on(when, day)
@@ -439,6 +442,7 @@ async def remove_from_session(request: Request) -> Any:
         lambda current: current.without_entry(when, day, *spellings(current))
     )
 
+    names = spellings(log)
     left = updated.session_on(when, day)
     from_block = updated.block(block_id)
     if left:
@@ -448,10 +452,11 @@ async def remove_from_session(request: Request) -> Any:
     else:
         target, _label = _session_back(from_block)
     response = RedirectResponse(
-        f"{target}{'&' if '?' in target else '?'}removed=1", status_code=status.HTTP_303_SEE_OTHER
+        f"{target}{'&' if '?' in target else '?'}{'' if names else ALREADY}removed=1",
+        status_code=status.HTTP_303_SEE_OTHER,
     )
     # The last spelling is the one the merged line shows.
-    _name_removed(response, next(reversed(spellings(log)), ""))
+    _name_removed(response, names[-1] if names else "")
     return response
 
 
@@ -460,6 +465,11 @@ def _session_back(from_block: Block | None) -> tuple[str, str]:
     if from_block is None:
         return "/sessions", "Recent sessions"
     return f"/blocks/view?id={quote(from_block.id, safe='')}", from_block.name or from_block.id
+
+
+def _posted_name(form: Any) -> str:
+    # A browser posts a line break as CRLF, whatever the page held.
+    return str(form.get("exercise") or "").replace("\r\n", "\n")
 
 
 def _update_removing(change: Callable[[Log], Log]) -> Log:
@@ -489,13 +499,14 @@ def _removal_page(
 ) -> Any:
     """A page a removal can lead to, which says once what was removed."""
     removed = request.cookies.get(REMOVED_COOKIE, "")
-    own = request.url.remove_query_params("removed")
+    own = request.url.remove_query_params(["removed", "already"])
     said = "removed" in request.query_params
     response = templates.TemplateResponse(
         request,
         name,
         {
             "removed": unquote(removed),
+            "already": "already" in request.query_params,
             # So that a reload doesn't say it again.
             "form_url": f"{own.path}{'?' if own.query else ''}{own.query}" if said else "",
             **context,
@@ -731,20 +742,22 @@ async def remove_exercise(request: Request, day: str) -> Any:
     day = known
 
     form = await request.form()
-    name = str(form.get("exercise") or "")
+    name = _posted_name(form)
     when = _session_date(form.get("date"))
+    gone = _recorded(log.session_on(when, day), name)
+    already = "" if gone else ALREADY
     _update_removing(lambda current: current.without_entry(when, day, name))
 
     prescribed = block.days[day].exercises if day in block.days else ()
     index = next((i for i, e in enumerate(prescribed) if e.name == name), None)
     if index is None:
         response = RedirectResponse(
-            f"/session/{day}?removed=extra#removed", status_code=status.HTTP_303_SEE_OTHER
+            f"/session/{day}?{already}removed=extra#removed",
+            status_code=status.HTTP_303_SEE_OTHER,
         )
-        gone = _recorded(log.session_on(when, day), name)
         _name_removed(response, gone.exercise if gone else "")
         return response
-    return _back(day, index, "removed")
+    return _back(day, index, f"{already}removed")
 
 
 @router.post("/session/{day}/{index}", include_in_schema=False)
@@ -1218,7 +1231,7 @@ def block_view(request: Request, block_id: str = Query("", alias="id")) -> Any:
         {
             "block": found,
             "ended": _block_ended(log, found) if found else "",
-            "back": ("/strength", "Strength Training")
+            "back": ("/sessions", "Recent sessions")
             if found and found == log.current_block
             else ("/blocks", "Previous blocks"),
             "logged": {
