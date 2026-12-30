@@ -667,14 +667,19 @@ async def remove_exercise(request: Request, day: str) -> Any:
         response = RedirectResponse(
             f"/session/{day}?removed=extra#removed", status_code=status.HTTP_303_SEE_OTHER
         )
-        response.set_cookie(
-            REMOVED_COOKIE,
-            quote(name, safe=""),
-            max_age=60,
-            httponly=True,
-            samesite="lax",
-            secure=True,
-        )
+        shown = log.session_on(when, day)
+        # As the log spells it, never the posted text.
+        entries = shown.entries if shown else ()
+        logged = next((e.exercise for e in entries if e.exercise == name), "")
+        if logged:
+            response.set_cookie(
+                REMOVED_COOKIE,
+                quote(logged, safe=""),
+                max_age=60,
+                httponly=True,
+                samesite="lax",
+                secure=True,
+            )
         return response
     return _back(day, index, "removed")
 

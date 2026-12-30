@@ -8083,7 +8083,9 @@ def test_an_exercise_outside_the_plan_can_be_removed_too(client, day):
 def test_the_name_of_what_was_removed_is_escaped_and_never_read_from_the_address(client):
     _two_lifts()
     login(client)
-    location = _remove(client, 'Dé <b>& "Rows"; x', "manual").headers["location"]
+    name = 'Dé <b>& "Rows"; x'
+    client.post("/session/manual/extra", data={"name": name, "slot": "back", "reps_0": "9"})
+    location = _remove(client, name, "manual").headers["location"]
     page = client.get(location).text
     assert "Removed Dé &lt;b&gt;&amp; &#34;Rows&#34;; x." in page
     # Said once: a link to the same address has no name to show.
@@ -8092,7 +8094,7 @@ def test_the_name_of_what_was_removed_is_escaped_and_never_read_from_the_address
 
 @pytest.mark.parametrize(
     ("name", "says"),
-    [("Cable Flyes", "Removed Cable Flyes."), ("Plank", "Removed Plank."), ("", "Removed.")],
+    [("Cable Flyes", "Removed Cable Flyes."), ("Plank", "Removed."), ("", "Removed.")],
 )
 def test_removing_what_is_not_there_changes_nothing_and_says_so(client, name, says):
     _two_lifts()
@@ -8104,6 +8106,14 @@ def test_removing_what_is_not_there_changes_nothing_and_says_so(client, name, sa
     assert page.status_code == 200
     assert says in page.text
     assert store.load_raw(store.BLOB_NAME) == before
+
+
+def test_a_removal_names_only_what_the_log_held(client):
+    _two_lifts()
+    login(client)
+    response = _remove(client, "Never logged")
+    assert "health_removed" not in response.headers.get("set-cookie", "")
+    assert "Never logged" not in client.get(response.headers["location"]).text
 
 
 def test_removing_from_an_unknown_day_goes_back_to_strength(client):
