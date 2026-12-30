@@ -910,7 +910,11 @@ def test_failback_needs_the_workers_token(failed_over, caplog):
 
 @pytest.mark.parametrize(
     "path, form",
-    [("/chat/clear", {}), ("/achievements", {"title": "First pull-up", "date": "2026-09-15"})],
+    [
+        ("/chat/clear", {}),
+        ("/achievements", {"title": "First pull-up", "date": "2026-09-15"}),
+        ("/session/A/remove", {"exercise": "Cable Flyes", "date": "2026-09-15"}),
+    ],
 )
 def test_a_refused_save_is_a_503_that_says_nothing_was_saved(running, path, form):
     running.set_writer("failback")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
@@ -14,7 +15,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from appkit import csrf, googlesignin, microsoftsignin
 from appkit import manifest as app_manifest
@@ -95,6 +96,10 @@ class CardRefused(Exception):
         super().__init__(message)
         self.fields = fields
 
+
+# The name of an exercise just removed, for the page the removal leads to. A cookie
+# because a link can't set it, as it could a name in the address.
+REMOVED_COOKIE = "health_removed"
 
 # Ceilings that catch a typo, not judgements of what is realistic.
 MAX_REPS = 100
@@ -480,7 +485,10 @@ def _session_page(
     prescribed_names = {exercise.name for exercise in prescribed}
     extras = [e for e in (started.entries if started else ()) if e.exercise not in prescribed_names]
 
-    return templates.TemplateResponse(
+    removed = request.cookies.get(REMOVED_COOKIE, "")
+    joined = request.query_params.get("joined")
+
+    response = templates.TemplateResponse(
         request,
         "session.html",
         {
@@ -491,6 +499,14 @@ def _session_page(
             "cards": cards,
             "add": add,
             "extras": extras,
+            # Reversed, so of two spellings the first counts, as `logged_at` finds it.
+            "known": json.dumps({exercise_key(e.exercise): len(e.sets) for e in reversed(extras)}),
+            "removed": unquote(removed),
+            "joined": next(
+                (e.exercise for n, e in enumerate(started.entries) if str(n) == joined), ""
+            )
+            if started
+            else "",
             "today": today,
             "done": sum(1 for c in cards if c["recorded"]),
             "slots": log.slots,
@@ -501,6 +517,9 @@ def _session_page(
         # Or Back after a save shows the stale page from the browser's cache.
         headers={"Cache-Control": "no-store"},
     )
+    if removed:
+        response.delete_cookie(REMOVED_COOKIE)
+    return response
 
 
 @router.post("/session/{day}/extra", include_in_schema=False)
@@ -512,8 +531,7 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
     """
     log, _generation = store.load()
     block = log.current_block
-    # The day as the block spells it, so no redirect carries a posted value.
-    known = next((d for d in (*block.days, *LOOSE_DAYS) if d == day), None) if block else None
+    known = _known_day(block, day)
     if block is None or known is None:
         return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
     day = known
@@ -552,6 +570,14 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
         refusal = CardRefused(
             f"{_sets_have(no_reps)} a weight but no reps.", *(f"reps_{n}" for n in no_reps)
         )
+    key = exercise_key(name)
+    prescribed = block.days[day].exercises if day in block.days else ()
+    planned = next((e.name for e in prescribed if exercise_key(e.name) == key), None)
+    if planned and not refusal:
+        # Its card has no boxes for extra sets, so its next Update would drop them.
+        refusal = CardRefused(
+            f"{planned} is in today's plan, so log it on its own card above.", "name"
+        )
     if refusal:
         return _session_page(request, log, block, day, when, (None, refusal, form))
 
@@ -559,14 +585,45 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
         slot=slot, exercise=name, sets=tuple(sets), note=str(form.get("note") or "").strip()
     )
 
+    def logged_at(session: Session | None) -> int | None:
+        entries = session.entries if session else ()
+        return next((n for n, e in enumerate(entries) if exercise_key(e.exercise) == key), None)
+
+    earlier = log.session_on(when, day)
+    at = logged_at(earlier)
+    seen = len(earlier.entries[at].sets) if earlier is not None and at is not None else 0
+    # The form can be sent twice when the first reply was lost, so its own count is
+    # older. Never the higher one: some may have been removed since.
+    seen = min(seen, _sets_known(form.get("known"), key, seen))
+
     def apply(current: Log) -> Log:
-        # This form has no struggled tick, so it must not clear the card's.
-        recorded = _recorded(current.session_on(when, day), name)
-        kept = replace(entry, struggled=recorded is not None and recorded.struggled)
-        return current.with_entry(when, block.id, day, kept).ensuring_slot(slot)
+        session = current.session_on(when, day)
+        at = logged_at(session)
+        added = entry
+        if session is not None and at is not None:
+            before = session.entries[at]
+            landed = any(
+                before.sets[n : n + len(sets)] == entry.sets for n in range(seen, len(before.sets))
+            )
+            if landed and entry.note in before.note:
+                return current
+            if not landed and len(before.sets) + len(sets) > MAX_EXTRA_SETS:
+                raise CardRefused(
+                    f"{before.exercise} already has {len(before.sets)} sets today, "
+                    f"and {MAX_EXTRA_SETS} is the most.",
+                    "reps_0",
+                )
+            added = replace(
+                before,
+                sets=before.sets if landed else (*before.sets, *sets),
+                note="; ".join(note for note in (before.note, entry.note) if note),
+            )
+        return current.with_entry(when, block.id, day, added).ensuring_slot(added.slot)
 
     try:
-        store.update(apply)
+        updated = store.update(apply)
+    except CardRefused as exc:
+        return _session_page(request, log, block, day, when, (None, exc, form))
     except store.ConflictError as exc:
         raise ConflictResponse(
             f"the log was changed elsewhere while {name} was being saved; it was not recorded"
@@ -575,7 +632,56 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
     logger.info(
         "recorded extra exercise %s on %s day %s", _loggable(name), _loggable(when), _loggable(day)
     )
-    return RedirectResponse(f"/session/{day}?added=1#add", status_code=status.HTTP_303_SEE_OTHER)
+    session = updated.session_on(when, day)
+    at = logged_at(session)
+    joined = session is not None and at is not None and len(session.entries[at].sets) > len(sets)
+    return RedirectResponse(
+        f"/session/{day}?added=1{f'&joined={at}' if joined else ''}#add",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@router.post("/session/{day}/remove", include_in_schema=False)
+async def remove_exercise(request: Request, day: str) -> Any:
+    """Take one exercise out of the session shown; its note and rope height stay."""
+    log, _generation = store.load()
+    block = log.current_block
+    known = _known_day(block, day)
+    if block is None or known is None:
+        return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
+    day = known
+
+    form = await request.form()
+    name = str(form.get("exercise") or "")
+    when = _session_date(form.get("date"))
+    try:
+        store.update(lambda current: current.without_entry(when, day, name))
+    except store.ConflictError as exc:
+        raise ConflictResponse(
+            "the log was changed elsewhere; the exercise was not removed"
+        ) from exc
+
+    prescribed = block.days[day].exercises if day in block.days else ()
+    index = next((i for i, e in enumerate(prescribed) if e.name == name), None)
+    if index is None:
+        response = RedirectResponse(
+            f"/session/{day}?removed=extra#removed", status_code=status.HTTP_303_SEE_OTHER
+        )
+        shown = log.session_on(when, day)
+        # As the log spells it, never the posted text.
+        entries = shown.entries if shown else ()
+        logged = next((e.exercise for e in entries if e.exercise == name), "")
+        if logged:
+            response.set_cookie(
+                REMOVED_COOKIE,
+                quote(logged, safe=""),
+                max_age=60,
+                httponly=True,
+                samesite="lax",
+                secure=True,
+            )
+        return response
+    return _back(day, index, "removed")
 
 
 @router.post("/session/{day}/{index}", include_in_schema=False)
@@ -620,10 +726,8 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
         if entry is None and (recorded or form.get(f"struggled_{index}") or not changed):
             # A zero-rep entry would drag every later suggestion down.
             first = f"reps_{index}_0" if exercise.tracked else f"seconds_{index}"
-            if recorded and exercise.tracked:
-                reason = "an exercise's last set can't be removed here."
-            elif recorded:
-                reason = "a recorded exercise can't be removed here."
+            if recorded:
+                reason = "use Remove to take this out."
             elif exercise.tracked:
                 reason = "no set has any reps."
             else:
@@ -654,6 +758,21 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
         return _back(day, index, "noted")
     logger.info("recorded %s on %s day %s", exercise.name, _loggable(when), _loggable(day))
     return _back(day, index, "saved")
+
+
+def _sets_known(posted: Any, key: str, default: int) -> int:
+    """How many sets of an exercise the add form's page showed, or `default` if unreadable."""
+    try:
+        counts = json.loads(str(posted))
+    except (ValueError, RecursionError):
+        return default
+    count = counts.get(key, 0) if isinstance(counts, dict) else default
+    return count if isinstance(count, int) and count >= 0 else default
+
+
+def _known_day(block: Block | None, day: str) -> str | None:
+    """The day as the block spells it, so no redirect carries a posted value."""
+    return next((d for d in (*block.days, *LOOSE_DAYS) if d == day), None) if block else None
 
 
 def _back(day: str, index: int, outcome: str) -> RedirectResponse:

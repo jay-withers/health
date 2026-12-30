@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, timedelta
 from urllib.parse import urlparse
@@ -113,13 +114,16 @@ def test_every_page_renders_cleanly(signed_in: Page, path: str) -> None:
     signed_in.wait_for_load_state("load")
 
 
+SAVES = re.compile("^(Save|Update)$")
+
+
 def test_a_logged_set_is_there_after_a_reload(signed_in: Page) -> None:
     page = signed_in
     page.goto("/session/A")
     card = page.locator('form[action="/session/A/0"]')
     card.locator('input[name="reps_0_0"]').fill("9")
     card.locator('input[name="weight_0_0"]').fill("41.5")
-    card.locator('[type="submit"]').click()
+    card.get_by_role("button", name=SAVES).click()
     page.wait_for_url("**/session/A#e0")
 
     page.goto("/session/A")
@@ -474,7 +478,7 @@ def test_a_bookmarked_slot_history_opens_that_muscle(signed_in: Page) -> None:
 
 
 def _save(page: Page, index: int, day: str = "A") -> None:
-    page.locator(f'form[action="/session/{day}/{index}"] [type="submit"]').click()
+    page.locator(f"#e{index}").get_by_role("button", name=SAVES).click()
     page.wait_for_url(f"**/session/{day}#e{index}")
 
 
@@ -492,7 +496,7 @@ def test_a_blank_weight_is_an_error_on_the_card_and_survives_a_reload(
     page.fill('input[name="note_2"]', "seat on 4")
     # A 422, which Chromium logs as a failed resource load, like the login's 401.
     with page.expect_console_message(lambda message: "422" in message.text):
-        page.locator('form[action="/session/A/2"] [type="submit"]').click()
+        page.locator("#e2").get_by_role("button", name=SAVES).click()
     console_errors.clear()
 
     error = page.locator("#e2 .banner")
@@ -940,7 +944,7 @@ def test_the_height_box_and_struggled_tick_are_drafted_warned_about_and_saved(
     expect(tick).to_be_checked()
 
     _fill(page, 0, "11", "12.5")
-    page.locator('#e0 [type="submit"]').click()
+    page.locator("#e0").get_by_role("button", name=SAVES).click()
     page.wait_for_url("**/session/B#e0")
     expect(height).to_have_value(f"{before}.5")
     expect(tick).to_be_checked()
@@ -948,7 +952,7 @@ def test_the_height_box_and_struggled_tick_are_drafted_warned_about_and_saved(
 
     tick.uncheck()
     expect(page.locator("#e0 .state")).to_have_text("· changes not saved")
-    page.locator('#e0 [type="submit"]').click()
+    page.locator("#e0").get_by_role("button", name=SAVES).click()
     page.wait_for_url("**/session/B#e0")
     expect(tick).not_to_be_checked()
 
@@ -960,3 +964,94 @@ def test_the_finishers_time_label_stays_on_one_line(signed_in: Page) -> None:
     page.goto("/session/A")
     label = page.locator(".set span", has_text="time")
     assert label.evaluate("el => el.getClientRects().length && el.offsetHeight") < 30
+
+
+# --- removing a recorded exercise ---------------------------------------------
+
+
+def test_a_removal_asks_first_and_keeps_only_the_other_cards_typing(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/session/A")
+    _fill(page, 0, "9", "41.5")
+    _save(page, 0)
+    _fill(page, 0, "8", "77")
+    _fill(page, 3, "6", "33")
+    remove = page.locator("#e0").get_by_role("button", name="Remove")
+    asked: list[str] = []
+
+    def refuse(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        dialog.dismiss()
+
+    page.fill('input[name="note_0"]', "seat on 4")
+    page.once("dialog", refuse)
+    remove.click()
+    assert asked[-1].endswith("from this session? Its unsaved note goes too.")
+    page.fill('input[name="note_0"]', "")
+    page.once("dialog", refuse)
+    remove.click()
+    assert asked[-1].endswith("from this session?")
+    expect(page.locator("#e0 .state")).to_have_text("\u00b7 changes not saved")
+    expect(remove).to_be_enabled()
+
+    page.once("dialog", lambda dialog: dialog.accept())
+    remove.click()
+    expect(page.locator("#e0")).to_contain_text("Removed Low-to-High Cable Flyes.")
+    expect(page.locator("#e0")).to_be_in_viewport()
+    for _ in range(2):
+        expect(page.locator('input[name="reps_0_0"]')).to_have_value("")
+        expect(page.locator('input[name="weight_0_0"]')).to_have_value("")
+        expect(page.locator("#e0 .state")).to_have_count(0)
+        expect(page.locator('input[name="reps_3_0"]')).to_have_value("6")
+        expect(page.locator('input[name="weight_3_0"]')).to_have_value("33")
+        page.reload()
+
+
+def test_remove_can_only_be_tapped_once(signed_in: Page) -> None:
+    page = signed_in
+    page.goto("/session/A")
+    _fill(page, 0, "9", "41.5")
+    _save(page, 0)
+    page.evaluate("window.addEventListener('submit', (event) => event.preventDefault())")
+    page.once("dialog", lambda dialog: dialog.accept())
+    remove = page.locator("#e0").get_by_role("button", name="Remove")
+    remove.click()
+    expect(remove).to_be_disabled()
+
+
+def test_remove_stands_apart_from_update(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto("/session/A")
+    _fill(page, 0, "9", "41.5")
+    _save(page, 0)
+    update = page.locator("#e0").get_by_role("button", name="Update").bounding_box()
+    remove = page.locator("#e0").get_by_role("button", name="Remove").bounding_box()
+    assert update is not None and remove is not None
+    assert remove["y"] - (update["y"] + update["height"]) >= 24
+
+
+def test_manual_reopened_after_finish_folds_what_was_logged(signed_in: Page) -> None:
+    page = signed_in
+    page.set_viewport_size({"width": 390, "height": 844})
+    name = f"Dips {uuid.uuid4().hex[:6]}"
+    page.goto("/session/manual")
+    form = page.locator("form#add")
+    form.locator('input[name="name"]').fill(name)
+    form.locator('input[name="slot"]').fill("chest")
+    form.locator('input[name="reps_0"]').fill("10")
+    form.locator('[type="submit"]').click()
+    logged = page.locator(".card", has_text=name)
+    expect(logged).to_be_visible()
+
+    page.get_by_role("link", name="Finish").click()
+    page.locator('a[href="/session/manual"]').click()
+    expect(form.locator('input[name="name"]')).to_have_value("")
+    expect(logged).to_be_hidden()
+
+    page.get_by_text("Logged today").click()
+    expect(logged).to_be_visible()
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name=f"Remove {name}").click()
+    expect(page.locator("#removed")).to_be_in_viewport()
+    expect(page.locator(".card", has_text=name)).to_have_count(0)

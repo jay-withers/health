@@ -21,6 +21,20 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 {%- if described %} aria-describedby="{{ described | join(' ') }}"{% endif %}
 {%- endmacro %}
 
+{# A form can't sit inside a card's form, so the button names its own by id. #}
+{% macro remove_button(id, name) -%}
+<div class="apart">
+  <button type="submit" form="{{ id }}" class="btn ghost small" aria-label="Remove {{ name }}">Remove</button>
+</div>
+{%- endmacro %}
+{% macro remove_form(id, name) -%}
+<form method="post" action="/session/{{ day }}/remove" id="{{ id }}"
+      data-ask="Remove {{ name }} from this session?" data-confirm="Remove {{ name }} from this session?">
+  <input type="hidden" name="date" value="{{ today }}">
+  <input type="hidden" name="exercise" value="{{ name }}">
+</form>
+{%- endmacro %}
+
 {# No form restores its boxes itself (`autocomplete="off"`): what they hold is
    what the server sent plus the script's draft. #}
 
@@ -38,6 +52,9 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 
   <div class="slot">{{ e.slot }}{% if rec %} <span class="state">· {{ 'changes not saved' if card.refused else 'saved' }}</span>{% endif %}</div>
   <div class="name">{{ e.name }}</div>
+  {% if not rec and request.query_params.get('removed') == card.index | string %}
+  <div class="last" role="status">Removed {{ e.name }}.</div>
+  {% endif %}
   {% if card.refused %}
   <div class="banner" id="refused" role="alert">
     {%- if rec %}Your changes weren't saved{% else %}Nothing was saved{% endif %}: {{ card.refused }}</div>
@@ -131,11 +148,12 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
       <button type="submit" class="small">{% if rec %}Update{% else %}Save{% endif %}</button>
     </div>
   {% endif %}
+  {% if rec %}{{ remove_button('remove-e%d' % card.index, e.name) }}{% endif %}
 </form>
+{% if rec %}{{ remove_form('remove-e%d' % card.index, e.name) }}{% endif %}
 {% endfor %}
 
-{% if extras %}
-<h2 class="slot" style="margin-top:24px">Logged today</h2>
+{% macro extra_cards(extras) %}
 {% for e in extras %}
 <div class="card">
   <div class="slot">{{ e.slot }}</div>
@@ -146,8 +164,23 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   </p>
   {% endif %}
   {% if e.note %}<p class="last">{{ e.note }}</p>{% endif %}
+  {{ remove_button('remove-x%d' % loop.index0, e.exercise) }}
+  {{ remove_form('remove-x%d' % loop.index0, e.exercise) }}
 </div>
 {% endfor %}
+{% endmacro %}
+{% macro removed_extra() %}
+{% if request.query_params.get('removed') == 'extra' %}
+<div class="last" id="removed" role="status" style="margin-top:24px">Removed{% if removed %} {{ removed }}{% endif %}.</div>
+{% endif %}
+{% endmacro %}
+
+{% if day in block.days %}
+{{ removed_extra() }}
+{% if extras %}
+<h2 class="slot" style="margin-top:24px">Logged today</h2>
+{{ extra_cards(extras) }}
+{% endif %}
 {% endif %}
 
 <h2 class="slot" style="margin-top:24px">Add an exercise</h2>
@@ -157,7 +190,12 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 <form method="post" action="/session/{{ day }}/extra" id="add"
       data-logged="{{ 1 if request.query_params.get('added') else 0 }}" autocomplete="off">
   <input type="hidden" name="date" value="{{ today }}">
+  {# The sets already logged when the typing began, so sending it twice adds them once. #}
+  <input type="hidden" name="known" value="{{ add.typed.get('known', known) }}" data-fresh="{{ known }}">
   <div class="card">
+    {% if joined %}
+    <div class="last" role="status">Added to today's {{ joined }}.</div>
+    {% endif %}
     {% if add.refused %}
     <div class="banner" id="refused" role="alert">Nothing was saved: {{ add.refused }}</div>
     {% endif %}
@@ -199,6 +237,16 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   <button type="submit" class="small">Add exercise</button>
 </form>
 
+{% if day not in block.days %}
+{{ removed_extra() }}
+{% if extras %}
+<details style="margin-top:24px"{% if request.query_params.get('added') or request.query_params.get('removed') %} open{% endif %}>
+  <summary class="slot" style="padding:14px 0;cursor:pointer">Logged today ({{ extras | length }})</summary>
+  {{ extra_cards(extras | reverse | list) }}
+</details>
+{% endif %}
+{% endif %}
+
 {# Filled in and shown by the script, beside whichever link was tapped, when
    leaving would leave something unsaved. #}
 <div class="banner" id="unsaved" role="alert" style="margin-top:12px" hidden>
@@ -221,7 +269,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
 // between sets, is the ordinary case rather than the unlucky one.
 //
 // Deliberately not an autosave to the server: a half-finished session written to
-// an append-only log is a lie about what was performed, and merging partial
+// the log is a lie about what was performed, and merging partial
 // sessions is a far larger change than keeping a draft on the device.
 (function () {
   var sets = document.getElementById('extra-sets');
@@ -260,11 +308,13 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   }
 
   // Which form the server just saved: its draft has landed. (`noted` saved the
-  // note alone.) These have done their job once that is dropped. Left in the address, a reload would drop
-  // what is typed next too. A refused save is served from the address it was
-  // posted to, which a reload could not open.
+  // note alone; `removed` took the exercise out, typing and all.) These have
+  // done their job once that is dropped. Left in the address, a reload would
+  // drop what is typed next too. A refused save is served from the address it
+  // was posted to, which a reload could not open.
   var query = new URLSearchParams(window.location.search);
-  var saved = query.has('added') ? 'add' : 'e' + (query.get('saved') || query.get('noted'));
+  var saved = query.has('added') ? 'add'
+    : 'e' + (query.get('saved') || query.get('noted') || query.get('removed'));
   var refused = document.getElementById('refused');
   if (window.history.replaceState && (refused || query.toString())) {
     window.history.replaceState(null, '',
@@ -298,7 +348,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
     return fields;
   }
 
-  var forms = Array.from(document.querySelectorAll('form[action^="/session/"]'));
+  var forms = Array.from(document.querySelectorAll('form[data-logged]'));
   forms.forEach(setUp);
   if (refused) { refused.scrollIntoView({ block: 'center' }); }
 
@@ -333,6 +383,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
   function setUp(form) {
   var key = 'health:draft:' + form.getAttribute('action');
   var dateField = form.querySelector('input[name="date"]');
+  var known = form.querySelector('input[name="known"]');
 
   // Every localStorage call is wrapped: Safari throws rather than returning
   // null in private browsing, and a draft is a convenience that must never be
@@ -363,13 +414,19 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
     var same = !Object.keys(unsaved(form)).length;
     state.textContent = same ? '· saved' : '· changes not saved';
     form.classList.toggle('recorded', same);
+    var remove = document.getElementById('remove-' + form.id).dataset;
+    remove.confirm = remove.ask + ('note_' + form.id.slice(1) in unsaved(form) ? ' Its unsaved note goes too.' : '');
   }
 
   function save() {
     var fields = unsaved(form);
     if (Object.keys(fields).length) {
-      write({ date: dateField.value, fields: fields, edit: logged && form.id !== 'add' });
-    } else { drop(); }
+      write({ date: dateField.value, fields: fields, edit: logged && form.id !== 'add',
+              known: known ? known.value : undefined });
+    } else {
+      drop();
+      if (known) { known.value = known.dataset.fresh; }
+    }
   }
 
   function restore() {
@@ -377,6 +434,7 @@ name="{{ name }}" value="{{ card.typed.get(name, saved) }}"
     // A draft from a previous session is not an offer worth making - it would
     // put last week's numbers into today's boxes as values rather than hints.
     if (!draft || draft.date !== dateField.value) { return; }
+    if (known && draft.known !== undefined) { known.value = draft.known; }
 
     // A draft can hold more sets than the one row the page starts with.
     if (sets && form.contains(sets)) {

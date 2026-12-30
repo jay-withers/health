@@ -9,6 +9,7 @@ import urllib.error
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from email.message import Message
+from typing import Any
 from urllib.parse import urlparse
 
 import pytest
@@ -891,7 +892,7 @@ def test_unticking_a_recorded_finisher_is_refused_even_with_a_new_note(client, s
     response = client.post("/session/A/1", data={"date": when, "note_1": "heavier sled"})
     assert response.status_code == 422
     card = html.unescape(_card(response.text, "Sled Push"))
-    assert "Your changes weren't saved: a recorded exercise can't be removed here." in card
+    assert "Your changes weren't saved: use Remove to take this out." in card
     assert store.load()[0].exercise_notes == {}
 
 
@@ -7244,7 +7245,7 @@ def test_emptying_a_recorded_card_is_refused_even_with_a_new_note(client):
     assert response.status_code == 422
     assert store.load_raw(store.BLOB_NAME) == before
     card = html.unescape(_card(response.text, "Cable Flyes"))
-    assert "Your changes weren't saved: an exercise's last set can't be removed here." in card
+    assert "Your changes weren't saved: use Remove to take this out." in card
     assert _typed_value(card, "note_0") == "seat on 4"
 
 
@@ -7569,17 +7570,181 @@ def test_a_struggle_carried_over_is_not_judged_against_the_new_rep_range(client,
     assert "dropped" not in card
 
 
-def test_adding_an_exercise_already_saved_today_keeps_its_struggled_tick(client, cabled):
-    """Regression: "Add an exercise" replaced the entry and cleared the tick."""
+@pytest.mark.parametrize("recorded", [True, False])
+def test_adding_one_of_the_days_planned_exercises_is_refused(client, cabled, recorded):
+    """Its card would lose the sets it has no boxes for on the next Update."""
     login(client)
-    client.post("/session/A/0", data={**_done(), "struggled_0": "1"})
-    client.post(
-        "/session/A/extra",
-        data={"name": "Cable Flyes", "slot": "chest", "reps_0": "8", "weight_0": "40"},
+    if recorded:
+        client.post("/session/A/0", data={**_done(), "struggled_0": "1"})
+    before = store.load_raw(store.BLOB_NAME)
+    typed = {"name": " cable flyes", "slot": "chest", "reps_0": "8", "weight_0": "40"}
+    response = client.post("/session/A/extra", data=typed)
+    assert response.status_code == 422
+    assert store.load_raw(store.BLOB_NAME) == before
+    says = "Nothing was saved: Cable Flyes is in today's plan, so log it on its own card above."
+    assert says in html.unescape(response.text)
+    form = response.text[response.text.index('id="add"') :]
+    assert {field: _typed_value(form, field) for field in typed} == typed
+
+
+@pytest.mark.parametrize("day", ["A", "manual"])
+def test_adding_an_exercise_again_adds_its_sets_to_todays_entry(client, cabled, day):
+    login(client)
+    path = f"/session/{day}/extra"
+    first = {"reps_0": "12", "weight_0": "10", "reps_1": "10", "weight_1": "10", "note": "slow"}
+    client.post(path, data={"name": "Dips & <b>", "slot": "chest", **first})
+    again = {
+        "name": "dips & <b> ",
+        "slot": "chset",
+        "reps_0": "6",
+        "weight_0": "20",
+        "note": "deep",
+    }
+    response = client.post(path, data=again)
+    assert response.status_code == 303
+
+    log = store.load()[0]
+    (joined,) = log.sessions[0].entries
+    assert joined == Entry(
+        slot="chest",
+        exercise="Dips & <b>",
+        sets=(SetLog(12, 10.0), SetLog(10, 10.0), SetLog(6, 20.0)),
+        note="slow; deep",
     )
-    entry_ = store.load()[0].sessions[0].entries[0]
-    assert entry_.sets == (SetLog(8, 40.0),)
-    assert entry_.struggled
+    assert "chset" not in log.slots
+    assert "Added to today's Dips &amp; &lt;b&gt;." in client.get(response.headers["location"]).text
+
+
+def test_adding_more_sets_than_one_exercise_can_have_is_refused(client, cabled):
+    login(client)
+    path = "/session/manual/extra"
+    sets = {f"reps_{n}": "5" for n in range(15)}
+    client.post(path, data={"name": "Dips", "slot": "chest", **sets})
+    before = store.load_raw(store.BLOB_NAME)
+    six = {"name": "dips", "slot": "chest", **{f"reps_{n}": "5" for n in range(6)}}
+    response = client.post(path, data=six)
+    assert response.status_code == 422
+    assert "Dips already has 15 sets today, and 20 is the most." in response.text
+    assert _typed_value(response.text, "reps_5") == "5"
+    assert store.load_raw(store.BLOB_NAME) == before
+    del six["reps_5"]
+    assert client.post(path, data=six).status_code == 303
+    assert len(store.load()[0].sessions[0].entries[0].sets) == 20
+
+
+def _known(client: TestClient, day: str = "manual") -> str:
+    page = client.get(f"/session/{day}").text
+    return html.unescape(_box(page[page.index('id="add"') :], "known")["value"])
+
+
+def _dips(**more: str) -> dict[str, str]:
+    return {"name": "Dips", "slot": "chest", "reps_0": "8", "weight_0": "20", **more}
+
+
+def _logged_dips() -> tuple[list[tuple[int, float]], str]:
+    (found,) = (e for e in store.load()[0].sessions[0].entries if e.exercise == "Dips")
+    return [(s.reps, s.weight) for s in found.sets], found.note
+
+
+@pytest.mark.parametrize("earlier", [0, 1])
+def test_sending_an_added_exercise_again_adds_its_sets_once(client, cabled, earlier):
+    login(client)
+    path = "/session/A/extra"
+    for _ in range(earlier):
+        client.post(path, data=_dips(known=_known(client, "A"), note="slow"))
+    form = _dips(name=" dips" if earlier else "Dips", known=_known(client, "A"), note="deep")
+    client.post(path, data=form)
+    # Another card, and another set of the same, saved before it is sent again.
+    client.post("/session/A/0", data=_done())
+    client.post(path, data=_dips(reps_0="5", known=_known(client, "A")))
+    once = _logged_dips()
+    assert once == ([(8, 20.0)] * (earlier + 1) + [(5, 20.0)], "slow; deep" if earlier else "deep")
+    assert client.post(path, data=form).status_code == 303
+    assert _logged_dips() == once
+
+
+def test_sending_again_with_a_new_note_keeps_the_note(client, cabled):
+    login(client)
+    form = _dips(known=_known(client))
+    client.post("/session/manual/extra", data=form)
+    client.post("/session/manual/extra", data={**form, "note": "deep"})
+    assert _logged_dips() == ([(8, 20.0)], "deep")
+
+
+def test_the_same_set_done_again_is_added_even_when_another_card_was_saved_meanwhile(
+    client, cabled
+):
+    login(client)
+    path = "/session/A/extra"
+    client.post(path, data=_dips(known=_known(client, "A")))
+    form = _dips(known=_known(client, "A"))
+    client.post("/session/A/0", data=_done())
+    client.post(path, data=form)
+    assert _logged_dips()[0] == [(8, 20.0)] * 2
+
+
+@pytest.mark.parametrize(
+    "known", [None, "", "x", "7", "[]", '{"dips": -1}', '{"dips": "a"}', '{"dips": 9}', "[" * 99999]
+)
+def test_a_missing_or_junk_count_still_adds_the_sets(client, cabled, known):
+    login(client)
+    client.post("/session/manual/extra", data=_dips())
+    form = _dips() if known is None else _dips(known=known)
+    assert client.post("/session/manual/extra", data=form).status_code == 303
+    assert _logged_dips()[0] == [(8, 20.0)] * 2
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("earlier", [0, 1])
+def test_a_save_that_landed_but_reported_a_conflict_adds_its_sets_once(
+    client, cabled, monkeypatch, earlier, known
+):
+    """The store wrote it, the reply was lost, and its own retry was refused."""
+    login(client)
+    for _ in range(earlier):
+        client.post("/session/manual/extra", data=_dips(note="slow"))
+    form = _dips(note="deep", **({"known": _known(client)} if known else {}))
+    save, tries = store.save, []
+
+    def land_then_conflict(log, version=None, **kwargs):
+        tries.append(True)
+        landed = save(log, version, **kwargs)
+        if len(tries) == 1:
+            raise store.ConflictError("changed underneath")
+        return landed
+
+    monkeypatch.setattr(store, "save", land_then_conflict)
+    assert client.post("/session/manual/extra", data=form).status_code == 303
+    assert len(tries) == 2
+    assert _logged_dips() == ([(8, 20.0)] * (earlier + 1), "slow; deep" if earlier else "deep")
+
+
+def test_a_refused_add_keeps_the_count_it_was_typed_against(client, cabled):
+    login(client)
+    typed = _known(client)
+    client.post("/session/manual/extra", data=_dips(known=typed))
+    page = client.post("/session/manual/extra", data=_dips(known=typed, slot="")).text
+    box = _box(page[page.index('id="add"') :], "known")
+    assert html.unescape(box["value"]) == typed
+    assert html.unescape(box["data-fresh"]) == _known(client) != typed
+
+
+def test_added_sets_are_not_doubled_by_a_retried_save(client, cabled, monkeypatch):
+    login(client)
+    dips = {"name": "Dips", "slot": "chest", "reps_0": "8"}
+    client.post("/session/manual/extra", data=dips)
+    save, tries = store.save, []
+
+    def conflict_once(log, version=None, **kwargs):
+        tries.append(True)
+        if len(tries) == 1:
+            raise store.ConflictError("changed underneath")
+        return save(log, version, **kwargs)
+
+    monkeypatch.setattr(store, "save", conflict_once)
+    assert client.post("/session/manual/extra", data=dips).status_code == 303
+    assert len(tries) == 2
+    assert len(store.load()[0].sessions[0].entries[0].sets) == 2
 
 
 def test_a_new_block_keeps_the_cable_choice_of_an_exercise_that_moves(client, cabled):
@@ -7826,3 +7991,225 @@ def test_an_older_height_left_as_shown_is_not_a_change(client, cabled, stored):
     response = client.post("/session/A/0", data={"height_0": shown, "note_0": ""})
     assert response.status_code == 422
     assert "no set has any reps" in response.text
+
+
+# --- removing a recorded exercise ---------------------------------------------
+
+
+def _remove(client: TestClient, name: str, day: str = "A", when: str | None = None) -> Any:
+    form = {"date": when or date.today().isoformat(), "exercise": name}
+    return client.post(f"/session/{day}/remove", data=form)
+
+
+def test_only_a_recorded_card_has_a_remove_button(client):
+    _two_lifts()
+    login(client)
+    assert "Remove" not in client.get("/session/A").text
+    _log_sets(client, ("12", "20"))
+    page = client.get("/session/A").text
+    assert 'aria-label="Remove Cable Flyes"' in _card(page, "Cable Flyes")
+    assert "Remove" not in _card(page, "Lat Pulldown")
+    assert 'data-confirm="Remove Cable Flyes from this session?"' in page
+
+
+def test_removing_an_exercise_leaves_everything_else(client):
+    _two_lifts()
+    login(client)
+    today, before = date.today().isoformat(), "2026-09-15"
+    lifts = (entry("Cable Flyes", "chest", (12, 20)), entry("Lat Pulldown", "back", (10, 30)))
+    others = (
+        session(before, "2026-09-01", "A", *lifts),
+        session(today, "2026-09-01", "manual", *lifts),
+    )
+    log, version = store.load()
+    store.save(
+        replace(
+            log,
+            sessions=(*others, session(today, "2026-09-01", "A", *lifts)),
+            exercise_notes={"Cable Flyes": "seat on 4"},
+            cable_heights={"Cable Flyes": "12"},
+        ),
+        version,
+    )
+
+    response = _remove(client, "Cable Flyes")
+    assert response.headers["location"] == "/session/A?removed=0#e0"
+    left = store.load()[0]
+    assert left.sessions == (*others, session(today, "2026-09-01", "A", lifts[1]))
+    assert left.exercise_notes == {"Cable Flyes": "seat on 4"}
+    assert left.cable_heights == {"Cable Flyes": "12"}
+
+    card = _card(client.get(response.headers["location"]).text, "Cable Flyes")
+    assert "Removed Cable Flyes." in card
+    assert 'data-logged="0"' in card
+
+
+def _all_reads(client: TestClient) -> list[str]:
+    paths = ("/", "/strength", "/session/A", "/sessions", "/exercises", "/insights/strength")
+    return [re.sub(r'nonce="[^"]*"', "", client.get(path).text) for path in paths]
+
+
+def test_removing_the_last_exercise_is_as_if_the_session_never_happened(client):
+    _two_lifts()
+    login(client)
+    _log_sets(client, ("12", "20"), when=(date.today() - timedelta(days=7)).isoformat())
+    before, pages = store.load_raw(store.BLOB_NAME), _all_reads(client)
+    _log_sets(client, ("12", "40"))
+    assert _all_reads(client) != pages
+    _remove(client, "Cable Flyes")
+    assert store.load_raw(store.BLOB_NAME) == before
+    assert _all_reads(client) == pages
+
+
+@pytest.mark.parametrize("day", ["A", "manual"])
+def test_an_exercise_outside_the_plan_can_be_removed_too(client, day):
+    _two_lifts()
+    login(client)
+    extra = {"slot": "core", "reps_0": "10", "date": date.today().isoformat()}
+    for name in ("Plank", 'Dips & "Rows"'):
+        client.post(f"/session/{day}/extra", data={"name": name, **extra})
+    page = client.get(f"/session/{day}").text
+    assert 'aria-label="Remove Plank"' in page
+
+    response = _remove(client, 'Dips & "Rows"', day)
+    assert response.headers["location"] == f"/session/{day}?removed=extra#removed"
+    assert [e.exercise for e in store.load()[0].sessions[0].entries] == ["Plank"]
+    _remove(client, "Plank", day)
+    assert store.load()[0].sessions == ()
+    page = client.get(f"/session/{day}?removed=extra").text
+    assert re.search(r'id="removed"[^>]*>Removed Plank\.<', page)
+
+
+def test_the_name_of_what_was_removed_is_escaped_and_never_read_from_the_address(client):
+    _two_lifts()
+    login(client)
+    name = 'Dé <b>& "Rows"; x'
+    client.post("/session/manual/extra", data={"name": name, "slot": "back", "reps_0": "9"})
+    location = _remove(client, name, "manual").headers["location"]
+    page = client.get(location).text
+    assert "Removed Dé &lt;b&gt;&amp; &#34;Rows&#34;; x." in page
+    # Said once: a link to the same address has no name to show.
+    assert re.search(r'id="removed"[^>]*>Removed\.<', client.get(location).text)
+
+
+@pytest.mark.parametrize(
+    ("name", "says"),
+    [("Cable Flyes", "Removed Cable Flyes."), ("Plank", "Removed."), ("", "Removed.")],
+)
+def test_removing_what_is_not_there_changes_nothing_and_says_so(client, name, says):
+    _two_lifts()
+    login(client)
+    before = store.load_raw(store.BLOB_NAME)
+    response = _remove(client, name)
+    assert response.status_code == 303
+    page = client.get(response.headers["location"])
+    assert page.status_code == 200
+    assert says in page.text
+    assert store.load_raw(store.BLOB_NAME) == before
+
+
+def test_a_removal_names_only_what_the_log_held(client):
+    _two_lifts()
+    login(client)
+    response = _remove(client, "Never logged")
+    assert "health_removed" not in response.headers.get("set-cookie", "")
+    assert "Never logged" not in client.get(response.headers["location"]).text
+
+
+def test_removing_from_an_unknown_day_goes_back_to_strength(client):
+    _two_lifts()
+    login(client)
+    assert _remove(client, "Cable Flyes", "Z").headers["location"] == "/strength"
+
+
+def test_a_removal_keeps_a_save_that_landed_first(client, monkeypatch):
+    _two_lifts()
+    login(client)
+    _log_sets(client, ("12", "20"))
+    today, save = date.today().isoformat(), store.save
+    raced: list[bool] = []
+
+    def save_after_another(log, version=None, **kwargs):
+        if not raced:
+            raced.append(True)
+            newer, held = store.load()
+            rows = entry("Lat Pulldown", "back", (10, 30))
+            save(newer.with_entry(today, "2026-09-01", "A", rows), held)
+            raise store.ConflictError("changed underneath")
+        return save(log, version, **kwargs)
+
+    monkeypatch.setattr(store, "save", save_after_another)
+    assert _remove(client, "Cable Flyes").status_code == 303
+    (left,) = store.load()[0].sessions
+    assert [e.exercise for e in left.entries] == ["Lat Pulldown"]
+
+
+def test_a_removal_that_keeps_losing_its_race_is_reported(client, monkeypatch):
+    _two_lifts()
+    login(client)
+
+    def conflict(_change):
+        raise store.ConflictError("changed underneath")
+
+    monkeypatch.setattr(store, "update", conflict)
+    response = _remove(client, "Cable Flyes")
+    assert response.status_code == 409
+    assert "not removed" in response.json()["detail"]
+
+
+# --- today's manual session, folded away -----------------------------------------
+
+
+def _log_extra(client: TestClient, name: str, day: str = "manual") -> str:
+    """Add an exercise and return the page the save leads to."""
+    form = {"date": date.today().isoformat(), "name": name, "slot": "core", "reps_0": "10"}
+    response = client.post(f"/session/{day}/extra", data=form)
+    return client.get(response.headers["location"]).text
+
+
+def _folded(page: str) -> re.Match[str]:
+    found = re.search(
+        r"<details([^>]*)>\s*<summary[^>]*>([^<]*)</summary>(.*?)</details>", page, re.S
+    )
+    assert found, "nothing folded"
+    return found
+
+
+def test_manual_opened_afresh_folds_away_what_was_logged_earlier(client, seeded):
+    login(client)
+    for name in ("Plank", "Dips", "Face Pulls"):
+        _log_extra(client, name)
+    page = client.get("/session/manual").text
+    attributes, label, inside = _folded(page).groups()
+    assert "open" not in attributes
+    assert label == "Logged today (3)"
+    for name in ("Plank", "Dips", "Face Pulls"):
+        assert f'aria-label="Remove {name}"' in inside
+    assert inside.index("Face Pulls") < inside.index("Dips") < inside.index("Plank")
+    assert page.index('id="add"') < page.index("<details")
+    assert len(store.load()[0].sessions) == 1
+
+
+def test_the_list_is_open_straight_after_saving_or_removing(client, seeded):
+    login(client)
+    _log_extra(client, "Plank")
+    assert "open" in _folded(_log_extra(client, "Dips"))[1]
+    page = client.get(_remove(client, "Dips", "manual").headers["location"]).text
+    assert "open" in _folded(page)[1]
+
+
+def test_manual_with_nothing_logged_has_nothing_to_unfold(client, seeded):
+    login(client)
+    assert "<details" not in client.get("/session/manual").text
+
+
+def test_a_planned_days_extras_stay_in_view(client, seeded):
+    login(client)
+    _log_extra(client, "Plank", "A")
+    page = client.get("/session/A").text
+    assert "<details" not in page
+    assert (
+        page.index("Logged today")
+        < page.index('aria-label="Remove Plank"')
+        < page.index('id="add"')
+    )
