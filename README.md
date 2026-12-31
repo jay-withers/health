@@ -352,7 +352,9 @@ The app is at `https://health.jaywithers.uk`, a Cloud Run domain mapping with a
 Google-managed certificate. The mapping is [made by hand](#first-time-setup), and
 `custom_domain_name` in `environments/dev.tfvars` is the name the emails link to.
 Its CNAME to `ghs.googlehosted.com` is the `health` entry in
-[jay-withers/cloudflare](https://github.com/jay-withers/cloudflare), DNS only.
+[jay-withers/cloudflare](https://github.com/jay-withers/cloudflare), proxied, with
+the failover Worker in front: it passes people on to Google, or to the
+[standby](#failing-over-to-azure) when Google is down.
 `make url` prints the service's `run.app` address, which works whatever DNS
 says. Add it to the phone's home screen, where the manifest opens it without
 browser chrome.

@@ -74,7 +74,7 @@ the older `.gymlog*.json`, so neither set gets committed.
   live site. `api/deps.py` keeps both and picks one on each use. The passcode is the same
   on both, so its sessions carry over.
 - **The Microsoft button needs `PUBLIC_URL` too**, which `make deploy-standby` sets from
-  `public_url`, by default the standby's own address.
+  `public_url`: the real address, so signing in on the standby's own ends up there.
 - **`/takeover` is what the Worker asks**, never `/readyz`, which passes on an empty
   container so that the standby can be deployed before copying is on. The Worker must
   match `{"ready": true}` exactly: the placeholder image answers 200 to everything.
