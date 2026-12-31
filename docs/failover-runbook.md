@@ -135,7 +135,8 @@ matter here, as nothing live is touched.
 3. After each, `make run`, sign in with the passcode `local`, and look for something recent: the
    newest session, this month's figures, your current role.
 4. Delete the unencrypted files: `.health.json` and `.health.chat.json`, `.finances.json`, and
-   `.career-profile.json`. Then delete the downloads.
+   `.career-profile.json`, plus any file whose name starts the same, which an interrupted
+   restore can leave. Then delete the downloads.
 
 If one fails, its README's Backups section has the detail:
 [health](../README.md#backups), [finances](https://github.com/jay-withers/finances#backups),

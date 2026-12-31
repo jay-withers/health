@@ -65,7 +65,7 @@ apps/dashboard/dist/
 # The `*` also covers what a killed `make restore-local` can leave beside it.
 .health.json*
 # The cached Garmin login session that goes with it locally — see store.py.
-.health.garmin-session.json
+.health.garmin-session.json*
 # ...and the AI chat conversation — see store.py and chat.py.
 .health.chat.json*
 # The same three from before the rename to health, so a clone that still has

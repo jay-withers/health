@@ -68,8 +68,9 @@ lint: ## Run every pre-commit hook against every file
 
 # Browsers treat localhost as secure, so the Secure cookie works over http.
 # This machine only: that passcode is public, and a restored log is the real one.
+# The stores are cleared so an edit here never reaches the live log.
 run: ## Serve locally on PORT (default 8000) against a local log file (BIND=0.0.0.0 for other devices)
-	APP_PASSCODE=$${APP_PASSCODE:-local} uv run health serve --reload --host "$(or $(BIND),127.0.0.1)" --port "$(or $(PORT),8000)"
+	STATE_BUCKET= LOG_CONTAINER_URL= APP_PASSCODE=$${APP_PASSCODE:-local} uv run health serve --reload --host "$(or $(BIND),127.0.0.1)" --port "$(or $(PORT),8000)"
 
 # STATE_BUCKET is cleared so this never overwrites the real log.
 seed: ## Write a sample log to the local file (FORCE=1 replaces an existing one)

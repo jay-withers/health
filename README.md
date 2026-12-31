@@ -734,7 +734,8 @@ To put it back once the cloud is:
    gcloud storage cp .health.chat.json gs://jaywithers-health-dev-log/chat.json
    ```
 
-3. Delete `.health.json` and `.health.chat.json`: they are your health records,
+3. Delete `.health.json` and `.health.chat.json`, and any file whose name starts the
+   same, which an interrupted restore can leave: they are your health records,
    unencrypted.
 
 ## Failing over to Azure
