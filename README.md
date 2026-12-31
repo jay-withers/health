@@ -739,6 +739,9 @@ To put it back once the cloud is:
 
 ## Failing over to Azure
 
+**Something wrong now? Use the [runbook](docs/failover-runbook.md).** It also has the
+quarterly game day, which `schedule-game-day` opens an issue for.
+
 `failover_url` in `terraform/environments/dev.tfvars` turns this on. It names the
 [Cloudflare Worker](https://github.com/jay-withers/cloudflare#healths-failover-worker) that
 checks Google and decides which side is active
@@ -844,10 +847,8 @@ policy. State is `health/dev` in the `jaywithers-tfstate` bucket.
 ### The Azure standby's Terraform
 
 [`terraform/standby/`](terraform/standby/README.md) is a second root: a container
-app on the shared Azure environment that will take over when Google Cloud is down,
-with its own copy of the log and its own secrets. **Nothing copies to it or sends
-traffic to it yet** ([failing over](#failing-over-to-azure) is off,
-[the plan](https://github.com/jay-withers/factory/blob/main/docs/plans/health-failover.md)).
+app on the shared Azure environment that takes over when Google Cloud is down
+([failing over](#failing-over-to-azure)), with its own copy of the log and its own secrets.
 
 `cd-publish` deploys each release to it once that release is live on Google and has
 passed its smoke test there. A failure on the standby rolls back only the standby, and

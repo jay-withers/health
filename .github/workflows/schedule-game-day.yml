@@ -1,0 +1,25 @@
+name: schedule-game-day
+
+# Opens an issue each quarter naming the failover exercise that is due in
+# docs/failover-runbook.md. It only reminds: nothing here touches the live app.
+on:
+  schedule:
+    - cron: "0 9 1 3,6,9,12 *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: scripts/game-day-issue.sh
