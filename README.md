@@ -330,6 +330,8 @@ Everything is in the `jaywithers-health-dev` project, in europe-west1:
 - **Monitoring** is Cloud Logging and Cloud Monitoring: email alerts for a
   crashed container and no verified backup in 25 hours. A failed job run shows
   in gcp-observability, which the daily estate check reads each morning.
+  Its request figures use a metric from here that leaves out the failover Worker's
+  check every minute.
 - **Server-rendered Jinja2**, no build step, no SPA, one image.
 - **Google or a passcode, then a signed cookie** valid for thirty days.
 
