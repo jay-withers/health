@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Each locals/variable/output/data/terraform/provider block must live in a file
-# named for it, or a topic variant such as outputs.network.tf. tflint's own
-# rule allows no topic variants, so this replaces it.
+# Like tflint's terraform_standard_module_structure, but allows topic-scoped
+# files (outputs.network.tf) and covers locals, data and versions too.
 set -euo pipefail
 
 violations=0
