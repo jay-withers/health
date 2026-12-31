@@ -119,8 +119,8 @@ This proves your own key still opens the backups. The usual checks before a game
 matter here, as nothing live is touched.
 
 1. In the Cloudflare dashboard, open the R2 bucket `jw-app-backups` and download the newest
-   files: `gymlog.json.age` and `chat.json.age` from `daily/health/`, `finances.json.age` from
-   `daily/finances/` and `profile.json.age` from `daily/career/`.
+   files: `gymlog.json.age` and `chat.json.age` from `daily/health/<time>/`, `finances.json.age` from
+   `daily/finances/<time>/` and `profile.json.age` from `daily/career/<time>/`.
 2. Note the time. In a checkout of each repo, run its command and paste your key when asked:
 
    ```bash
