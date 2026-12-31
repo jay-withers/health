@@ -229,26 +229,10 @@ _LOCAL_SUFFIXES = {CHAT_BLOB_NAME: ".chat.json", GARMIN_SESSION_BLOB_NAME: ".gar
 def load_raw(name: str) -> bytes | None:
     """A document's bytes exactly as stored, for the backup, or None if never written."""
     if _home() == "local":
-        path = local_path() if name == BLOB_NAME else _local_side_path(name)
+        path = local_path() if name == BLOB_NAME else local_side_path(name)
         return path.read_bytes() if path.exists() else None
     found = _read(name)
     return None if found is None else found[0]
-
-
-def replace_local(log: bytes, chat: bytes | None) -> None:
-    """Make the local files a restored backup's bytes.
-
-    With no chat the old one goes, as it was about another log. Everything is
-    written before anything is replaced, so a full disk changes nothing.
-    """
-    chat_path = _local_side_path(CHAT_BLOB_NAME)
-    staged = [(_stage(local_path(), log), local_path())]
-    if chat is not None:
-        staged.append((_stage(chat_path, chat), chat_path))
-    for tmp, path in staged:
-        tmp.replace(path)
-    if chat is None:
-        chat_path.unlink(missing_ok=True)
 
 
 def _stage(path: pathlib.Path, raw: bytes) -> pathlib.Path:
@@ -263,7 +247,7 @@ def _stage(path: pathlib.Path, raw: bytes) -> pathlib.Path:
     return tmp
 
 
-def _local_side_path(name: str) -> pathlib.Path:
+def local_side_path(name: str) -> pathlib.Path:
     return local_path().with_suffix(_LOCAL_SUFFIXES[name])
 
 
@@ -276,7 +260,7 @@ def _load_side(name: str) -> str | None:
 def _save_side(name: str, text: str) -> None:
     raw = text.encode("utf-8")
     if _home() == "local":
-        path = _local_side_path(name)
+        path = local_side_path(name)
         _stage(path, raw).replace(path)
     else:
         write_bucket(name, raw, None)
