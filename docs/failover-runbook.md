@@ -113,12 +113,33 @@ Afterwards, add a line to [the record](#record).
 To stop early: move back as in step 5. If you saved nothing on Azure,
 `failover activate --json '{"side": "google"}'` is enough.
 
-### June: restore a backup on a laptop
+### June: restore every app's backup on a laptop
 
-Time how long it takes to get from nothing to a working health, using the newest files in the
-R2 bucket and your own key. The steps are in
-[the README](../README.md#backups). Check the newest session is there, then
-delete the unencrypted files.
+This proves your own key still opens the backups. The usual checks before a game day don't
+matter here, as nothing live is touched.
+
+1. In the Cloudflare dashboard, open the R2 bucket `jw-app-backups` and download the newest
+   files: `gymlog.json.age` and `chat.json.age` from `daily/health/`, `finances.json.age` from
+   `daily/finances/` and `profile.json.age` from `daily/career/`.
+2. Note the time. In a checkout of each repo, run its command and paste your key when asked:
+
+   ```bash
+   # health
+   make restore-local FILE=~/Downloads/gymlog.json.age CHAT=~/Downloads/chat.json.age
+   # finances
+   make restore-local FILE=~/Downloads/finances.json.age
+   # career
+   make restore-local FILE=~/Downloads/profile.json.age
+   ```
+
+3. After each, `make run`, sign in with the passcode `local`, and look for something recent: the
+   newest session, this month's figures, your current role.
+4. Delete the unencrypted files: `.health.json` and `.health.chat.json`, `.finances.json`, and
+   `.career-profile.json`. Then delete the downloads.
+
+If one fails, its README's Backups section has the detail:
+[health](../README.md#backups), [finances](https://github.com/jay-withers/finances#backups),
+[career](https://github.com/jay-withers/career#backups).
 
 ### September: break the Azure copy
 

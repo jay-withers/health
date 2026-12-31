@@ -170,7 +170,7 @@ git for it). Renovate raises the bump, `uv lock` included, like any other.
 - `appkit.secretmanager`: secret resolution. `settings.py` keeps `Settings` and
   the cached `secret`/`optional_secret`/`storage_client` wrappers the tests
   clear.
-- `appkit.backup` and `appkit.selfcheck`: the job and the check loop.
+- `appkit.backup`, `appkit.restore` and `appkit.selfcheck`: the job, the way back and the check loop.
   `backup.py` and `selfcheck.py` keep what is this app's (the documents, the
   secrets).
 

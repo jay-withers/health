@@ -62,11 +62,12 @@ gha-creds-*.json
 apps/dashboard/dist/
 
 # The local training log, when running without a bucket.
-.health.json
+# The `*` also covers what a killed `make restore-local` can leave beside it.
+.health.json*
 # The cached Garmin login session that goes with it locally — see store.py.
 .health.garmin-session.json
 # ...and the AI chat conversation — see store.py and chat.py.
-.health.chat.json
+.health.chat.json*
 # The same three from before the rename to health, so a clone that still has
 # them never commits one.
 .gymlog.json
