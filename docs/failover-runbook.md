@@ -54,7 +54,7 @@ without their data, and Google then refuses to save.
 
 Google is down and Azure can't take over. The Worker asks again each minute. If it goes on:
 
-- Look for a `deploy-failed` issue in this repo, and at `health-standby` in the Azure portal.
+- Look for a `deploy-failed` issue in this repo, and at `ca-health-dev` in the Azure portal.
 - Use health on a laptop with the last backup:
   [restoring](../README.md#backups).
 
