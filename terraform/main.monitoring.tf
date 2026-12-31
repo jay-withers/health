@@ -104,3 +104,36 @@ resource "google_monitoring_alert_policy" "replica_behind" {
     }
   }
 }
+
+# Each request's seconds, without the failover Worker's check every minute. It feeds
+# gcp-observability's figures, as Cloud Run's own metrics can't leave a path out.
+resource "google_logging_metric" "visitor_requests" {
+  name   = "health_visitor_requests"
+  filter = <<-EOT
+    log_id("run.googleapis.com/requests")
+    resource.type="cloud_run_revision"
+    resource.labels.service_name="${google_cloud_run_v2_service.this.name}"
+    NOT httpRequest.requestUrl=~"^https?://[^/]+/ready([?]|$)"
+  EOT
+
+  value_extractor  = "REGEXP_EXTRACT(httpRequest.latency, \"^([0-9.]+)s$\")"
+  label_extractors = { status_class = "REGEXP_EXTRACT(httpRequest.status, \"^([0-9])\")" }
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "DISTRIBUTION"
+    unit        = "s"
+
+    labels {
+      key        = "status_class"
+      value_type = "STRING"
+    }
+  }
+
+  bucket_options {
+    explicit_buckets {
+      # 1 is the latency target, so a bound on it keeps that figure exact.
+      bounds = [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60]
+    }
+  }
+}

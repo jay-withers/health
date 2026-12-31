@@ -111,6 +111,19 @@ run "the_backup_alert_watches_a_line_only_a_real_backup_logs" {
   }
 }
 
+run "visitors_are_counted_apart_from_the_workers_checks" {
+  command = plan
+
+  assert {
+    condition     = strcontains(google_logging_metric.visitor_requests.filter, "NOT httpRequest.requestUrl=~\"^https?://[^/]+/ready([?]|$)\"")
+    error_message = "the Worker asks /ready each minute, which would hide a visitor's errors"
+  }
+  assert {
+    condition     = google_logging_metric.visitor_requests.value_extractor == "REGEXP_EXTRACT(httpRequest.latency, \"^([0-9.]+)s$\")"
+    error_message = "a latency is logged as text such as 0.25s, and one that isn't a number is dropped"
+  }
+}
+
 run "copying_to_the_standby_is_off_until_the_worker_has_an_address" {
   command = plan
 
