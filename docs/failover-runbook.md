@@ -34,14 +34,18 @@ Run the `health-failback` job, either way:
 
 - **Google Cloud console:** project `jaywithers-health-dev` → Cloud Run → Jobs →
   `health-failback` → **Execute**.
-- **Signed in with `gcloud`:** `make failback`.
+- **Signed in with `gcloud`:**
+
+  ```bash
+  gcloud run jobs execute health-failback --project jaywithers-health-dev --region europe-west1 --wait
+  ```
 
 It pauses saving, copies what Azure saved to Google and makes Google active. Last time it
 took 23 seconds. If it stops part-way, run it again.
 
 If both sides hold saves the other lacks, it moves nothing and names both versions. Choose
-with `make failback KEEP=azure` or `KEEP=google`. The other version is kept as an older
-version.
+by running it again with `--args failback,--keep,azure` (or `google`) added. The other version
+is kept as an older version.
 
 **Don't use the Worker's `activate` after saving anything on Azure.** It moves people
 without their data, and Google then refuses to save.
@@ -56,20 +60,28 @@ Google is down and Azure can't take over. The Worker asks again each minute. If 
 
 ## You got the "Azure copy has been behind" email
 
-Saving still works, but a failover now would lose the newest saves.
+Saving usually still works, but a failover now would lose the newest saves.
 
 1. Read the newest `health-replicate` run in Cloud Run → Jobs.
-2. `ChangedOnAzureError` means a save was stranded on Azure: [move back](#moving-back-to-google),
-   even though Google is active.
+2. `ChangedOnAzureError` (a save was stranded on Azure) or `neither side may save` (a move back
+   stopped part-way, so saving is paused): [move back](#moving-back-to-google), even if Google
+   is active.
 3. Anything else is usually Azure being down. Run the job again once it's back.
 
 ## Cloudflare is the problem
 
-- **Use Google directly**, at `https://health-yiafuzvs7q-ew.a.run.app`, with the passcode.
-  Google sign-in returns to the usual address, so it won't work there.
-- **Take the Worker out of the way:** Cloudflare → DNS → `health` → **DNS only**. Make Google
-  active first. The [cloudflare README](https://github.com/jay-withers/cloudflare#how-healthjaywithersuk-reaches-it)
-  has the steps, and the check that Google's certificate is still valid.
+Use the side that was active directly, with the passcode. Other sign-ins return to the usual
+address, so they won't work there.
+
+- **Google**, unless you had the "moved" email and haven't moved back:
+  `https://health-yiafuzvs7q-ew.a.run.app`
+- **Azure**, if you had:
+  `https://ca-health-dev.grayglacier-a8990ed5.northeurope.azurecontainerapps.io`. Google would
+  show an old log and refuse saves. Moving back needs the Worker, so wait for Cloudflare.
+
+If it's only the Worker that's broken and Google was active, take it out of the way: Cloudflare →
+DNS → `health` → **DNS only**. The [cloudflare README](https://github.com/jay-withers/cloudflare#how-healthjaywithersuk-reaches-it)
+has the steps, and the check that Google's certificate is still valid.
 
 ## Game day
 
@@ -113,9 +125,8 @@ delete the unencrypted files.
 This proves that saves still work and the alert arrives. Signed in with `gcloud`:
 
 ```bash
-P="--project jaywithers-health-dev"
-gcloud scheduler jobs pause health-replicate --location europe-west1 $P
-gcloud run services update health --region europe-west1 $P \
+gcloud scheduler jobs pause health-replicate --location europe-west1 --project jaywithers-health-dev
+gcloud run services update health --region europe-west1 --project jaywithers-health-dev \
   --update-env-vars REPLICA_CLIENT_ID=00000000-0000-0000-0000-000000000000
 ```
 
@@ -124,8 +135,8 @@ gcloud run services update health --region europe-west1 $P \
 3. Put it back: run `cd-publish` with the version that is live, then:
 
    ```bash
-   gcloud scheduler jobs resume health-replicate --location europe-west1 $P
-   gcloud run jobs execute health-replicate --region europe-west1 $P --wait
+   gcloud scheduler jobs resume health-replicate --location europe-west1 --project jaywithers-health-dev
+   gcloud run jobs execute health-replicate --region europe-west1 --project jaywithers-health-dev --wait
    ```
 
 4. The job says `replica: all documents current`.
