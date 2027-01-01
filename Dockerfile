@@ -2,7 +2,7 @@
 
 # Keep both stages at the same version: the runtime copies the builder's venv,
 # and a venv is bound to the exact Python minor version that created it.
-FROM ghcr.io/jay-withers/dev-containers/python-app-builder:v0.25.154@sha256:8fc8122330fb7e68e042215b6bdbf7994658b5d4f390758a975c43e3f3e0605d AS builder
+FROM ghcr.io/jay-withers/dev-containers/python-app-builder:v0.25.155@sha256:92d0fdb8ba5418ca8bb7e325dceee641b96d8f24c9d783bdde09ff5975bcda5f AS builder
 
 # Restated: hadolint can't see a WORKDIR set by the parent image.
 WORKDIR /app
