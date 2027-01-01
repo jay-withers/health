@@ -328,7 +328,8 @@ Everything is in the `jaywithers-health-dev` project, in europe-west1:
 - **Images stay on GHCR**, pulled through gcp-landingzone's Artifact Registry
   proxy.
 - **Monitoring** is Cloud Logging and Cloud Monitoring: email alerts for a
-  crashed container and no verified backup in 25 hours. A failed job run shows
+  crashed container and no verified backup in 25 hours. Errors also go to
+  [Sentry](#errors-in-sentry). A failed job run shows
   in gcp-observability, which the daily estate check reads each morning.
   Its request figures use a metric from here that leaves out the failover Worker's
   check every minute.
@@ -341,7 +342,7 @@ from [jay-withers/gcp-landingzone](https://github.com/jay-withers/gcp-landingzon
 ### Cost
 
 Under $1 a month: Cloud Run, Cloud Scheduler (three free jobs), Logging and
-Monitoring fit their free tiers, Secret Manager is about $0.30 (eleven
+Monitoring fit their free tiers, Secret Manager is about $0.36 (twelve
 secrets against six free versions) and the buckets are pennies.
 
 **The cold start is paid once per workout, not once per set.** Open it before the
@@ -527,6 +528,53 @@ remove the connector in claude.ai and add it again with the new header. To turn
 `/mcp` off, disable every `MCP-TOKEN` version and repeat step 3: it then answers
 503.
 
+## Errors in Sentry
+
+The service and the jobs on Google send their own errors to
+[Sentry](https://sentry.io) (EU), as the service `health`. Nothing here depends on
+Sentry: without its address (the DSN), or when it is down, the app and the jobs work as
+before.
+
+- **Sent:** each crashed page, `/mcp` tool or job, and each line logged at ERROR, with
+  the version, environment, job (`insight`, `garmin-sync`, `backup`, `replicate` or
+  `failback`), logger, the line's fixed text, a page's method and route
+  (`/goals/{goal_id}`, never the address asked for), and the exception's type and where
+  in the code it happened. Each process sends at most 20 an hour, 10 of them from one
+  log line and 5 with one cause.
+- **Not sent:** exercises, loads, dates, health records or anything else the log and the
+  chat hold or anyone types, the values put into a log line, exception messages, query
+  strings, headers, bodies, cookies, IP addresses, who signed in, warnings, traces and
+  timings.
+- **Sends nothing:** the Azure standby, anything on a laptop (`make run`,
+  `make insight`, tests), and every other command, `selfcheck` included. One reading
+  Garmin wouldn't give is a warning, so it is only in Google's logs, and so is a job
+  stopped for running too long.
+
+**The clouds' own logs leave out the same things.** A traceback there shows each
+exception's type and lines but not its message, and a log that breaks a rule is reported
+only as how many problems are in which lists. To see them in full, restore a backup onto
+a laptop: [`make restore-local`](#backups) prints each one.
+
+To set it up:
+
+1. In Sentry, open the project's **Settings**, then **Client Keys (DSN)**, and copy the
+   DSN. This repo is public, so never put it in a file here.
+2. Store it with the `SENTRY-DSN` command `make secrets` prints. The jobs read it on
+   their next run.
+3. Start a new revision, as the service reads it only when it starts:
+
+   ```bash
+   gcloud run services update health --region europe-west1 \
+     --project jaywithers-health-dev --update-env-vars "SENTRY_DSN_CHANGED=$(date +%s)"
+   ```
+
+4. Look in the service's logs for a `Sentry is off` warning, which means the DSN
+   couldn't be read or is malformed. With none stored, or one Sentry itself refuses, the
+   app says nothing.
+
+To turn it off, disable every `SENTRY-DSN` version and repeat step 3. The service and
+jobs then log one `Sentry is off` warning each time they start.
+
 ## Local development
 
 No Google Cloud involved: with no `STATE_BUCKET` the log falls back to a local
@@ -664,7 +712,8 @@ Ordering-sensitive:
    `GARMIN-EMAIL`, `GARMIN-PASSWORD`, `RESEND-API-KEY`,
    `INSIGHT-EMAIL-TO`, `MCP-TOKEN` (optional, see
    [Asking Claude](#asking-claude-about-your-training)), `GOOGLE-SIGN-IN` (optional,
-   see [Signing in](#signing-in)), and the backup's `R2-ACCESS-KEY-ID`,
+   see [Signing in](#signing-in)), `SENTRY-DSN` (optional, see
+   [Errors in Sentry](#errors-in-sentry)), and the backup's `R2-ACCESS-KEY-ID`,
    `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY` (see
    [Backups](#backups)).
 5. **The GHCR package must be public**: there is no pull secret.

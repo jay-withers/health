@@ -170,7 +170,7 @@ def _zones(
     try:
         details = client.get_activity_details(activity_id, maxchart=HR_SAMPLES, maxpoly=0)
     except Exception:
-        logger.warning("could not fetch heart rate for activity %s", activity_id, exc_info=True)
+        logger.warning("could not fetch heart rate for an activity", exc_info=True)
         return empty
 
     samples = _heart_rate(details)
@@ -242,7 +242,7 @@ def _day(client: Any, cdate: str) -> GarminDay:
             summary.get("vigorousIntensityMinutes") or 0
         )
     except Exception:
-        logger.warning("could not fetch daily summary for %s", cdate, exc_info=True)
+        logger.warning("could not fetch daily summary for a day", exc_info=True)
 
     sleep_seconds = 0
     sleep_score = 0
@@ -253,7 +253,7 @@ def _day(client: Any, cdate: str) -> GarminDay:
         overall_score = (daily_sleep.get("sleepScores") or {}).get("overall") or {}
         sleep_score = int(overall_score.get("value") or 0)
     except Exception:
-        logger.warning("could not fetch sleep data for %s", cdate, exc_info=True)
+        logger.warning("could not fetch sleep data for a day", exc_info=True)
 
     hrv_ms = 0
     hrv_status = ""
@@ -263,7 +263,7 @@ def _day(client: Any, cdate: str) -> GarminDay:
         hrv_ms = int(hrv_summary.get("lastNightAvg") or 0)
         hrv_status = str(hrv_summary.get("status") or "")
     except Exception:
-        logger.warning("could not fetch HRV data for %s", cdate, exc_info=True)
+        logger.warning("could not fetch HRV data for a day", exc_info=True)
 
     stress_avg = 0
     try:
@@ -271,7 +271,7 @@ def _day(client: Any, cdate: str) -> GarminDay:
         # Garmin uses -1/-2 for "not enough data", so negatives are clamped to 0.
         stress_avg = max(0, int((stress or {}).get("avgStressLevel") or 0))
     except Exception:
-        logger.warning("could not fetch stress data for %s", cdate, exc_info=True)
+        logger.warning("could not fetch stress data for a day", exc_info=True)
 
     training_readiness = 0
     training_readiness_level = ""
@@ -283,7 +283,7 @@ def _day(client: Any, cdate: str) -> GarminDay:
             training_readiness = int(latest.get("score") or 0)
             training_readiness_level = str(latest.get("level") or "")
     except Exception:
-        logger.warning("could not fetch training readiness for %s", cdate, exc_info=True)
+        logger.warning("could not fetch training readiness for a day", exc_info=True)
 
     weight_grams = 0
     try:
@@ -291,7 +291,7 @@ def _day(client: Any, cdate: str) -> GarminDay:
         weights = [int(w.get("weight") or 0) for w in weigh_ins if isinstance(w, dict)]
         weight_grams = next((w for w in reversed(weights) if w), 0)
     except Exception:
-        logger.warning("could not fetch weigh-ins for %s", cdate, exc_info=True)
+        logger.warning("could not fetch weigh-ins for a day", exc_info=True)
 
     return GarminDay(
         date=cdate,
@@ -329,7 +329,7 @@ def _fitness(client: Any, cdate: str) -> GarminFitness | None:
         vo2max = float(generic.get("vo2MaxPreciseValue") or generic.get("vo2MaxValue") or 0)
         acute_load, chronic_load = _training_load(training_status)
     except Exception:
-        logger.warning("could not fetch training status for %s", cdate, exc_info=True)
+        logger.warning("could not fetch training status for a day", exc_info=True)
 
     lactate_threshold_bpm = 0
     lactate_threshold_pace_seconds_per_km = 0
@@ -342,7 +342,7 @@ def _fitness(client: Any, cdate: str) -> GarminFitness | None:
         if speed_ms:
             lactate_threshold_pace_seconds_per_km = round(1000 / speed_ms)
     except Exception:
-        logger.warning("could not fetch lactate threshold for %s", cdate, exc_info=True)
+        logger.warning("could not fetch lactate threshold for a day", exc_info=True)
 
     if not vo2max and not lactate_threshold_bpm and not acute_load:
         return None

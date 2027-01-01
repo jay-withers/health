@@ -68,7 +68,7 @@ def run(client: Any | None = None, now: datetime | None = None) -> int:
     raw = _copied[0]
     found = kit.problems(raw, integrity.parse, integrity.dump, integrity.check_parsed)
     if found:
-        logger.error("integrity: FAIL %s", kit.IntegrityError(found))
+        logger.error("integrity: FAIL %s", integrity.summary(found))
         return 1
     logger.info("integrity: ok %s", store.BLOB_NAME)
     return failed

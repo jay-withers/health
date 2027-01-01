@@ -11,6 +11,7 @@ from typing import Any
 from appkit import csrf, headers, health
 from appkit.integrity import IntegrityError
 from appkit.mcp import BearerGate
+from appkit.sentry import flush
 from fastapi import Depends, FastAPI, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
@@ -18,7 +19,7 @@ from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
-from .. import mcp, telemetry
+from .. import integrity, mcp, telemetry
 from ..failover import NotWriterError
 from ..settings import on_standby, optional_secret, secret, settings
 from . import deps, routes
@@ -32,14 +33,17 @@ SIGN_IN_WAIT_SECONDS = 10
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Resolve the sign-in secrets at startup; a changed one needs a restart."""
-    if settings().require_passcode:
-        secret("APP-PASSCODE")
-        # Now, not in a request, or the first sign-in page waits for it.
-        _provider, sign_in = deps.offered()
-        looked_up = asyncio.create_task(run_in_threadpool(sign_in.available))
-        await asyncio.wait({looked_up}, timeout=SIGN_IN_WAIT_SECONDS)
-    async with app.state.mcp.run():
-        yield
+    try:
+        if settings().require_passcode:
+            secret("APP-PASSCODE")
+            # Now, not in a request, or the first sign-in page waits for it.
+            _provider, sign_in = deps.offered()
+            looked_up = asyncio.create_task(run_in_threadpool(sign_in.available))
+            await asyncio.wait({looked_up}, timeout=SIGN_IN_WAIT_SECONDS)
+        async with app.state.mcp.run():
+            yield
+    finally:
+        flush(telemetry.FLUSH_SECONDS * 1000)
 
 
 def _ready() -> None:
@@ -127,7 +131,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(IntegrityError)
     async def _broken(_request: Any, exc: IntegrityError) -> JSONResponse:
         """A change `store.save` refused as breaking the log's rules; nothing was written."""
-        logger.error("write refused: %s", exc)
+        logger.error("write refused: %s", integrity.summary(exc.problems))
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={"detail": f"Not saved: {exc}"},
@@ -174,3 +178,9 @@ def create_app() -> FastAPI:
 # Here as well as in `main()`: `--reload` serves from a child that only imports this.
 telemetry.configure()
 app = create_app()
+
+
+def serving() -> FastAPI:
+    """`app`, sending its errors. Only a server calls this, so importing the module sends none."""
+    telemetry.send_errors()
+    return app

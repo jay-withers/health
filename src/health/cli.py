@@ -13,7 +13,10 @@ import signal
 from datetime import date
 
 from . import telemetry
-from .settings import settings
+from .settings import on_cloud_run, settings
+
+# What Terraform's Cloud Run jobs run.
+JOBS = ("insight", "garmin-sync", "backup", "replicate", "failback")
 
 
 class _Terminated(SystemExit):
@@ -101,6 +104,8 @@ def main(argv: list[str] | None = None) -> int:
 
     telemetry.configure()
     signal.signal(signal.SIGTERM, _terminate)
+    if args.command in JOBS:
+        telemetry.send_errors(job=args.command)
 
     if args.command == "serve":
         return _serve(args)
@@ -143,13 +148,16 @@ def _serve(args: argparse.Namespace) -> int:
     # _Terminated is how Cloud Run stops an idle instance, so not a failure.
     with contextlib.suppress(_Terminated):
         uvicorn.run(
-            "health.api.main:app",
+            "health.api.main:serving",
+            factory=True,
             host=args.host,
             port=args.port,
             reload=args.reload,
             access_log=False,
             # Its loggers then reach the root handler `telemetry` set up.
             log_config=None,
+            # Azure gives the standby 30 seconds to stop, so only Cloud Run needs a limit.
+            timeout_graceful_shutdown=telemetry.REQUESTS_SECONDS if on_cloud_run() else None,
         )
     return 0
 
@@ -162,14 +170,7 @@ def _import(args: argparse.Namespace) -> int:
     block = import_workbook(args.path, started=started, name=args.name)
 
     log = store.update(lambda current: current.with_block(block))
-    counts = ", ".join(f"{k}: {len(d.exercises)}" for k, d in sorted(block.days.items()))
-    logging.getLogger("health").info(
-        "imported block %s (%s) — %s; %d block(s) now recorded",
-        block.id,
-        block.name,
-        counts,
-        len(log.blocks),
-    )
+    logging.getLogger("health").info("imported a block; %d now recorded", len(log.blocks))
     return 0
 
 
@@ -217,14 +218,14 @@ def _insight(email: bool = False) -> int:
     log, _generation = store.load()
     insight = generate_insight(log)
     store.update(lambda current: current.with_insight(insight))
-    logging.getLogger("health").info("recorded insight for week of %s", insight.week_of)
+    logging.getLogger("health").info("recorded an insight")
 
     # Saved first, so a failed send doesn't lose the insight but still fails the run.
     if email:
         from .mailer import send_insight
 
         send_insight(insight)
-        logging.getLogger("health").info("emailed insight for week of %s", insight.week_of)
+        logging.getLogger("health").info("emailed an insight")
     return 0
 
 

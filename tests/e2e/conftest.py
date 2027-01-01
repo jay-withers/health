@@ -56,6 +56,7 @@ def server_env(
         "CSP_FORM_ACTION": "",
         "PUBLIC_URL": "",
         "GOOGLE_SIGN_IN": "",
+        "SENTRY_DSN": "",
         # Shown beside the app's name, so the header is as wide as when deployed.
         "IMAGE_TAG": "v0.100.0",
     }

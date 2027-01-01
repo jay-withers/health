@@ -26,7 +26,7 @@ def _set_up() -> bool:
             return True
         logger.error("copying to the standby is off: this runs only on Google, with it on")
     except RuntimeError as exc:
-        logger.error("%s", exc)
+        logger.error("can't copy to the standby: %s", exc)
     return False
 
 
@@ -46,14 +46,15 @@ def replicate() -> int:
         logger.error("replica: neither side may save (the writer is %s): run failback", writer)
         return 1
 
-    failed = False
+    failures: list[Exception] = []
     for name in DOCUMENTS:
         try:
             _catch_up(name)
         except Exception as exc:
             failover.log_behind(name, exc)
-            failed = True
-    if failed:
+            failures.append(exc)
+    if failures:
+        logger.error("replica: %d document(s) not copied", len(failures), exc_info=failures[0])
         return 1
     logger.info("replica: all documents current")
     return 0

@@ -164,8 +164,26 @@ def test_a_stored_field_this_release_would_drop_fails(secrets_set, storage_ok, c
     _write(json.dumps(payload))
     with caplog.at_level(logging.INFO):
         assert selfcheck.run() == 1
-    assert "$.bodyweight_kg: dropped" in caplog.text
+    assert "1 problem(s) in bodyweight_kg" in caplog.text
     assert "82.5" not in caplog.text
+
+
+def test_a_failed_check_of_the_log_names_no_exercise_date_or_value(
+    secrets_set, monkeypatch, caplog
+):
+    """A note's field is its exercise, and a parse error quotes the value it refuses."""
+    with monkeypatch.context() as patch:
+        patch.setattr("health.integrity.dump", lambda _parsed: '{"exercise_notes": {}}')
+        _write('{"exercise_notes": {"squat": "2026-08-17"}}')
+        with caplog.at_level(logging.INFO):
+            assert selfcheck.run() == 1
+    assert "FAIL integrity gymlog.json: RuntimeError: 1 problem(s) in exercise_notes" in caplog.text
+    _write('{"blocks": [{"weeks": "Zqmarker"}]}')
+    with caplog.at_level(logging.INFO):
+        assert selfcheck.run() == 1
+    assert "FAIL storage: ValueError: the log doesn't parse (ValueError)" in caplog.text
+    for private in ("squat", "2026-08-17", "Zqmarker"):
+        assert private not in caplog.text
 
 
 def test_a_good_stored_log_passes(secrets_set, storage_ok, caplog):

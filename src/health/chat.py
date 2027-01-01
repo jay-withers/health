@@ -65,7 +65,11 @@ def load() -> tuple[Message, ...]:
 
 def parse(raw: str) -> tuple[Message, ...]:
     """The stored conversation, as `load` reads it and the backup checks it."""
-    return tuple(Message.from_json(m) for m in json.loads(raw).get("messages", []))
+    try:
+        return tuple(Message.from_json(m) for m in json.loads(raw).get("messages", []))
+    except Exception as exc:
+        # The backup logs this, and the parser's own message can quote the chat.
+        raise ValueError(f"the chat doesn't parse ({type(exc).__name__})") from exc
 
 
 def save(messages: tuple[Message, ...]) -> None:

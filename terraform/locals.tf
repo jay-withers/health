@@ -20,6 +20,7 @@ locals {
     "R2-ACCESS-KEY-ID",
     "R2-SECRET-ACCESS-KEY",
     "RESEND-API-KEY",
+    "SENTRY-DSN",
   ])
 
   # Not in the service's own env: it may be the service's address, which is a cycle.
