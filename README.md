@@ -547,13 +547,16 @@ before.
   timings.
 - **Sends nothing:** the Azure standby, anything on a laptop (`make run`,
   `make insight`, tests), and every other command, `selfcheck` included. One reading
-  Garmin wouldn't give is a warning, so it is only in Google's logs, and so is a job
-  stopped for running too long.
+  Garmin wouldn't give is a warning, so it is only in Google's logs. So is a job stopped
+  for running too long, and a copy to Azure that fails once but not on its retry.
 
-**The clouds' own logs leave out the same things.** A traceback there shows each
-exception's type and lines but not its message, and a log that breaks a rule is reported
-only as how many problems are in which lists. To see them in full, restore a backup onto
-a laptop: [`make restore-local`](#backups) prints each one.
+**The lines the app writes to the clouds' own logs leave out the same things.** Cloud
+Run's request log is Google's, not the app's: it still records each full address, whose
+query string can name an exercise or a date, and the visitor's IP address. In the app's
+lines a traceback shows each exception's type and lines but not its message, and a log
+that breaks a rule is reported only as how many problems are in which lists. To see
+those problems in full, restore a backup onto a laptop:
+[`make restore-local`](#backups) prints each one.
 
 To set it up:
 

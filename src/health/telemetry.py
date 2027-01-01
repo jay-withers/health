@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import sys
+import textwrap
 import traceback
 from types import TracebackType
 from typing import Any
@@ -32,26 +33,28 @@ _PRIVATE = ("garminconnect.api",)
 _PLAIN = "%(asctime)s %(levelname)-7s %(name)s %(message)s"
 
 
-def _without_messages(exc: BaseException) -> str:
-    """A traceback with each exception's type alone: a message can quote the log."""
-    blocks: list[str] = []
-    seen: set[int] = set()
-    pending = [exc]
-    while pending:
-        found = pending.pop()
-        if id(found) in seen:
-            continue
-        seen.add(id(found))
-        kind = type(found)
-        module = "" if kind.__module__ == "builtins" else f"{kind.__module__}."
-        frames = "".join(traceback.format_tb(found.__traceback__))
-        blocks.append(f"Traceback (most recent call last):\n{frames}{module}{kind.__qualname__}")
-        if isinstance(found, BaseExceptionGroup):
-            pending += found.exceptions
-        before = found.__cause__ or (None if found.__suppress_context__ else found.__context__)
-        if before:
-            pending.append(before)
-    return "\n\nCaused by, or along with:\n\n".join(blocks)
+_CAUSE = "The above exception was the direct cause of the following exception:"
+_CONTEXT = "During handling of the above exception, another exception occurred:"
+
+
+def _without_messages(exc: BaseException, seen: frozenset[int] = frozenset()) -> str:
+    """The traceback as Python prints it, but for the messages, which can quote the log."""
+    seen |= {id(exc)}
+    kind, frames = type(exc), "".join(traceback.format_tb(exc.__traceback__))
+    module = "" if kind.__module__ == "builtins" else f"{kind.__module__}."
+    header = f"Traceback (most recent call last):\n{frames}" if frames else ""
+    text = f"{header}{module}{kind.__qualname__}"
+    if isinstance(exc, BaseExceptionGroup):
+        for member in exc.exceptions:
+            if id(member) not in seen:
+                text += "\n" + textwrap.indent(_without_messages(member, seen), "  ")
+
+    before, joining = exc.__cause__, _CAUSE
+    if before is None and not exc.__suppress_context__:
+        before, joining = exc.__context__, _CONTEXT
+    if before is None or id(before) in seen:
+        return text
+    return f"{_without_messages(before, seen)}\n\n{joining}\n\n{text}"
 
 
 class _PrivateFormatter(logging.Formatter):

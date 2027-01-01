@@ -7,6 +7,7 @@ import logging
 import os
 import subprocess
 import sys
+import traceback
 
 import pytest
 
@@ -61,6 +62,44 @@ def test_a_traceback_stays_in_the_one_entry(configure, monkeypatch, capsys):
     assert entry["severity"] == "ERROR"
     assert entry["message"].startswith("save failed\nbadly\nTraceback")
     assert entry["message"].endswith("\nValueError")
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_a_chained_traceback_is_laid_out_as_python_prints_it(
+    configure, monkeypatch, capsys, explicit
+):
+    """gcp-observability names an error by the exception after the last `Traceback` line."""
+    monkeypatch.setenv("K_SERVICE", "health")
+    configure()
+    try:
+        try:
+            raise KeyError
+        except KeyError as exc:
+            if explicit:
+                raise RuntimeError from exc
+            raise RuntimeError  # noqa: B904
+    except RuntimeError as exc:
+        printed = "".join(traceback.format_exception(exc)).rstrip("\n")
+        logging.getLogger("health").exception("sync failed")
+    (entry,) = _lines(capsys)
+    assert entry["message"] == f"sync failed\n{printed}"
+
+
+def test_a_groups_members_come_after_it_indented(configure, monkeypatch, capsys):
+    """Unindented, the last of them would read as what failed."""
+    monkeypatch.setenv("K_SERVICE", "health")
+    configure()
+    try:
+        _raise_private()
+    except ExceptionGroup:
+        logging.getLogger("health").exception("sync failed")
+    lines = _lines(capsys)[0]["message"].splitlines()
+    unindented = [line for line in lines if line and not line.startswith(" ")]
+    assert unindented == [
+        "sync failed",
+        "Traceback (most recent call last):",
+        "ExceptionGroup",
+    ]
 
 
 def _raise_private() -> None:

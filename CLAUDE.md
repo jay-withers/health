@@ -184,7 +184,8 @@ JSON on Cloud Run, and [errors to Sentry](#errors-in-sentry).
   exception's message. So log `"save failed: %s", value`, never an f-string, which
   would send the value too.
 - **The clouds' logs get the whole line**, so never log an exercise, a date, an id from
-  Garmin, a reading or anything typed. `telemetry.py`'s formatter drops exception
+  Garmin, a reading or anything typed. (Cloud Run's own request log has each full
+  address regardless.) `telemetry.py`'s formatter drops exception
   messages from tracebacks there, but not one logged with `%s`: `Log.from_json` and
   `chat.parse` raise errors that are safe to log that way, and an `IntegrityError`
   isn't (use `integrity.summary`).
@@ -197,6 +198,8 @@ JSON on Cloud Run, and [errors to Sentry](#errors-in-sentry).
   `telemetry.send_errors` to `create_app` or module level: the tests use both. A new
   Cloud Run job goes in `JOBS`.
 - **A job that exits 1 must log an ERROR or raise**, or Sentry never hears of it.
+  `replicate` does so only on its last attempt: `failback.REPLICATE_RETRIES` matches
+  Terraform's `max_retries`.
 - **A crashed `/mcp` tool reaches Sentry through `mcp.server.mcpserver`**, the SDK's
   logger. The rest of `mcp` is left out, as one of its ERROR lines has a session ID in
   its text.

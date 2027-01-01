@@ -18,7 +18,7 @@ from azure.core.exceptions import AzureError
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import PreconditionFailed, ServiceUnavailable
 
-from health import azure_blobs, chat, selfcheck, store
+from health import azure_blobs, chat, failback, selfcheck, store
 from health import settings as settings_module
 from health.api.main import app
 from health.cli import main
@@ -603,6 +603,30 @@ def test_replicate_says_as_an_error_that_a_copy_failed_and_why(running, caplog):
     (line,) = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert line.getMessage() == "replica: 1 document(s) not copied"
     assert line.exc_info and isinstance(line.exc_info[1], AzureError)
+
+
+@pytest.mark.parametrize("breaks", ["the writer", "a copy"])
+@pytest.mark.parametrize(("attempt", "level"), [("0", "WARNING"), ("1", "ERROR")])
+def test_replicate_only_calls_a_failure_an_error_once_its_retry_fails_too(
+    running, caplog, monkeypatch, attempt, level, breaks
+):
+    """Sentry hears only of errors, and a short Azure outage is over by the retry."""
+    monkeypatch.setenv("CLOUD_RUN_TASK_ATTEMPT", attempt)
+    if breaks == "the writer":
+        _azure_down(running)
+    else:
+        running.bucket.put(LOG, b"newer log")
+        running.azure.fail("PUT", LOG, requests.ReadTimeout("down"))
+    code, _text = _run(running, caplog, "replicate")
+    assert code == 1
+    assert [r.levelname for r in caplog.records if r.name == "health.failback"] == [level]
+
+
+def test_replicate_knows_how_often_terraform_retries_it():
+    terraform = pathlib.Path(__file__).parents[1] / "terraform/main.cloud-run-job.failover.tf"
+    job = terraform.read_text().split('resource "google_cloud_run_v2_job" "replicate"')[1]
+    retries = re.search(r"max_retries\s*=\s*(\d+)", job)
+    assert retries and int(retries[1]) == failback.REPLICATE_RETRIES
 
 
 def test_replicate_fails_when_the_writer_cant_be_read(running, caplog):
