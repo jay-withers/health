@@ -45,7 +45,7 @@ wheels = [
 [[package]]
 name = "appkit"
 version = "0.0.0"
-source = { git = "https://github.com/jay-withers/appkit?tag=v1.0.1#df1ba13bef2af3d014d032764d8fb1c63d554134" }
+source = { git = "https://github.com/jay-withers/appkit?tag=v1.1.0#a64dfd2d325aaa153f624090952bb3096f6a2574" }
 
 [package.optional-dependencies]
 backup = [
@@ -982,8 +982,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "appkit", extras = ["e2e"], marker = "extra == 'dev'", git = "https://github.com/jay-withers/appkit?tag=v1.0.1" },
-    { name = "appkit", extras = ["gcp", "backup", "web", "mcp", "sentry"], git = "https://github.com/jay-withers/appkit?tag=v1.0.1" },
+    { name = "appkit", extras = ["e2e"], marker = "extra == 'dev'", git = "https://github.com/jay-withers/appkit?tag=v1.1.0" },
+    { name = "appkit", extras = ["gcp", "backup", "web", "mcp", "sentry"], git = "https://github.com/jay-withers/appkit?tag=v1.1.0" },
     { name = "azure-identity", specifier = ">=1.19" },
     { name = "azure-keyvault-secrets", specifier = ">=4.9" },
     { name = "azure-storage-blob", specifier = ">=12.24" },

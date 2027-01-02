@@ -176,9 +176,10 @@ git for it). Renovate raises the bump, `uv lock` included, like any other.
 
 **Fix a bug in those in appkit, with its regression test there**, then bump the
 pin here. `telemetry.py` sends every logger, appkit's included, to stdout, as
-JSON on Cloud Run, and [errors to Sentry](#errors-in-sentry).
+JSON on Cloud Run, and
+[errors and page timings to Sentry](#errors-and-slow-pages-in-sentry).
 
-## Errors in Sentry
+## Errors and slow pages in Sentry
 
 - **A line at ERROR sends its template to Sentry**, never its arguments or an
   exception's message. So log `"save failed: %s", value`, never an f-string, which
@@ -193,6 +194,9 @@ JSON on Cloud Run, and [errors to Sentry](#errors-in-sentry).
   the day or activity asked for. `garmin.py` logs each failure itself.
 - `tests/test_sentry.py` posts marked values to every route that writes and looks for
   them in what is sent and logged, so add a new route to its `_writes`.
+- **Page timings send route templates and the host names of outside calls as they are**,
+  so neither may hold anything from the log. A route a machine polls goes in
+  `telemetry.py`'s `untimed`.
 - **Only `serving()` and the commands in `cli.JOBS` turn it on**, and only on Cloud Run,
   so the standby never asks Google or Sentry for anything. Don't move
   `telemetry.send_errors` to `create_app` or module level: the tests use both. A new
@@ -207,7 +211,8 @@ JSON on Cloud Run, and [errors to Sentry](#errors-in-sentry).
   requests, then 3 for the flush that ends the lifespan (both in `telemetry.py`). The
   standby has neither limit: Azure allows it 30 seconds. A failing job waits up to 5 for
   its own flush.
-- `SENTRY-DSN` is not in `selfcheck.SECRETS`: until it is set, no errors are sent, and a
+- `SENTRY-DSN` is not in `selfcheck.SECRETS`: until it is set, nothing is sent to Sentry,
+  and a
   release still deploys.
 
 ## Storage: the inversion from repo-agent

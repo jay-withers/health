@@ -328,8 +328,8 @@ Everything is in the `jaywithers-health-dev` project, in europe-west1:
 - **Images stay on GHCR**, pulled through gcp-landingzone's Artifact Registry
   proxy.
 - **Monitoring** is Cloud Logging and Cloud Monitoring: email alerts for a
-  crashed container and no verified backup in 25 hours. Errors also go to
-  [Sentry](#errors-in-sentry). A failed job run shows
+  crashed container and no verified backup in 25 hours. Errors and page timings
+  also go to [Sentry](#errors-and-slow-pages-in-sentry). A failed job run shows
   in gcp-observability, which the daily estate check reads each morning.
   Its request figures use a metric from here that leaves out the failover Worker's
   check every minute.
@@ -528,10 +528,11 @@ remove the connector in claude.ai and add it again with the new header. To turn
 `/mcp` off, disable every `MCP-TOKEN` version and repeat step 3: it then answers
 503.
 
-## Errors in Sentry
+## Errors and slow pages in Sentry
 
 The service and the jobs on Google send their own errors to
-[Sentry](https://sentry.io) (EU), as the service `health`. Nothing here depends on
+[Sentry](https://sentry.io) (EU), as the service `health`, and the service sends how long
+its pages took. Nothing here depends on
 Sentry: without its address (the DSN), or when it is down, the app and the jobs work as
 before. A page that fails
 waits up to 2 seconds for its report to go.
@@ -542,10 +543,13 @@ waits up to 2 seconds for its report to go.
   (`/goals/{goal_id}`, never the address asked for), and the exception's type and where
   in the code it happened. Each process sends at most 20 an hour, 10 of them from one
   log line and 5 with one cause.
+- **Each page's timing:** its method, route, status and how long it took, and the same for
+  each outside call it waited on, by host name only. Not health checks, icons,
+  the failover Worker's check or the sign-in callbacks. Signing in to Garmin shows as a
+  slow page with no call. Each process sends at most 1,500 pages and calls an hour.
 - **Not sent:** exercises, loads, dates, health records or anything else the log and the
   chat hold or anyone types, the values put into a log line, exception messages, query
-  strings, headers, bodies, cookies, IP addresses, who signed in, warnings, traces and
-  timings.
+  strings, headers, bodies, cookies, IP addresses, who signed in, and warnings.
 - **Sends nothing:** the Azure standby, anything on a laptop (`make run`,
   `make insight`, tests), and every other command, `selfcheck` included. One reading
   Garmin wouldn't give is a warning, so it is only in Google's logs. So is a job stopped
@@ -717,7 +721,8 @@ Ordering-sensitive:
    `INSIGHT-EMAIL-TO`, `MCP-TOKEN` (optional, see
    [Asking Claude](#asking-claude-about-your-training)), `GOOGLE-SIGN-IN` (optional,
    see [Signing in](#signing-in)), `SENTRY-DSN` (optional, see
-   [Errors in Sentry](#errors-in-sentry)), and the backup's `R2-ACCESS-KEY-ID`,
+   [Errors and slow pages in Sentry](#errors-and-slow-pages-in-sentry)), and the
+   backup's `R2-ACCESS-KEY-ID`,
    `R2-SECRET-ACCESS-KEY` and `BACKUP-AGE-DRILL-KEY` (see
    [Backups](#backups)).
 5. **The GHCR package must be public**: there is no pull secret.
