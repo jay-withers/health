@@ -1,4 +1,4 @@
-"""Errors sent to Sentry, with a stand-in for it on localhost."""
+"""Errors and page timings sent to Sentry, with a stand-in for it on localhost."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -50,7 +51,7 @@ from .test_garmin import ACTIVITY_PAYLOAD, _with_activities
 PASSCODE = "test-passcode"
 
 TYPED = "Zqmarker"
-LOAD = "473.91"
+LOAD = "473.9137"
 ACTIVITY = 739153700146
 PRIVATE = (TYPED, LOAD, str(ACTIVITY), "2026-08-17", "2026-08-18", "2026-08-19")
 
@@ -175,6 +176,56 @@ def test_a_crashed_page_is_one_event_with_its_route_and_nothing_else_from_the_re
     assert cookies
     private = [TYPED, "query-value", "agent-value", "203.0.113.9", *cookies]
     assert [value for value in private if value in deployed.raw()] == []
+
+
+def test_a_page_is_timed_by_its_route_with_nothing_from_the_request_or_the_log(
+    deployed, google, visitor
+):
+    log = replace(LOG, goals=(goal(id=TYPED, title=TYPED, target_date="2026-08-17"),))
+    google.put(store.BLOB_NAME, log.to_json().encode())
+    visitor.cookies.set("marked", "cookie-value")
+    answer = visitor.get(
+        f"/goals/{TYPED}/edit?q=query-value",
+        headers={"User-Agent": "agent-value", "X-Forwarded-For": "203.0.113.9"},
+    )
+    assert answer.status_code == 200
+    assert TYPED in answer.text
+    sentry.flush()
+    (timing,) = [t for t in deployed.timings() if t["transaction"] == "GET /goals/{goal_id}/edit"]
+    assert timing["tags"] == {"service": "health", "cloud": "gcp"}
+    assert timing["contexts"]["trace"]["data"] == {"http.response.status_code": 200}
+    assert timing["timestamp"] > timing["start_timestamp"]
+    cookies = list(visitor.cookies.values())
+    assert "cookie-value" in cookies
+    private = [*PRIVATE, "query-value", "agent-value", "203.0.113.9", *cookies]
+    assert [value for value in private if value in deployed.raw()] == []
+
+
+def test_probes_icons_and_the_sign_in_callbacks_are_not_timed(deployed, visitor):
+    sentry.flush()
+    before = len(deployed.timings())
+    for path in (
+        "/health",
+        "/healthz",
+        "/ready",
+        "/readyz",
+        "/favicon.ico",
+        "/icons/icon-192.png",
+        "/manifest.json",
+        "/login/google/callback?code=code-value",
+        "/login/microsoft/callback?code=code-value",
+        "/no-such-page",
+    ):
+        visitor.get(path, follow_redirects=False)
+    visitor.get("/strength")
+    sentry.flush()
+    assert [timing["transaction"] for timing in deployed.timings()[before:]] == ["GET /strength"]
+
+
+def test_the_failover_workers_check_is_not_timed(deployed, visitor):
+    visitor.get("/takeover")
+    sentry.flush()
+    assert "GET /takeover" not in [timing["transaction"] for timing in deployed.timings()]
 
 
 def call_tool(client: TestClient, tool: str, **arguments: object) -> dict[str, Any]:
@@ -519,6 +570,7 @@ def test_a_crashed_save_keeps_what_was_typed_out_of_both(
         if isinstance(r, APIRoute) and "POST" in (r.methods or ())
     }
     assert posts - {"POST /logout"} - {e["transaction"] for e in deployed.events()} == set()
+    assert posts - {"POST /logout"} - {t["transaction"] for t in deployed.timings()} == set()
     assert private_in(deployed.raw()) == set()
     assert private_in(logs()) == set()
 

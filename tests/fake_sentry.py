@@ -44,10 +44,18 @@ class FakeSentry:
         return b"\n".join(self.bodies).decode()
 
     def events(self) -> list[dict[str, Any]]:
-        """Each envelope's one item, which must be an event."""
+        """The errors."""
+        return self._items("event")
+
+    def timings(self) -> list[dict[str, Any]]:
+        return self._items("transaction")
+
+    def _items(self, kind: str) -> list[dict[str, Any]]:
+        """What of `kind` came. Each envelope has one item."""
         found = []
         for body in list(self.bodies):
             _, header, payload = (json.loads(line) for line in body.splitlines() if line)
-            assert header["type"] == "event"
-            found.append(payload)
+            assert header["type"] in ("event", "transaction")
+            if header["type"] == kind:
+                found.append(payload)
         return found

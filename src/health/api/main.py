@@ -181,6 +181,6 @@ app = create_app()
 
 
 def serving() -> FastAPI:
-    """`app`, sending its errors. Only a server calls this, so importing the module sends none."""
+    """`app`, sending to Sentry. Only a server calls this, so importing the module sends nothing."""
     telemetry.send_errors()
     return app
