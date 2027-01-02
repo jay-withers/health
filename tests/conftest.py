@@ -64,6 +64,7 @@ def fake_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[None]:
         "REPLICA_CLIENT_ID",
         "FAILOVER_URL",
         "FAILOVER_ADMIN_TOKEN",
+        "SENTRY_DSN",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("LOCAL_STATE_PATH", str(tmp_path / "log.json"))

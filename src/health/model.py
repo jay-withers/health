@@ -1118,13 +1118,21 @@ class Log:
     @classmethod
     def from_json(cls, raw: str) -> Log:
         """Parse a log document, tolerating anything but invalid JSON and a future schema."""
-        payload: dict[str, Any] = json.loads(raw)
-        version = int(payload.get("schema", SCHEMA_VERSION))
-        if version > SCHEMA_VERSION:
-            raise ValueError(
-                f"log document is schema {version}, this build understands "
-                f"{SCHEMA_VERSION}. Refusing to read it rather than overwriting it."
-            )
+        try:
+            payload: dict[str, Any] = json.loads(raw)
+            version = int(payload.get("schema", SCHEMA_VERSION))
+            if version <= SCHEMA_VERSION:
+                return cls._from_payload(payload)
+        except Exception as exc:
+            # The parser's own message quotes the value, and callers log this one.
+            raise ValueError(f"the log doesn't parse ({type(exc).__name__})") from exc
+        raise ValueError(
+            f"log document is schema {version}, this build understands "
+            f"{SCHEMA_VERSION}. Refusing to read it rather than overwriting it."
+        )
+
+    @classmethod
+    def _from_payload(cls, payload: dict[str, Any]) -> Log:
         slots = tuple(str(s) for s in payload.get("slots") or ()) or DEFAULT_SLOTS
         return cls(
             slots=slots,

@@ -7,6 +7,7 @@ import logging
 import os
 import subprocess
 import sys
+import traceback
 
 import pytest
 
@@ -24,6 +25,7 @@ def configure(monkeypatch):
     def run() -> None:
         monkeypatch.setattr(logging.root, "handlers", [])
         monkeypatch.setattr(logging.root, "level", logging.root.level)
+        monkeypatch.setattr(sys, "excepthook", sys.excepthook)
         telemetry.configure()
 
     return run
@@ -59,7 +61,103 @@ def test_a_traceback_stays_in_the_one_entry(configure, monkeypatch, capsys):
     (entry,) = _lines(capsys)
     assert entry["severity"] == "ERROR"
     assert entry["message"].startswith("save failed\nbadly\nTraceback")
-    assert "ValueError: boom" in entry["message"]
+    assert entry["message"].endswith("\nValueError")
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_a_chained_traceback_is_laid_out_as_python_prints_it(
+    configure, monkeypatch, capsys, explicit
+):
+    """gcp-observability names an error by the exception after the last `Traceback` line."""
+    monkeypatch.setenv("K_SERVICE", "health")
+    configure()
+    try:
+        try:
+            raise KeyError
+        except KeyError as exc:
+            if explicit:
+                raise RuntimeError from exc
+            raise RuntimeError  # noqa: B904
+    except RuntimeError as exc:
+        printed = "".join(traceback.format_exception(exc)).rstrip("\n")
+        logging.getLogger("health").exception("sync failed")
+    (entry,) = _lines(capsys)
+    assert entry["message"] == f"sync failed\n{printed}"
+
+
+def test_a_groups_members_come_after_it_indented(configure, monkeypatch, capsys):
+    """Unindented, the last of them would read as what failed."""
+    monkeypatch.setenv("K_SERVICE", "health")
+    configure()
+    try:
+        _raise_private()
+    except ExceptionGroup:
+        logging.getLogger("health").exception("sync failed")
+    lines = _lines(capsys)[0]["message"].splitlines()
+    unindented = [line for line in lines if line and not line.startswith(" ")]
+    assert unindented == [
+        "sync failed",
+        "Traceback (most recent call last):",
+        "ExceptionGroup",
+    ]
+
+
+def _raise_private() -> None:
+    """An exception with a cause and a group, each with a message that quotes the log."""
+    private = "Zq" + "marker"
+    try:
+        try:
+            int(private)
+        except ValueError as exc:
+            raise KeyError(private) from exc
+    except KeyError as exc:
+        raise ExceptionGroup(private, [exc, OSError(private)]) from None
+
+
+@pytest.mark.parametrize("marker", ["K_SERVICE", "CONTAINER_APP_NAME"])
+def test_in_a_cloud_a_traceback_has_each_exceptions_type_and_lines_but_not_its_message(
+    configure, monkeypatch, capsys, marker
+):
+    monkeypatch.setenv(marker, "health")
+    configure()
+    try:
+        _raise_private()
+    except ExceptionGroup:
+        logging.getLogger("health").exception("sync failed")
+    out = capsys.readouterr().out
+    assert "Zqmarker" not in out
+    for shown in ("ValueError", "KeyError", "OSError", "ExceptionGroup", "in _raise_private"):
+        assert shown in out
+
+
+def test_on_a_laptop_a_traceback_keeps_its_messages(configure, capsys):
+    configure()
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        logging.getLogger("health").exception("save failed")
+    assert "ValueError: boom" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("marker", ["CLOUD_RUN_JOB", "CONTAINER_APP_NAME"])
+def test_what_ends_a_process_in_a_cloud_is_logged_without_its_message(marker):
+    code = """
+from health import telemetry
+telemetry.configure()
+value = "Zq" + "marker"
+raise ValueError(value)
+"""
+    env = {**os.environ, marker: "health"}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert done.returncode == 1
+    assert "ValueError" in done.stdout
+    assert "Zqmarker" not in done.stdout + done.stderr
+
+
+def test_garmins_library_logs_nothing_as_its_lines_name_days_and_activities(configure, capsys):
+    configure()
+    logging.getLogger("garminconnect.api._common").error("failed for path '/2026-08-17'")
+    assert capsys.readouterr().out == ""
 
 
 def test_appkit_lines_are_logged_too(configure, monkeypatch, capsys):

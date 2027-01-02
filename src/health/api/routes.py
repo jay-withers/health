@@ -53,11 +53,6 @@ from . import deps
 logger = logging.getLogger(__name__)
 
 
-def _loggable(value: object) -> str:
-    """A request-supplied value without line breaks, so it can't forge a log line."""
-    return str(value).replace("\r", "").replace("\n", "")
-
-
 PACKAGE_DIR = pathlib.Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = PACKAGE_DIR / "templates"
 STATIC_DIR = PACKAGE_DIR / "static"
@@ -719,9 +714,7 @@ async def log_extra_exercise(request: Request, day: str) -> Any:
             f"the log was changed elsewhere while {name} was being saved; it was not recorded"
         ) from exc
 
-    logger.info(
-        "recorded extra exercise %s on %s day %s", _loggable(name), _loggable(when), _loggable(day)
-    )
+    logger.info("recorded an extra exercise")
     session = updated.session_on(when, day)
     at = logged_at(session)
     joined = session is not None and at is not None and len(session.entries[at].sets) > len(sets)
@@ -832,7 +825,7 @@ async def log_exercise(request: Request, day: str, index: int) -> Any:
 
     if entry is None:
         return _back(day, index, "noted")
-    logger.info("recorded %s on %s day %s", exercise.name, _loggable(when), _loggable(day))
+    logger.info("recorded a planned exercise")
     return _back(day, index, "saved")
 
 
@@ -1349,7 +1342,7 @@ async def rotate(request: Request) -> Any:
             "the log was changed elsewhere; the new block was not saved"
         ) from exc
 
-    logger.info("rotated to block %s (%s)", block.id, block.name)
+    logger.info("started a new block")
     return RedirectResponse("/strength", status_code=status.HTTP_303_SEE_OTHER)
 
 

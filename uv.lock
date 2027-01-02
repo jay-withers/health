@@ -45,7 +45,7 @@ wheels = [
 [[package]]
 name = "appkit"
 version = "0.0.0"
-source = { git = "https://github.com/jay-withers/appkit?tag=v0.14.0#008f2f144199ded937bc9be065273a50cd1109f7" }
+source = { git = "https://github.com/jay-withers/appkit?tag=v1.0.1#df1ba13bef2af3d014d032764d8fb1c63d554134" }
 
 [package.optional-dependencies]
 backup = [
@@ -61,6 +61,9 @@ gcp = [
 ]
 mcp = [
     { name = "mcp" },
+]
+sentry = [
+    { name = "sentry-sdk" },
 ]
 web = [
     { name = "fastapi" },
@@ -947,7 +950,7 @@ name = "health"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "appkit", extra = ["backup", "gcp", "mcp", "web"] },
+    { name = "appkit", extra = ["backup", "gcp", "mcp", "sentry", "web"] },
     { name = "azure-identity" },
     { name = "azure-keyvault-secrets" },
     { name = "azure-storage-blob" },
@@ -979,8 +982,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "appkit", extras = ["e2e"], marker = "extra == 'dev'", git = "https://github.com/jay-withers/appkit?tag=v0.14.0" },
-    { name = "appkit", extras = ["gcp", "backup", "web", "mcp"], git = "https://github.com/jay-withers/appkit?tag=v0.14.0" },
+    { name = "appkit", extras = ["e2e"], marker = "extra == 'dev'", git = "https://github.com/jay-withers/appkit?tag=v1.0.1" },
+    { name = "appkit", extras = ["gcp", "backup", "web", "mcp", "sentry"], git = "https://github.com/jay-withers/appkit?tag=v1.0.1" },
     { name = "azure-identity", specifier = ">=1.19" },
     { name = "azure-keyvault-secrets", specifier = ">=4.9" },
     { name = "azure-storage-blob", specifier = ">=12.24" },
@@ -2256,6 +2259,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/47/f9/03a60ad391a66115dd45ffc4b34195d472db5722918aef9e097714fa05e4/s3transfer-0.19.5.tar.gz", hash = "sha256:7678443a7355e24cf8ccd23626211aa95080518465c5a89e8b2e74e3989e40bb", size = 182808, upload-time = "2026-12-21T20:15:55.779Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/00/a2/a963e6be366a7252a6a503a6871f6e10d0838ac305ae6371b056dfb487a8/s3transfer-0.19.5-py3-none-any.whl", hash = "sha256:0b4f8516a5dda809eba31d0838da0222a267363f9d7666fb7f8e03aeed69790f", size = 97181, upload-time = "2026-12-21T20:15:54.745Z" },
+]
+
+[[package]]
+name = "sentry-sdk"
+version = "3.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "certifi" },
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0c/35/9e197be685a532adcb86a4cf7f791b2a590e072b9b65389429e5fdec9c47/sentry_sdk-3.1.0.tar.gz", hash = "sha256:f1c58b825e0399a75b79b624011ad68df74569c4da6b7095d938d5b04639668b", size = 901765, upload-time = "2026-12-10T09:07:44.605Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/73/e0/613112f430dbb739b3e467ce4211092402f7dcd46f2c656ef2bbcdf136cb/sentry_sdk-3.1.0-py3-none-any.whl", hash = "sha256:9fb72ef170a4f59c82e7f4ff01232beefc0160c1cd0eca713c4dac4e0d2a0687", size = 482897, upload-time = "2026-12-10T09:07:43.418Z" },
 ]
 
 [[package]]

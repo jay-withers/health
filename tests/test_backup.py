@@ -231,6 +231,23 @@ def test_a_corrupt_log_is_still_copied_then_fails(configured, r2, caplog):
     assert pyrage.decrypt(r2.objects[DAILY], [OWNER]) == b"{not json"
 
 
+@pytest.mark.parametrize("name", ["gymlog.json", "chat.json"])
+def test_a_document_that_doesnt_parse_is_reported_without_what_it_holds(
+    configured, r2, a_log, caplog, name
+):
+    """The parser's own message quotes the value it refuses."""
+    if name == "gymlog.json":
+        store.local_path().write_text('{"blocks": [{"weeks": "Zqmarker"}]}')
+    else:
+        a_chat()
+        store.local_side_path(name).write_text('{"messages": ["Zqmarker"]}')
+    with caplog.at_level(logging.INFO):
+        assert backup.run(client=r2, now=MID_MONTH) == 1
+    assert f"FAIL {name} -> " in caplog.text
+    assert " doesn't parse (" in caplog.text
+    assert "Zqmarker" not in caplog.text
+
+
 def test_a_failed_upload_is_counted_and_the_rest_still_go(configured, r2, a_log, caplog):
     a_chat()
     r2.refuse = "gymlog.json"
@@ -331,8 +348,9 @@ def test_a_log_that_breaks_a_rule_keeps_both_copies_then_fails(configured, r2, c
         assert backup.run(client=r2, now=MID_MONTH) == 1
     assert {DAILY, MONTHLY} <= set(r2.objects)
     assert pyrage.decrypt(r2.objects[MONTHLY], [OWNER]) == raw
-    assert "integrity: FAIL" in caplog.text
-    assert "negative reps" in caplog.text
+    (line,) = [r for r in caplog.records if r.name == "health.backup"]
+    assert line.getMessage() == "integrity: FAIL 1 problem(s) in sessions"
+    assert line.msg == "integrity: FAIL %s"
 
 
 def test_a_good_log_logs_its_integrity_pass(configured, r2, a_log, caplog):
@@ -360,7 +378,7 @@ def test_the_verdict_is_on_the_bytes_copied_not_a_later_read(configured, r2, mon
     monkeypatch.setattr(backup.JOB, "run", run_then_fix)
     with caplog.at_level(logging.INFO):
         assert backup.run(client=r2, now=MID_MONTH) == 1
-    assert "negative reps" in caplog.text
+    assert "integrity: FAIL" in caplog.text
 
 
 def test_nothing_read_means_nothing_judged(configured, r2, caplog):

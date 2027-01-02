@@ -2,7 +2,7 @@
 
 `Log.from_json` forgives missing fields, so a parse alone proves little. Only
 the impossible is a rule (implausible values are refused at the form), and a
-problem names a position, never an exercise or weight: these reach Cloud Logging.
+problem names a position, never an exercise or weight. Only `summary` may be logged.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any
 
 from .model import DIET_KINDS, Log
 
-__all__ = ["Parsed", "added", "check", "check_parsed", "dump", "parse"]
+__all__ = ["Parsed", "added", "check", "check_parsed", "dump", "parse", "summary"]
 
 Parsed = tuple[Log, Any]
 
@@ -105,6 +105,18 @@ def check(log: Log) -> list[str]:
             problems.append(f"sessions (date {when}, day {day}): recorded {count} times")
 
     return problems
+
+
+_LIST = re.compile(r"(?:\$\.)?([a-z_]+)")
+
+
+def summary(problems: list[str]) -> str:
+    """`problems` for a log line: how many, and in which lists.
+
+    In full, one names a date, an id, or the exercise a note is about.
+    """
+    lists = sorted({m[1] if (m := _LIST.match(p)) else "the document" for p in problems})
+    return f"{len(problems)} problem(s) in {', '.join(lists)}"
 
 
 # What a removal earlier in the log changes in an old problem's text.

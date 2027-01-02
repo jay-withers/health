@@ -44,7 +44,7 @@ run "every_secret_is_a_container_the_runtime_account_can_read" {
   command = plan
 
   assert {
-    condition     = keys(google_secret_manager_secret.this) == keys(google_secret_manager_secret_iam_member.runtime) && length(google_secret_manager_secret.this) == 11 && length(setintersection(keys(google_secret_manager_secret.this), ["FAILOVER-ADMIN-TOKEN", "GOOGLE-SIGN-IN", "MCP-TOKEN"])) == 3
+    condition     = keys(google_secret_manager_secret.this) == keys(google_secret_manager_secret_iam_member.runtime) && length(google_secret_manager_secret.this) == 12 && length(setintersection(keys(google_secret_manager_secret.this), ["FAILOVER-ADMIN-TOKEN", "GOOGLE-SIGN-IN", "MCP-TOKEN", "SENTRY-DSN"])) == 4
     error_message = "each secret needs its own accessor grant"
   }
   assert {

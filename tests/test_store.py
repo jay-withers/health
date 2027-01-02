@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import json
 import pathlib
 from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
@@ -55,7 +54,7 @@ def test_a_corrupt_document_raises_rather_than_starting_fresh(monkeypatch, tmp_p
 
     settings_module.settings.cache_clear()
 
-    with pytest.raises(json.JSONDecodeError):
+    with pytest.raises(ValueError, match="doesn't parse"):
         store.load()
 
 

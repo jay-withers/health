@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import signal
 from datetime import date
+from typing import Any
 
 import pytest
 
@@ -26,12 +28,41 @@ def test_serve_runs_the_app_with_the_access_log_off(monkeypatch):
     target, kwargs = calls[0]
     # The import string rather than an app object: `--reload` cannot work
     # against one already constructed.
-    assert target == "health.api.main:app"
+    assert target == "health.api.main:serving"
+    assert kwargs["factory"] is True
     assert kwargs["port"] == 9000
     assert kwargs["host"] == "0.0.0.0"
     assert kwargs["access_log"] is False
     # uvicorn's own handlers would bypass the JSON ones.
     assert kwargs["log_config"] is None
+
+
+def test_a_slow_request_leaves_time_to_flush_before_cloud_run_kills_the_app(monkeypatch):
+    import uvicorn
+    from fastapi.testclient import TestClient
+
+    from health.api import main as api
+
+    started: dict[str, Any] = {}
+    flushed: list[int] = []
+    monkeypatch.setenv("K_SERVICE", "health")
+    monkeypatch.setattr(uvicorn, "run", lambda _target, **kwargs: started.update(kwargs))
+    monkeypatch.setattr(api, "flush", flushed.append)
+    main(["serve"])
+    with TestClient(api.create_app()):
+        assert flushed == []
+    assert flushed == [3000]
+    assert started["timeout_graceful_shutdown"] == 6
+
+
+def test_off_cloud_run_open_requests_get_as_long_as_the_host_gives_them(monkeypatch):
+    """Azure allows the standby 30 seconds, which a save retrying its storage can need."""
+    import uvicorn
+
+    started: dict[str, Any] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda _target, **kwargs: started.update(kwargs))
+    main(["serve"])
+    assert started["timeout_graceful_shutdown"] is None
 
 
 def test_show_prints_the_document_as_the_bucket_holds_it(capsys):
@@ -83,6 +114,23 @@ def test_import_adds_a_block_rather_than_replacing_the_log(monkeypatch):
 
     log, _generation = store.load()
     assert [b.id for b in log.blocks] == ["2026-07-01", "2026-09-01"]
+
+
+def test_no_command_logs_a_blocks_name_or_the_date_of_anything(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(
+        "health.importer.import_workbook",
+        lambda path, started, name: block("2026-09-01", name=name),
+    )
+    monkeypatch.setattr("health.insights.generate_insight", lambda log: insight())
+    monkeypatch.setattr("health.mailer.send_insight", lambda _insight: None)
+    main(["import", "Gym_3.xlsx", "--name", "Zqmarker"])
+    main(["insight", "--email"])
+    assert [r.getMessage() for r in caplog.records if r.name == "health"] == [
+        "imported a block; 1 now recorded",
+        "recorded an insight",
+        "emailed an insight",
+    ]
 
 
 def test_insight_records_what_generate_insight_returns(monkeypatch):

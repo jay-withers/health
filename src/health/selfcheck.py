@@ -12,6 +12,7 @@ from appkit import selfcheck as kit
 
 # Checked only in the job given a bucket, so a missing R2 key fails that job alone.
 from appkit.backup import SECRETS as BACKUP_SECRETS
+from appkit.integrity import roundtrip
 
 SECRETS = (
     "RESEND-API-KEY",
@@ -26,7 +27,7 @@ __all__ = ["BACKUP_SECRETS", "SECRETS", "checks", "run"]
 
 
 def checks() -> list[kit.Check]:
-    from . import backup, integrity, store
+    from . import backup, store
     from .settings import secret, settings
 
     return [
@@ -36,14 +37,18 @@ def checks() -> list[kit.Check]:
         ("failover", _failover),
         *kit.secret_checks(_failover_secrets(), secret),
         # The round trip only: one old rule violation would otherwise block every release.
-        *kit.integrity_checks(
-            store.BLOB_NAME,
-            lambda: store.load_raw(store.BLOB_NAME),
-            integrity.parse,
-            integrity.dump,
-        ),
+        (f"integrity {store.BLOB_NAME}", _round_trip),
         *kit.backup_checks(backup.JOB),
     ]
+
+
+def _round_trip() -> None:
+    from . import integrity, store
+
+    raw = store.load_raw(store.BLOB_NAME)
+    found = roundtrip(raw, integrity.parse, integrity.dump) if raw is not None else []
+    if found:
+        raise RuntimeError(integrity.summary(found))
 
 
 def _failover_secrets() -> tuple[str, ...]:

@@ -6,12 +6,16 @@ Both run on Google. Neither logs a document's contents.
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 
 from . import azure_blobs, failover, integrity, store
 from .settings import replicating, settings
 
 logger = logging.getLogger(__name__)
+
+# Terraform's `max_retries` for the replicate job.
+REPLICATE_RETRIES = 1
 
 DOCUMENTS = (store.BLOB_NAME, store.CHAT_BLOB_NAME)
 
@@ -26,18 +30,25 @@ def _set_up() -> bool:
             return True
         logger.error("copying to the standby is off: this runs only on Google, with it on")
     except RuntimeError as exc:
-        logger.error("%s", exc)
+        logger.error("can't copy to the standby: %s", exc)
     return False
+
+
+def _last_attempt() -> bool:
+    """Whether Cloud Run won't retry this run. Anywhere else there is no retry."""
+    return int(os.environ.get("CLOUD_RUN_TASK_ATTEMPT", REPLICATE_RETRIES)) >= REPLICATE_RETRIES
 
 
 def replicate() -> int:
     """Copy every document whose copy is behind. 0 when all are current."""
+    # An error makes a Sentry issue, which an outage over by the retry isn't worth.
+    failure = logging.ERROR if _last_attempt() else logging.WARNING
     if not _set_up():
         return 1
     try:
         writer, _etag = failover.read_writer()
     except Exception as exc:
-        logger.error("replica: can't read the writer (%s)", type(exc).__name__)
+        logger.log(failure, "replica: can't read the writer (%s)", type(exc).__name__)
         return 1
     if writer == failover.AZURE_WRITES:
         logger.info("replica: the standby is the writer, nothing copied")
@@ -46,14 +57,17 @@ def replicate() -> int:
         logger.error("replica: neither side may save (the writer is %s): run failback", writer)
         return 1
 
-    failed = False
+    failures: list[Exception] = []
     for name in DOCUMENTS:
         try:
             _catch_up(name)
         except Exception as exc:
             failover.log_behind(name, exc)
-            failed = True
-    if failed:
+            failures.append(exc)
+    if failures:
+        logger.log(
+            failure, "replica: %d document(s) not copied", len(failures), exc_info=failures[0]
+        )
         return 1
     logger.info("replica: all documents current")
     return 0

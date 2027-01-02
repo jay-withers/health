@@ -176,7 +176,39 @@ git for it). Renovate raises the bump, `uv lock` included, like any other.
 
 **Fix a bug in those in appkit, with its regression test there**, then bump the
 pin here. `telemetry.py` sends every logger, appkit's included, to stdout, as
-JSON on Cloud Run.
+JSON on Cloud Run, and [errors to Sentry](#errors-in-sentry).
+
+## Errors in Sentry
+
+- **A line at ERROR sends its template to Sentry**, never its arguments or an
+  exception's message. So log `"save failed: %s", value`, never an f-string, which
+  would send the value too.
+- **The clouds' logs get the whole line**, so never log an exercise, a date, an id from
+  Garmin, a reading or anything typed. (Cloud Run's own request log has each full
+  address regardless.) `telemetry.py`'s formatter drops exception
+  messages from tracebacks there, but not one logged with `%s`: `Log.from_json` and
+  `chat.parse` raise errors that are safe to log that way, and an `IntegrityError`
+  isn't (use `integrity.summary`).
+- **`garminconnect.api`'s own lines are silenced** (`telemetry._PRIVATE`), as they name
+  the day or activity asked for. `garmin.py` logs each failure itself.
+- `tests/test_sentry.py` posts marked values to every route that writes and looks for
+  them in what is sent and logged, so add a new route to its `_writes`.
+- **Only `serving()` and the commands in `cli.JOBS` turn it on**, and only on Cloud Run,
+  so the standby never asks Google or Sentry for anything. Don't move
+  `telemetry.send_errors` to `create_app` or module level: the tests use both. A new
+  Cloud Run job goes in `JOBS`.
+- **A job that exits 1 must log an ERROR or raise**, or Sentry never hears of it.
+  `replicate` does so only on its last attempt: `failback.REPLICATE_RETRIES` matches
+  Terraform's `max_retries`.
+- **A crashed `/mcp` tool reaches Sentry through `mcp.server.mcpserver`**, the SDK's
+  logger. The rest of `mcp` is left out, as one of its ERROR lines has a session ID in
+  its text.
+- **Stopping the service takes up to 9 of Cloud Run's 10 seconds**: 6 for open
+  requests, then 3 for the flush that ends the lifespan (both in `telemetry.py`). The
+  standby has neither limit: Azure allows it 30 seconds. A failing job waits up to 5 for
+  its own flush.
+- `SENTRY-DSN` is not in `selfcheck.SECRETS`: until it is set, no errors are sent, and a
+  release still deploys.
 
 ## Storage: the inversion from repo-agent
 
@@ -206,8 +238,8 @@ impossible is a rule; the absurd (over `MAX_REPS`, over `MAX_LOAD_KG`) is
 refused at the form in `api/routes.py`, so an old typo doesn't fail the backup
 every night. **A new rule should hold for the live log**, or the backup fails
 nightly until the data is fixed.
-Problems name a date, a day and positions, never an exercise or a load: they
-reach Cloud Logging. The round trip keeps the stored `schema` stamp
+Problems name a date, an id, a day and positions, so the page shows them in full but
+a log line gets only `integrity.summary`. The round trip keeps the stored `schema` stamp
 (`integrity.parse`/`dump`), so bumping `SCHEMA_VERSION` alone is not a reported
 loss. A reader that reshapes stored fields still is: that needs the new shape
 written before a release depends on reading it.
@@ -303,8 +335,8 @@ test that only asserts a mock.
 
 Two things the fixtures exist to guarantee:
 
-- `conftest.py` clears `GCP_PROJECT`, `STATE_BUCKET` and the failover, Key Vault and
-  sign-in settings. Any one set would let a missing value fall through to a real network
+- `conftest.py` clears `GCP_PROJECT`, `STATE_BUCKET`, `SENTRY_DSN` and the failover, Key
+  Vault and sign-in settings. Any one set would let a missing value fall through to a real network
   call, and the suite would pass or fail depending on whose machine it ran on.
 - `TestClient` points at `https://testserver`. The session cookie is `Secure`, and
   an http client accepts it and then never sends it back — every gated request

@@ -480,7 +480,8 @@ def _secrets_the_code_reads() -> set[str]:
 
     # These are read by the service alone, which works without the last two.
     service = {PASSCODE_SECRET, "MCP-TOKEN", GOOGLE_SECRET}
-    return service | {ADMIN_TOKEN, *selfcheck.SECRETS, *selfcheck.BACKUP_SECRETS}
+    # And this by the jobs too, all of which work without it.
+    return service | {"SENTRY-DSN"} | {ADMIN_TOKEN, *selfcheck.SECRETS, *selfcheck.BACKUP_SECRETS}
 
 
 def test_terraform_creates_every_secret_the_code_reads() -> None:
